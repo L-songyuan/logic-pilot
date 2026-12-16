@@ -120,7 +120,8 @@ struct StudioReference {
             "start": start, "seconds": duration, "sampleRate": rate, "channels": channels, "levels": measurement.item,
             "spectrum": spectra.full.summary, "rhythm": rhythm,
             "harmony": StudioHarmony.describe(spectra, duration: duration),
-            "timeline": timeline(), "checks": checks(),
+            "timeline": timeline(), "form": StudioForm.describe(spectra, start: start, duration: duration),
+            "checks": checks(),
         ]
     }
     static func run(_ args: Obj) throws -> Obj {
@@ -132,13 +133,15 @@ struct StudioReference {
         else {
             throw Problem("reference_range", "Use 0.4–180 seconds and a 0.25–4 second chord window.")
         }
-        let path = try args.require("path")
-        let first = try StudioPCM.read(path, start: start, seconds: seconds, maxFrames: 12_000_000)
+        var input = args
+        input["seconds"] = seconds
+        let first = try StudioPCM.excerpt(input, maximum: 180)
         let otherStart = args.number("otherStart") ?? 0
-        let second =
-            args.str("action") == "compare"
-            ? try StudioPCM.read(
-                args.require("otherPath"), start: otherStart, seconds: seconds, maxFrames: 12_000_000) : nil
+        let secondary = compact([
+            "_wave": args["_otherWave"], "_sha256": args["_otherSHA"], "path": args["otherPath"], "start": otherStart,
+            "seconds": seconds,
+        ])
+        let second = args.str("action") == "compare" ? try StudioPCM.excerpt(secondary, maximum: 180) : nil
         let common = min(first.duration, second?.duration ?? first.duration)
         guard common >= 0.39999 else {
             throw Problem("reference_length", "Select a region with at least 400 ms of signal.")

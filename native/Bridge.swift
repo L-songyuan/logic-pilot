@@ -32,9 +32,19 @@ struct LogicBridge {
         }
         if operation == "package" { return try packageInfo(a) }
         if operation == "audio" { return try analyzeAudio(a) }
+        if operation == "hear" {
+            guard #available(macOS 14.2, *) else {
+                throw Problem("hear_version", "Logic process taps require macOS 14.2 or later.")
+            }
+            let lock = try ExclusiveAccess()
+            defer { lock.release() }
+            return try ProjectHearing.run(a)
+        }
         if operation == "sample" { return try BridgeSample.run(a) }
         if operation == "mix" { return try StudioMix.run(a) }
+        if operation == "match" { return try ToneMatch.run(a) }
         if operation == "reference" { return try StudioReference.run(a) }
+        if operation == "ear", a.str("action") == "challenge" { return try EarSignal.issue(a) }
         if operation == "listen" { return try Listening.read(a) }
         if operation == "live_midi" && a.str("action") == "ports" {
             return observed(["inputs": LogicEndpoint.available().map(\.item)])
@@ -143,7 +153,7 @@ struct LogicBridge {
                 && [
                     "transport", "tracks", "regions", "batch", "mixer", "events", "ui", "project", "plugins",
                     "notes", "edit", "mapping", "live_midi", "surface", "au", "curve", "midi_fx", "synth", "history",
-                    "rack",
+                    "rack", "hear",
                 ].contains(o.str("op"))
             {
                 let args = o["args"] as? Obj ?? [:]
@@ -156,6 +166,10 @@ struct LogicBridge {
             out = Dispatch.failure(Problem("native_error", error.localizedDescription))
         }
         before?.annotate(&out)
+        if out.str("status") == "uncertain" || out.str("status") == "partial" {
+            out.removeValue(forKey: "_audio")
+            out.removeValue(forKey: "_clips")
+        }
         let fallback = Data(
             #"{"status":"uncertain","code":"encoding","message":"Result serialization failed. Inspect state."}"#.utf8)
         let bytes =

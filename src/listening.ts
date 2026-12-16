@@ -6,7 +6,7 @@ import type { Args } from "./catalog.ts";
 import { folderPath, insist, makeDir, nameOf, saveNew, sha, stable } from "./local.ts";
 
 declare const __LISTENING_ROOM__: string;
-export type AudioTake = { path: string; label?: string; start?: number };
+export type AudioTake = { path?: string; receipt?: string; label?: string; start?: number };
 export type ClipReport = {
   id: string;
   label: string;
@@ -116,6 +116,10 @@ export async function saveRoom(dir: string, report: Outcome, title: string) {
 export class ListeningRoom {
   // Per connection. Never retain raw audio, absolute paths or a key on disk.
   private trials = new Map<string, Trial>();
+  private votes = new Map<
+    string,
+    { preference: string; chosenSource?: number; listener: string; at: string }[]
+  >();
   prune() {
     for (const [ticket, value] of this.trials) if (value.until <= Date.now()) this.trials.delete(ticket);
   }
@@ -147,9 +151,43 @@ export class ListeningRoom {
     }
     const selected = trial.refs.find((r) => r.id === preference);
     this.trials.delete(ticket);
+    const identical = new Set(trial.refs.map((t) => t.sha256)).size === 1;
+    const voteKey = sha(stable([trial.key, a.listener]));
+    const record = this.votes.get(voteKey) ?? [];
+    record.push({
+      preference,
+      chosenSource: selected?.source,
+      listener: String(a.listener),
+      at: new Date().toISOString(),
+    });
+    if (record.length > 12) record.shift();
+    if (this.votes.size >= 32 && !this.votes.has(voteKey)) this.votes.delete(this.votes.keys().next().value!);
+    this.votes.set(voteKey, record);
+    const consistent = !!selected && record.length > 1 && record.at(-2)?.chosenSource === selected.source;
+    const verdict = identical
+      ? "indistinguishable_pcm"
+      : !selected
+        ? "keep_both"
+        : a.listener === "human"
+          ? "user_preference"
+          : consistent
+            ? "repeat_preference"
+            : "single_impression";
     return {
       status: "observed",
       comparison: trial.key,
+      review: {
+        verdict,
+        identical,
+        rounds: record.length,
+        consistent,
+        applied: false,
+        suggestedSource:
+          !identical && selected && (consistent || a.listener === "human") ? selected.source : undefined,
+        history: record.slice(),
+        scope:
+          "Listener preferences only. A tie or a single model vote keeps both alternatives. Review the actual project and preview a restore before changing it.",
+      },
       listener: a.listener,
       preference,
       ...(selected ? { chosenSource: selected.source } : {}),
@@ -220,6 +258,7 @@ export class ListeningRoom {
           label: rows[source].label,
           start: rows[source].start,
           sha256: rows[source].sha256,
+          ...(input[source].receipt ? { receipt: input[source].receipt } : {}),
         }));
         if (this.trials.size >= 16) this.trials.delete(this.trials.keys().next().value!);
         this.trials.set(ticket, {
@@ -233,6 +272,7 @@ export class ListeningRoom {
           ticket,
           expiresInSeconds: 900,
           seconds: result.seconds,
+          audioOrigin: input[0].receipt ? "retained_logic_output" : "audio_file",
           matched: true,
           clips: refs.map((t) => ({ id: t.id })),
           audioCount: rows.length,
@@ -241,7 +281,13 @@ export class ListeningRoom {
             "Randomized PCM16 excerpts in A/B/C order. Only reveal after listening. Supply listener, preference and timestamped observations. If audio is unavailable, do not guess.",
         };
       }
-      if (!files) return { ...result, plan };
+      if (!files)
+        return {
+          ...result,
+          plan,
+          audioOrigin: input[0].receipt ? "retained_logic_output" : "audio_file",
+          ...(input[0].receipt ? { receipts: input.map((x) => x.receipt) } : {}),
+        };
       insist(a.confirm === true && a.plan === plan, "Preview the same excerpts before exporting.");
       const dir = await folderPath(a.directory);
       signal?.throwIfAborted();

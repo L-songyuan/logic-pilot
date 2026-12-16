@@ -59,8 +59,8 @@ extension Session {
         ]
         let budget = w.element.identifier.hasSuffix("-panel") ? 5 : 12
         let controls = root.all(
-            budget, limit: 1100, descend: { !["AXOutline", "AXBrowser", "AXTable", "AXList"].contains($0.role) }
-        ) { allowed.contains($0.role) }
+            budget, limit: 1100, descend: { !["AXOutline", "AXBrowser", "AXTable", "AXList"].contains($0.role) },
+            { allowed.contains($0.role) })
         let items = controls.prefix(90).map { $0.toItem(w, full: args.flag("detail")) }
         return observed(
             compact([

@@ -25,13 +25,24 @@ export function native(op: string, args: Args, signal?: AbortSignal, cooperate =
     const kill = (why: string) => {
       if (!done && !reason) {
         reason = why;
-        child.kill("SIGKILL");
+        if (op === "hear") {
+          // Allow the native transport cleanup to finish before the process exits.
+          child.kill("SIGUSR1");
+          if (args.action !== "audition")
+            setTimeout(() => {
+              if (child.exitCode === null && !done) child.kill("SIGKILL");
+            }, 3000).unref();
+        } else child.kill("SIGKILL");
       }
     };
     const abort = () => kill("cancelled");
     const timeout = setTimeout(
       () => kill("timeout"),
-      op === "mix" || (op === "project" && args.action === "checkpoint") ? 55000 : 40000,
+      op === "hear"
+        ? 90000
+        : op === "mix" || (op === "project" && args.action === "checkpoint")
+          ? 55000
+          : 40000,
     );
     signal?.addEventListener("abort", abort, { once: true });
     const finish = (out: Outcome) => {

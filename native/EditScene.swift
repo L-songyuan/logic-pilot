@@ -58,15 +58,15 @@ struct EditScene {
             }
             list = area.all(
                 7, limit: 1200,
-                descend: { !["AXLayoutItem", "AXLayoutArea", "AXTable", "AXOutline", "AXList"].contains($0.role) }
-            ) {
-                if $0.role != "AXButton" { return false }
-                let text = norm($0.label)
-                return ["使用重复设置新建轨道", "New Track with Duplicate Settings", "New Track With Duplicate Settings"]
-                    .contains {
-                        text == norm($0) || text == norm($0) + "⌘d"
-                    }
-            }
+                descend: { !["AXLayoutItem", "AXLayoutArea", "AXTable", "AXOutline", "AXList"].contains($0.role) },
+                {
+                    if $0.role != "AXButton" { return false }
+                    let text = norm($0.label)
+                    return ["使用重复设置新建轨道", "New Track with Duplicate Settings", "New Track With Duplicate Settings"]
+                        .contains {
+                            text == norm($0) || text == norm($0) + "⌘d"
+                        }
+                })
         default:
             throw Problem(
                 "edit_route", "No exposed button for this operation. Use a confirmed named controller assignment.")

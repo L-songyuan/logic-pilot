@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>local.logicpilot.bridge</string>
+  <key>CFBundleName</key><string>Logic Pilot</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>经你确认后，Logic Pilot 仅将 Logic Pro 进程的短时输出交给当前 MCP 客户端试听，不录制麦克风或其他应用。</string>
+</dict>
+</plist>

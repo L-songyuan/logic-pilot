@@ -83,6 +83,11 @@ try {
     "logic_automation",
     "logic_curve",
     "logic_sample",
+    "logic_rack",
+    "logic_patch",
+    "logic_hear",
+    "logic_ear",
+    "logic_match",
     "logic_listen",
     "logic_reference",
     "logic_mix",
@@ -114,6 +119,12 @@ try {
       assert.ok(data.readActions.reference.includes("compare"));
       assert.deepEqual(data.readActions.sample, ["status"]);
       assert.ok(data.backgroundActions.mix.includes("render"));
+      assert.ok(data.readActions.mix.includes("suggest"));
+      assert.ok(data.readActions.hear.includes("status"));
+      assert.ok(data.backgroundActions.hear.includes("audition"));
+      assert.ok(data.backgroundActions.rack.includes("restore"));
+      assert.ok(data.readActions.ear.includes("challenge"));
+      assert.ok(data.readActions.match.includes("fit"));
       assert.ok(data.backgroundActions.workspace.includes("restore"));
       assert.ok(data.readActions.template.includes("inspect"));
       assert.ok(data.backgroundActions.notes.includes("applySync"));

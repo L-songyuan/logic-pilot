@@ -1,6 +1,9 @@
+import { Hearing } from "./hearing.ts";
+import { EarRoom } from "./ear.ts";
 import { Workspace } from "./workspace.ts";
 import { template } from "./template.ts";
 import { EditReceipts } from "./edits.ts";
+import { suggestMix } from "./mix-suggestions.ts";
 import { mix } from "./mix.ts";
 import { ListeningRoom } from "./listening.ts";
 import { Progress } from "./progress.ts";
@@ -18,6 +21,8 @@ export class Engine {
   readonly progress = new Progress();
   private readonly edits = new EditReceipts();
   private readonly workspace = new Workspace(native, this.progress);
+  private readonly hearing = new Hearing();
+  private readonly ear = new EarRoom();
   private readonly listening = new ListeningRoom();
   private queue = Promise.resolve();
   private waiting = 0;
@@ -58,8 +63,20 @@ export class Engine {
     if (op === "edit") return this.edits.run(a, signal, guard);
     if (op === "workspace") return this.workspace.call(a, signal);
     if (op === "template") return template(a, signal);
-    if (op === "mix") return mix(a, signal);
-    if (op === "listen") return this.listening.call(a, signal);
+    if (op === "mix")
+      return a.action === "suggest"
+        ? suggestMix(a, signal, (q, signal) => this.workspace.call(q, signal))
+        : mix(a, signal);
+    if (op === "hear") return this.hearing.call(a, signal, guard);
+    if (op === "ear") return this.ear.call(a, signal);
+    if (op === "reference" || op === "match") return this.hearing.analyze(op, a, signal);
+    if (op === "listen") {
+      try {
+        return await this.listening.call(this.hearing.comparison(a), signal);
+      } catch (e) {
+        return problem("hear_receipt", String(e));
+      }
+    }
     if (op === "arrange") return arrange(a, signal);
     if (op === "sync") {
       if (a.action === "import" && process.env.LOGIC_PILOT_INTERACTIVE !== "1")

@@ -8,10 +8,10 @@ struct EventSurface {
     static func find(_ w: Window) -> EventSurface? {
         let candidates = w.element.all(
             6, limit: 650,
-            descend: { !["AXOutline", "AXLayoutArea", "AXLayoutItem", "AXTable", "AXList"].contains($0.role) }
-        ) {
-            $0.role == "AXGroup" && matches($0.desc, ["事件", "Event", "Events", "Event List", "事件列表"])
-        }
+            descend: { !["AXOutline", "AXLayoutArea", "AXLayoutItem", "AXTable", "AXList"].contains($0.role) },
+            {
+                $0.role == "AXGroup" && matches($0.desc, ["事件", "Event", "Events", "Event List", "事件列表"])
+            })
         for group in candidates {
             guard let table = group.find(5, limit: 150, { $0.role == "AXTable" }) else { continue }
             let cols = table.elements("AXColumns").map(\.identifier)

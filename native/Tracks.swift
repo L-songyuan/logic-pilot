@@ -17,23 +17,23 @@ struct Arrangement {
                 descend: { e in
                     !["AXTable", "AXOutline", "AXToolbar", "AXList", "AXLayoutItem", "AXLayoutArea"].contains(e.role)
                         && !matches(e.desc, ["轨道标头", "Tracks header", "Tracks headers", "轨道内容", "Tracks contents"])
-                }
-            ) { e in
-                let attr = e.batch(["AXRole", "AXDescription"])
-                let d = attr.str("AXDescription")
-                if attr.str("AXRole") == "AXGroup" {
-                    if matches(d, ["轨道标头", "轨道头", "Tracks header", "Track headers", "Tracks headers"]) {
-                        header = e
-                    } else if matches(d, ["轨道内容", "Tracks contents", "Tracks content"]) {
-                        content = e
+                },
+                visit: { e in
+                    let attr = e.batch(["AXRole", "AXDescription"])
+                    let d = attr.str("AXDescription")
+                    if attr.str("AXRole") == "AXGroup" {
+                        if matches(d, ["轨道标头", "轨道头", "Tracks header", "Track headers", "Tracks headers"]) {
+                            header = e
+                        } else if matches(d, ["轨道内容", "Tracks contents", "Tracks content"]) {
+                            content = e
+                        }
+                    } else if attr.str("AXRole") == "AXLayoutArea",
+                        matches(d, ["轨道时间标尺", "Tracks time ruler", "Tracks ruler"])
+                    {
+                        ruler = e
                     }
-                } else if attr.str("AXRole") == "AXLayoutArea",
-                    matches(d, ["轨道时间标尺", "Tracks time ruler", "Tracks ruler"])
-                {
-                    ruler = e
-                }
-                return header == nil || content == nil || ruler == nil
-            }
+                    return header == nil || content == nil || ruler == nil
+                })
         }
         guard let h = header else {
             throw Problem("no_track_headers", "Expose the Tracks area and its track headers in the main window.")

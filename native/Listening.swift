@@ -80,7 +80,10 @@ enum Listening {
         guard (0.4...12).contains(seconds) else { throw Problem("listening_length", "Choose 0.4–12 seconds.") }
         let takes = try inputs.enumerated().map { i, input -> Take in
             let start = input.number("start") ?? 0
-            let pcm = try StudioPCM.read(input.require("path"), start: start, seconds: seconds, maxFrames: 1_152_000)
+            var request = input
+            request["seconds"] = seconds
+            let pcm = try StudioPCM.excerpt(request, maximum: 12)
+            guard pcm.count <= 1_152_000 else { throw Problem("audio_budget", "Shorten the audition excerpt.") }
             return Take(
                 pcm: pcm, start: Double((start * Double(pcm.rate)).rounded()) / Double(pcm.rate),
                 label: input.str("label").isEmpty ? ["A", "B", "C"][i] : String(input.str("label").prefix(80)),

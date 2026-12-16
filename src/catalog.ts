@@ -1245,7 +1245,7 @@ const processing = {
 };
 add(
   "mix",
-  "Preview or render a local logic_sync or logic_arrange revision without opening Logic. Respects clip timing and level/pan envelopes. Strip gain and panOffset are additive. Optional EQ, linked compression, width, shared reverb and echo, loudness goal and true-peak guard. start/seconds select the timeline in seconds. listenAt is relative to this selection. preview reports levels and overlap cues. includeAudio=true returns matched A/B WAVs (original arrangement then mix). Check output and master.withinHalfLU. Render with identical recipe, plan, confirm and a new directory for PCM24, A/B listening room and optional printed pre-master timeline (includeStems). No native Logic automation or live insert edits.",
+  "Use suggest for measured settings and an alternative mix without audio or writes. Try style balanced, warm or open, intensity and focusTrack. Optionally pass project and workspace to preview relative gain changes on exact links. Preview or render a local logic_sync or logic_arrange revision without opening Logic. Respects clip timing and level/pan envelopes. Strip gain and panOffset are additive. Optional EQ, linked compression, width, shared reverb and echo, loudness goal and true-peak guard. start/seconds select the timeline in seconds. listenAt is relative to this selection. preview reports levels and overlap cues. includeAudio=true returns matched A/B WAVs (original arrangement then mix). Check output and master.withinHalfLU. Render with identical recipe, plan, confirm and a new directory for PCM24, A/B listening room and optional printed pre-master timeline (includeStems). No native Logic automation or live insert edits.",
   {
     source: file,
     name: str(80),
@@ -1253,6 +1253,11 @@ add(
     plan: str(70),
     confirm,
     includeStems: bool,
+    workspace: file,
+    project,
+    style: choice("balanced", "warm", "open"),
+    intensity: num(0.2, 1),
+    focusTrack: int(1, 48),
     start: num(0, 86400),
     seconds: num(0.4, 750),
     tailSeconds: num(0, 10),
@@ -1296,12 +1301,83 @@ add(
     }),
   },
   ["source"],
-  ["preview", "render"],
-  ["preview"],
+  ["preview", "render", "suggest"],
+  ["preview", "suggest"],
+);
+add(
+  "match",
+  "Recommend local Alchemy, Retro Synth and Vital presets by role, query and/or one note's measured features. Use either path or a retained logic_hear receipt with project. Fit requires an explicitly isolated single pitch. It renders fresh Vital candidates, not the current DAW output. includeAudio only for requested offline candidates. Selection never edits Logic.",
+  {
+    style: choice("bass", "pluck", "lead", "keys", "pad"),
+    name: str(64),
+    query,
+    project,
+    receipt: str(64),
+    path: file,
+    start: num(0, 86400),
+    seconds: num(0.4, 6),
+    includeAudio: bool,
+    isolatedNote: bool,
+  },
+  [],
+  ["recommend", "fit"],
+  ["*"],
+);
+add(
+  "hear",
+  "Hear actual current Logic output, never a preview file. On macOS 14.2+, status requires project and durationMs. Include a bar only to plan a separate stopped-project audition. Reuse plan, expectedPID, confirm, allowCapture and allowSystemPrompt (macOS may request audio access). prepare checks private callbacks while stopped without copying PCM. listen takes only existing playback. audition also requires bar and allowSound and temporarily controls playback with per-process mute and playhead restoration. Both require includeAudio. Captures the entire Logic stereo output, including routed audio. Do not automatically repeat. Single use status plan on this connection. Optional retain=true on both calls keeps the excerpt for analysis or blind listening for 5 minutes. forget deletes the retained buffer.",
+  {
+    project,
+    retain: bool,
+    receipt: str(64),
+    durationMs: int(400, 12000),
+    bar: int(1, 9999),
+    expectedPID: int(1, 2147483647),
+    plan: str(80),
+    confirm,
+    allowCapture: bool,
+    allowSystemPrompt: bool,
+    allowSound: bool,
+    includeAudio: bool,
+  },
+  ["project"],
+  ["status", "prepare", "listen", "audition", "forget"],
+  ["status"],
+);
+add(
+  "ear",
+  "Calibrate an audio-capable listener with a randomized pair of matched synthetic WAVs. Challenge requires includeAudio and a skill. Identical pairs are possible. Listen without looking up the signal or using measurements. Answer once with the real listener, choice, confidence from 0 to 1 and comment. Use summary for this connection. No playback, DAW or user audio.",
+  {
+    skill: choice(
+      "pitch",
+      "pulses",
+      "attack",
+      "decay",
+      "brightness",
+      "tremolo",
+      "echo",
+      "accent",
+      "timing",
+      "noise",
+      "width",
+      "clipping",
+    ),
+    difficulty: choice("standard", "subtle"),
+    listener: choice("human", "audioModel"),
+    model: str(80),
+    includeAudio: bool,
+    ticket: str(64),
+    choice: choice("A", "B", "same", "unsure"),
+    comment: str(360),
+    confidence: num(0, 1),
+  },
+  [],
+  ["challenge", "answer", "summary"],
+  ["*"],
 );
 add(
   "reference",
-  "Measure an authorized local audio window, or compare it with a second file (otherPath and otherStart). 0.4–180 s, at most 12M frames per source. Returns power bands, mid/side, phase and loudness, attack times and tempo alternatives, uncertain key and triad hypotheses, section contrast and listening cues. Set chordSeconds (default 1) to the intended chord grid. Estimates are not listening opinions. Does not return audio.",
+  "Measure an authorized local audio window, or compare it with a second file (otherPath and otherStart). Replace path and otherPath with retained logic_hear receipt and otherReceipt plus project to measure actual Logic takes. 0.4–180 s, at most 12M frames per source. Returns power bands, mid/side, phase and loudness, attack times and tempo alternatives, uncertain key and triad hypotheses, section contrast and listening cues. Set chordSeconds (default 1) to the intended chord grid. Estimates are not listening opinions. Does not return audio.",
   {
     path: file,
     start: num(0, 86400),
@@ -1309,16 +1385,20 @@ add(
     otherPath: file,
     otherStart: num(0, 86400),
     chordSeconds: num(0.25, 4),
+    project,
+    receipt: str(64),
+    otherReceipt: str(64),
   },
-  ["path"],
+  [],
   ["inspect", "compare"],
   ["*"],
 );
 add(
   "listen",
-  "Audition 1–3 authorized local audio excerpts, each with optional label and start in seconds. preview matches loudness by default for comparisons, meters the delivered WAVs and returns a plan. Use includeAudio=true only to send audio to the client. blind shuffles 2–3 same-rate matched WAVs, reveal takes that connection's ticket, listener, preference and timed impressions. Never invent listening evidence. export uses preview plan, confirm and a fresh directory for a self-contained offline comparison and WAV files. No autoplay.",
+  "Audition 1–3 authorized local audio excerpts (path), or up to two explicitly retained Logic takes (receipt per clip and project at top level, same start, duration and rate), each with optional label and start in seconds. preview matches loudness by default for comparisons, meters the delivered WAVs and returns a plan. Use includeAudio=true only to send audio to the client. blind shuffles 2–3 same-rate matched WAVs, reveal takes that connection's ticket, listener, preference and timed impressions. Never invent listening evidence. export uses preview plan, confirm and a fresh directory for a self-contained offline comparison and WAV files. No autoplay.",
   {
-    clips: array(obj({ path: file, label: str(80), start: num(0, 86400) }, ["path"]), 3, 1),
+    project,
+    clips: array(obj({ path: file, receipt: str(64), label: str(80), start: num(0, 86400) }), 3, 1),
     title: str(80),
     seconds: num(0.4, 12),
     matchLoudness: bool,
@@ -1605,9 +1685,56 @@ export function validate(name: string, a: Args): string | undefined {
     if ((a.action === "show" && !a.confirm) || (a.action === "resume" && (!a.review || !a.confirm)))
       return "Showing the panel or resuming changes requires confirmation, and resume requires review.";
   }
-  if (name === "logic_reference" && a.action === "compare" && !a.otherPath)
-    return "Provide a second file to compare.";
+  if (name === "logic_match" || name === "logic_reference") {
+    if ((a.path && a.receipt) || ((a.receipt || a.otherReceipt) && !a.project))
+      return "Choose a local file or use a retained receipt plus its exact project.";
+    if (!(a.path || a.receipt) && !(name === "logic_match" && a.action === "recommend" && (a.style || a.query)))
+      return "Choose an audio source or describe the desired instrument.";
+    if (a.action === "fit" && !a.isolatedNote) return "Use only a single isolated pitched note for fitting.";
+    if (a.action === "compare" && !!a.otherPath === !!a.otherReceipt)
+      return "Choose one secondary file or receipt.";
+    if (a.otherReceipt && !a.receipt) return "Use the retained Logic take as the primary source.";
+  }
+  if (name === "logic_hear") {
+    if (a.action === "forget")
+      return !a.confirm || !a.receipt || !a.project ? "Confirm the retained receipt to clear." : undefined;
+    if (!a.durationMs) return "Specify the excerpt duration.";
+    if (!a.project) return "Provide one fresh named project token.";
+    if (
+      a.action !== "status" &&
+      (!a.expectedPID || !a.plan || !a.confirm || !a.allowCapture || !a.allowSystemPrompt)
+    )
+      return "Consent for this exact source and a possible system prompt is required.";
+    if (["listen", "audition"].includes(String(a.action)) && !a.includeAudio)
+      return "Explicitly authorize passing this audio to the client.";
+    if (a.action === "audition" && (!a.bar || !a.allowSound))
+      return "This action actually plays Logic. Confirm the intended bar and allowSound.";
+    if (a.action === "listen" && a.bar !== undefined) return "Listening to current playback cannot seek.";
+    if (["status", "prepare"].includes(String(a.action)) && a.includeAudio)
+      return "This action never returns audio.";
+  }
+  if (name === "logic_ear") {
+    if (a.action === "challenge" && (!a.skill || a.includeAudio !== true))
+      return "Confirm audio delivery using includeAudio and choose a skill.";
+    if (
+      a.action === "answer" &&
+      (!a.ticket ||
+        !a.listener ||
+        (a.listener === "audioModel" && !a.model) ||
+        !a.choice ||
+        !a.comment ||
+        a.confidence === undefined)
+    )
+      return "Answer on this connection with the real listener and an observation.";
+  }
+
   if (name === "logic_mix") {
+    if (a.action === "suggest" && (a.tracks || a.space || a.includeAudio || a.directory || a.confirm || a.plan))
+      return "Suggest starts from the untreated source and returns only measured proposals.";
+    if (!!a.project !== !!a.workspace || (a.workspace && a.action !== "suggest"))
+      return "Only suggest accepts optional project plus a matching workspace for a live fader preview.";
+    if (a.action !== "suggest" && (a.style || a.intensity || a.focusTrack))
+      return "Use style, focusTrack or intensity only for suggest.";
     if (a.action === "render" && (!a.confirm || !a.plan || !a.directory || a.includeAudio))
       return "Use an exact preview, plan, unused directory and confirm. For inline audio use preview only.";
     if (a.action === "preview" && a.directory) return "The output directory is needed only for render.";
@@ -1617,12 +1744,20 @@ export function validate(name: string, a: Args): string | undefined {
       if (!a.ticket || !a.listener || !a.preference || !a.observations || a.clips)
         return "Reveal needs the ticket and actual timestamped listening notes, without sending the files again.";
     } else if (!Array.isArray(a.clips)) return "Provide local audio clips.";
+    else if ((a.clips as Args[]).some((t) => !!t.path === !!t.receipt || (t.receipt && !a.project)))
+      return "Specify either a file or an explicitly retained receipt and project per source.";
     if (
       a.action === "blind" &&
       (!a.includeAudio || a.matchLoudness === false || (a.clips as Args[]).length < 2)
     )
       return "Blind listening requires at least two matched clips and includeAudio=true.";
     if (a.matchLoudness === false && a.targetLUFS !== undefined) return "Remove targetLUFS or enable matching.";
+    if (
+      Array.isArray(a.clips) &&
+      (a.clips as Args[]).some((t) => t.receipt) &&
+      (a.clips.length > 2 || a.action === "export")
+    )
+      return "Use one or two retained excerpts and no file export.";
     if (a.action === "export" && (!a.directory || !a.confirm || !a.plan))
       return "Preview first and confirm a new directory.";
   }

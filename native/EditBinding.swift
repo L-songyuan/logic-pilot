@@ -149,10 +149,10 @@ extension Session {
         let selection = table.elements("AXSelectedRows")
         let names = ["学习新分配", "学习新分配…", "学习新的分配", "Learn New Assignment", "Learn New Assignment…"]
         let learned = editor.element.all(
-            7, limit: 900, descend: { !["AXOutline", "AXList", "AXTable"].contains($0.role) }
-        ) {
-            ["AXCheckBox", "AXButton"].contains($0.role) && matches($0.label, names) && $0.number == 1
-        }
+            7, limit: 900, descend: { !["AXOutline", "AXList", "AXTable"].contains($0.role) },
+            {
+                ["AXCheckBox", "AXButton"].contains($0.role) && matches($0.label, names) && $0.number == 1
+            })
         let title = selection.first?.children.first?.children.first?.string("AXValue") ?? ""
         guard learned.count == 1, selection.count == 1,
             title == a.str("expectedTitle") || title == a.str("expectedTitle") + " *"

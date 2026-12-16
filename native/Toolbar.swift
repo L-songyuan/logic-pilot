@@ -62,8 +62,8 @@ struct Toolbar {
         if let group = w.element.children.first(where: { $0.role == "AXGroup" && matches($0.desc, ["轨道", "Tracks"]) })
         {
             let headerButtons = group.all(
-                4, limit: 120, descend: { !["AXScrollArea", "AXLayoutItem", "AXSplitGroup"].contains($0.role) }
-            ) { $0.role == "AXCheckBox" }
+                4, limit: 120, descend: { !["AXScrollArea", "AXLayoutItem", "AXSplitGroup"].contains($0.role) },
+                { $0.role == "AXCheckBox" })
             for button in headerButtons {
                 let help = norm(button.string("AXHelp"))
                 if ["显示/隐藏自动化", "show/hideautomation"].contains(where: help.hasPrefix) {

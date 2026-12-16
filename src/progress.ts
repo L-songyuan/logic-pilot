@@ -20,6 +20,7 @@ const labels: Record<string, string> = {
   template: "工程模板",
   patch: "音色副本",
   rack: "乐器音色",
+  match: "音色匹配",
   edit: "工程编辑",
   mapping: "控制器映射",
   synth: "合成器",
@@ -47,6 +48,8 @@ const labels: Record<string, string> = {
   notes: "MIDI 音符",
   audio: "音频分析",
   sample: "插件输出",
+  hear: "工程实听",
+  ear: "听辨校验",
   listen: "音频对比",
   mix: "分轨混音",
   reference: "参考分析",
@@ -179,6 +182,7 @@ export function stamp(s: Outcome, project: string): Stamp {
 }
 export function liveCommand(op: string, action: string) {
   if ((op === "transport" && action === "stop") || (op === "live_midi" && action === "release")) return false;
+  if (op === "hear" && action !== "audition") return false;
   if (op === "notes" && action === "applySync") return true;
   if (op === "workspace") return action === "apply" || action === "restore";
   if (op === "sync") return action === "import";
@@ -186,6 +190,7 @@ export function liveCommand(op: string, action: string) {
   if (
     [
       "vital",
+      "match",
       "patch",
       "midi",
       "audio",
@@ -194,6 +199,7 @@ export function liveCommand(op: string, action: string) {
       "package",
       "find",
       "listen",
+      "ear",
       "reference",
       "mix",
     ].includes(op)

@@ -28,6 +28,8 @@ const instructions = [
   "Use logic_progress begin on a persistent session to cooperate. Never resume a paused job without checking human edits and intent. Prefer an explicitly selected Pilot Bridge instance for progress. Show the separate panel only when requested. logic_sync staging does not import into the DAW. Verify visible region matches after import.",
   "Use logic_workspace status and check before resuming work in an existing project. Never replay a pending write. Require a fresh plan and review any manual conflicts or selection changes. Only link exact targets. logic_template preserves a supplied, saved project's setup. A profile alone does not load instruments or effects.",
   "For native edits use logic_edit inspect then preview one selected target. Confirm and read the exact result. Direct moves/trims can be restored by a same-connection receipt. Do not assume that a global undo corresponds to the last geometry change. Never guess an assignment or capture unrequested buffered MIDI.",
+  "For actual Logic project audio use logic_hear status first. Get consent for the exact excerpt, possible system prompt, and any playback. Listen only to the delivered WAV with sourceVerified=true. Never substitute file previews, a plug-in, or ear tests. Check audioOrigin. Do not automatically repeat. Retain only if comparison or analysis of these exact frames is authorized.",
+  "Use logic_match for single-pitch estimates and local preset suggestions, and logic_mix suggest for alternate settings. Fit and mix previews are offline candidates only. Blind feedback is advisory and does not authorize edits.",
   "Use logic_reference for file measurements and logic_mix for offline timeline renders. Return media only for authorized excerpts. logic_listen sends separate ordered audio blocks when requested. If audio is unavailable, say so. Do not substitute meters for listening, or describe an offline render as a project change.",
   "Only use logic_sample sample for a particular excerpt the user specifically wants returned to the model. Check the selected host, ID and routing. Never start playback, take another excerpt or sample other channels without that intent.",
   "Use logic_patch for new, verified preset copies. logic_rack switches only an existing Pilot Rack using a measured logic_vital recipe. Require exact PID, nonzero Bridge ID and current revision. Ordinary Vital inserts and new file imports are separate. Never assume a saved project or audible result.",
@@ -84,6 +86,21 @@ const prompts: Record<string, [string, string]> = {
 };
 export function format(out: Outcome): CallToolResult {
   const { _image, _audio, _clips, ...data } = out;
+  if (_audio || _clips) {
+    if (!data.audioOrigin)
+      data.audioOrigin =
+        out.source === "logic_process_output"
+          ? "logic_process_output"
+          : out.instance
+            ? "pilot_bridge_output"
+            : out.skill
+              ? "synthetic_test"
+              : out.instrument === "vital"
+                ? "isolated_vital"
+                : out.inLogic === false
+                  ? "offline_mix"
+                  : "audio_file";
+  }
   const content: CallToolResult["content"] = [{ type: "text", text: JSON.stringify(data) }];
   if (typeof _image === "string") content.push({ type: "image", mimeType: "image/jpeg", data: _image });
   if (typeof _audio === "string") content.push({ type: "audio", mimeType: "audio/wav", data: _audio });

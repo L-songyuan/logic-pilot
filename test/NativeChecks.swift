@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import CoreMIDI
 import Foundation
@@ -126,7 +127,71 @@ struct NativeChecks {
             try check("armed switch review " + key, value == key)
         }
     }
+    static func outputAudio() throws {
+        func push(_ out: OutputBuffer, _ position: Double, _ samples: [Float], channels: UInt32 = 2) {
+            var time = AudioTimeStamp()
+            time.mFlags = .sampleTimeValid
+            time.mSampleTime = position
+            var data = samples
+            data.withUnsafeMutableBytes { memory in
+                var list = AudioBufferList(
+                    mNumberBuffers: 1,
+                    mBuffers: AudioBuffer(
+                        mNumberChannels: channels, mDataByteSize: UInt32(memory.count), mData: memory.baseAddress))
+                out.accept(&list, time)
+            }
+        }
+        let good = OutputBuffer(4)
+        push(good, 164, [0.2, -0.2])
+        try check("no samples before arming", good.frames == 0 && good.received == 1)
+        good.armed = true
+        push(good, 300, [1, -1, 0.3, -0.3])
+        push(good, 302, [0.8, 0.1, 0.6, -0.7, 0.9, -0.9])
+        let stereo = try good.finish(48000)
+        try check(
+            "preserve channel order, no samples after requested length",
+            stereo.left == [1, 0.3, 0.8, 0.6] && stereo.right == [-1, -0.3, 0.1, -0.7])
+        try check("continuous source sequence", good.first == 300 && good.last == 304 && good.blocks == 2)
+        good.clear()
+        try check("private window cleared", (0..<4).allSatisfy({ good.left[$0] == 0 && good.right[$0] == 0 }))
+        for problem in ["gap", "repeat", "nan", "missing", "badStereo"] {
+            let x = OutputBuffer(2)
+            x.armed = true
+            push(x, 10, [1, 1])
+            switch problem {
+            case "gap": push(x, 13, [1, 1])
+            case "repeat": push(x, 10, [1, 1])
+            case "nan": push(x, 11, [Float.nan, 1])
+            case "badStereo": push(x, 11, [1, 1], channels: 1)
+            default: break
+            }
+            try fails("hear_gap") { _ = try x.finish(48000) }
+        }
+        let planar = OutputBuffer(2)
+        var time = AudioTimeStamp()
+        time.mFlags = .sampleTimeValid
+        let list = AudioBufferList.allocate(maximumBuffers: 2)
+        defer { free(list.unsafeMutablePointer) }
+        var left: [Float] = [0.5, -0.5]
+        var right: [Float] = [0.2, -0.2]
+        left.withUnsafeMutableBytes { l in
+            right.withUnsafeMutableBytes { r in
+                list[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 8, mData: l.baseAddress)
+                list[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 8, mData: r.baseAddress)
+                planar.armed = true
+                planar.accept(UnsafePointer(list.unsafeMutablePointer), time)
+            }
+        }
+        let separate = try planar.finish(44100)
+        try check("noninterleaved stereo frames", separate.left == left && separate.right == right)
+        for k in EarSignal.tasks.keys {
+            let a = EarSignal.create(k, subtle: false, high: true, hz: 300, seed: 3)
+            let b = EarSignal.create(k, subtle: false, high: false, hz: 300, seed: 3)
+            try check("distinct procedural audio " + k, a.left != b.left && a.count == 48000)
+        }
+    }
     static func run() throws {
+        try outputAudio()
         try edits()
         let row: Obj = [
             "event": "e1", "Status": "Note", "pitch": 60, "velocity": 93, "Position": [1, 1, 1, 1],
