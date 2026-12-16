@@ -1,26 +1,31 @@
 {
   "name": "logic-pilot-mcp",
-  "version": "1.1.0",
-  "description": "A local macOS MCP server for Logic Pro with live, localized controls and verified readback",
+  "version": "2.0.0",
+  "description": "Local MCP control for Logic Pro",
   "type": "module",
   "private": true,
   "engines": {
     "node": ">=22.13"
   },
   "scripts": {
+    "build:au": "bash scripts/build-au.sh",
     "build:native": "bash scripts/build-native.sh",
     "build:js": "node scripts/bundle.mjs",
     "typecheck": "tsc --noEmit",
-    "build": "npm run typecheck && npm run build:native && npm run build:js",
+    "build": "npm run typecheck && npm run build:native && npm run build:js && npm run build:au",
     "test": "node --experimental-strip-types --test test/*.test.mjs",
     "doctor": "node dist/main.mjs doctor",
     "start": "node dist/main.mjs",
+    "test:surface": "bash scripts/test-surface.sh",
+    "test:install": "node test/installer.integration.mjs",
+    "test:au": "bash scripts/test-au.sh",
     "test:native": "bash scripts/test-native.sh",
     "guide": "node scripts/guide.mjs",
     "guide:local": "node scripts/guide.mjs --local",
     "verify:codex": "node scripts/verify-codex.mjs",
-    "check": "npm run build && npm test && npm run test:native && npm run guide",
+    "check": "npm run build && npm test && npm run test:native && npm run test:surface && npm run guide",
     "format": "xcrun swift-format format --in-place --parallel native/*.swift test/*.swift && prettier --write src/*.ts scripts/*.mjs test/*.mjs assets/*.js",
+    "au": "node scripts/component.mjs",
     "package:local": "node scripts/pack.mjs"
   },
   "dependencies": {

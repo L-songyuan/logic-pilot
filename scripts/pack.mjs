@@ -46,9 +46,20 @@ const base = [
   "examples/pilot.mid.json",
   "examples/自动化曲线.json",
 ];
-for (const folder of ["scripts", "native", "src", "test"]) {
+const component = "dist/Logic Pilot Bridge.component";
+const componentBinary = component + "/Contents/MacOS/PilotBridge";
+base.push(
+  componentBinary,
+  ...[
+    "Info.plist",
+    "Resources/AudioUnitSDK-LICENSE.txt",
+    "Resources/NOTICE.txt",
+    "_CodeSignature/CodeResources",
+  ].map((f) => component + "/Contents/" + f),
+);
+for (const folder of ["scripts", "native", "src", "test", "audio-unit"]) {
   for (const entry of readdirSync(join(root, folder))) {
-    if (entry.startsWith(".") || !/\.(?:ts|swift|mjs|sh|html)$/.test(entry)) continue;
+    if (entry.startsWith(".") || !/\.(?:ts|swift|mjs|sh|html|cpp|hpp|plist)$/.test(entry)) continue;
     base.push(folder + "/" + entry);
   }
 }
@@ -66,7 +77,7 @@ try {
       to = join(stage, item);
     const info = lstatSync(from);
     if (!info.isFile()) throw Error("Unexpected non-file: " + item);
-    if (!/\.(?:wav|mid)$/.test(item) && item !== "dist/logic-bridge") {
+    if (!/\.(?:wav|mid)$/.test(item) && item !== "dist/logic-bridge" && item !== componentBinary) {
       const content = readFileSync(from, "utf8");
       if (/\/Users\/[^/ "'\n]+\//.test(content)) throw Error("Machine-specific path in " + item);
     }
@@ -77,6 +88,15 @@ try {
   }
   writeFileSync(join(stage, "SHA256SUMS"), sums.join("\n") + "\n");
   run("/usr/bin/codesign", ["--verify", "--strict", join(stage, "dist/logic-bridge")]);
+  run("/usr/bin/codesign", ["--verify", "--strict", join(stage, component)]);
+  const info = JSON.parse(
+    run("/usr/bin/plutil", ["-convert", "json", "-o", "-", join(stage, component, "Contents/Info.plist")]),
+  );
+  if (
+    info.CFBundleShortVersionString !== product.version ||
+    info.CFBundleIdentifier !== "local.logicpilot.PilotBridge"
+  )
+    throw Error("Component version mismatch.");
   mkdirSync(release, { recursive: true });
   const out = join(release, name + ".zip");
   const building = join(release, ".staging-" + process.pid + ".zip");
@@ -91,6 +111,9 @@ try {
     }
     const tools = JSON.parse(run(join(result, "logic-pilot"), ["tools"], { cwd: extracted }));
     run("/usr/bin/codesign", ["--verify", "--strict", join(result, "dist/logic-bridge")]);
+    run("/usr/bin/codesign", ["--verify", "--strict", join(result, component)]);
+    for (const key of ["logic_surface", "logic_au"])
+      if (!tools.some((t) => t.name === key)) throw Error("Missing tool " + key);
     renameSync(building, out);
     const hash = digest(out);
     writeFileSync(out + ".sha256", hash + "  " + name + ".zip\n");

@@ -20,7 +20,7 @@ const all = cli("tools");
 const policy = cli("call", "mode");
 const version = JSON.parse(read(join(root, "package.json"))).version;
 const order =
-  "snapshot state mode doctor project package history transfer files transport tracks regions events notes midi live_midi mixer plugins batch library bounce audio find menu commands inspect dialog ui options key screen gesture".split(
+  "snapshot state mode doctor project package history transfer files transport tracks regions events notes midi live_midi surface mixer au plugins batch library bounce audio find menu commands inspect dialog ui options key screen gesture".split(
     " ",
   );
 const controls = [...rows]

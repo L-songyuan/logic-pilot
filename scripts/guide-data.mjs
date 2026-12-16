@@ -1,6 +1,20 @@
 // Short, operator-facing examples. A row is a route, not a claim that every subcommand is validated.
 export const rows = [
   [
+    "au",
+    "混音",
+    "Pilot Bridge 效果器",
+    "按独立实例读取宿主节拍、走带和声音电平，设置增益、平衡、宽度和实例编号。meter 只采集渲染中的电平，不发起播放。",
+    "列出 Pilot Bridge 实例，标出最近仍有音频渲染的通道，只读不播放。",
+  ],
+  [
+    "surface",
+    "混音",
+    "Mackie 控制台",
+    "status 读配对和反馈，compare 对照轨头和控制台指示灯。通道组变化或名称不明时停止。硬件保存只用于已经命名、获得授权且有校验备份的工程。",
+    "检查虚拟控制台是否已配对，列出反馈灯和当前 8 个硬件通道。不要启动端口或发送指令。",
+  ],
+  [
     "mode",
     "工程",
     "后台模式",

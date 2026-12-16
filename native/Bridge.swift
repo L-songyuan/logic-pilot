@@ -16,7 +16,19 @@ struct LogicBridge {
         if operation == "live_midi" && a.str("action") == "ports" {
             return observed(["inputs": LogicEndpoint.available().map(\.item)])
         }
+        if operation == "au", ControlMode.read["au"]?.contains(a.str("action")) == true {
+            return try PilotUnits.handle(a)
+        }
+        if operation == "surface", a.str("action") == "status" { return try SurfaceService.handle(a) }
         let lock = try ExclusiveAccess()
+        if operation == "au" {
+            defer { lock.release() }
+            return try PilotUnits.handle(a)
+        }
+        if operation == "surface" {
+            defer { lock.release() }
+            return try SurfaceService.handle(a)
+        }
         if operation == "project", a.str("action") == "launch" {
             defer { lock.release() }
             return try launchLogic()
@@ -55,6 +67,13 @@ struct LogicBridge {
         }
     }
     static func main() {
+        if CommandLine.arguments.dropFirst().first == "--serve-surface" {
+            do { try SurfaceService.listen() } catch {
+                FileHandle.standardError.write(Data(String(describing: error).utf8))
+                exit(1)
+            }
+            return
+        }
         var out: Obj
         var before: VisibilitySample?
         do {
@@ -65,7 +84,7 @@ struct LogicBridge {
             if !ControlMode.interactive
                 && [
                     "transport", "tracks", "regions", "batch", "mixer", "events", "ui", "project", "plugins",
-                    "live_midi",
+                    "live_midi", "surface", "au",
                 ].contains(o.str("op"))
             {
                 let args = o["args"] as? Obj ?? [:]

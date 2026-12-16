@@ -71,3 +71,110 @@ test("offline operations do not depend on a running Logic or UI privileges", mac
   const ports = await native("live_midi", { action: "ports" });
   assert.equal(ports.status, "observed");
 });
+
+test("invalid control-surface and bridge writes are rejected before native dispatch", async () => {
+  const { Engine } = await import("../src/engine.ts");
+  const engine = new Engine(false);
+  const base = { session: "offline", confirm: true, project: "p_unrelated" };
+  const instance = "au-0000000000000000";
+  for (const [op, args] of [
+    ["surface", { action: "start" }],
+    ["surface", { action: "disconnect", confirm: true }],
+    ["surface", { action: "save", ...base }],
+    ["surface", { action: "play", ...base }],
+    ["surface", { action: "mute", ...base, bank: "b", strip: 1, expectedLabel: "Bass", track: "t" }],
+    ["surface", { action: "bank", ...base, bank: "b" }],
+    ["surface", { action: "fader", ...base, strip: 1, bank: "b", expectedLabel: "Bass", track: "t", raw: 12 }],
+    [
+      "surface",
+      { action: "solo", ...base, strip: 9, bank: "b", expectedLabel: "Bass", enabled: true, track: "t" },
+    ],
+    ["surface", { action: "status", rawMidi: [144, 80, 127] }],
+    ["au", { action: "read", instance: "../surface" }],
+    ["au", { action: "set", parameter: "trim", value: 1, instance, confirm: true }],
+    ["au", { action: "set", parameter: "trim", value: 1, instance, expected: 0 }],
+    ["au", { action: "set", parameter: "bypass", value: 1, instance, expected: 0, confirm: true }],
+    ["au", { action: "wait", instance, timeoutMs: 8001 }],
+    ["au", { action: "meter", instance, durationMs: 90 }],
+  ]) {
+    const reply = await engine.call("logic_" + op, args);
+    assert.equal(reply.code, "invalid_arguments", JSON.stringify(args));
+    assert.deepEqual(reply.dispatched, []);
+  }
+});
+
+test("read-only mode covers every optional hardware and audio mutation", async () => {
+  const { Engine } = await import("../src/engine.ts");
+  const { descriptors, safe } = await import("../src/catalog.ts");
+  const e = new Engine(true);
+  for (const [name, read] of [
+    ["logic_au", ["list", "read", "wait", "meter"]],
+    ["logic_surface", ["status", "compare"]],
+  ]) {
+    const all = descriptors.find((t) => t.name === name).inputSchema.properties.action.enum;
+    assert.deepEqual(
+      all.filter((action) => safe(name, { action })),
+      read,
+    );
+    for (const action of all.filter((action) => !read.includes(action))) {
+      const a =
+        name === "logic_surface"
+          ? {
+              action,
+              project: "p_stale",
+              session: "stale",
+              bank: "b_old",
+              strip: 1,
+              track: "t_x",
+              enabled: true,
+              expectedLabel: "Bass",
+              raw: 11000,
+              expectedRaw: 11001,
+              direction: "left",
+              confirm: true,
+              checkpoint: "none",
+              allowSound: true,
+            }
+          : {
+              action,
+              instance: "au-0000000000000000",
+              parameter: "width",
+              expected: 100,
+              value: 90,
+              confirm: true,
+            };
+      const reply = await e.call(name, a);
+      assert.equal(reply.code, "read_only", action);
+      assert.deepEqual(reply.dispatched, []);
+    }
+  }
+});
+
+test("optional resources work without loading a plug-in or starting ports", mac, async () => {
+  const c = await connect({ env: { LOGIC_PILOT_READ_ONLY: "1", LOGIC_PILOT_INTERACTIVE: "0" } });
+  try {
+    const m = await c.call("mode");
+    const inventory = (await c.client.listTools()).tools;
+    for (const [key, action] of [
+      ["au", "list"],
+      ["surface", "status"],
+    ]) {
+      const tool = inventory.find((t) => t.name === "logic_" + key);
+      const policy = tool._meta["local.logicpilot/mode"];
+      assert.ok(policy.read.includes(action));
+      assert.deepEqual(policy.read.toSorted(), m.readActions[key].toSorted());
+      assert.deepEqual(policy.direct.toSorted(), m.backgroundActions[key].toSorted());
+      const response = await c.client.readResource({ uri: "logicpilot://" + key });
+      const data = JSON.parse(response.contents[0].text);
+      assert.equal(data.status, "observed");
+      if (key === "surface") {
+        assert.equal(typeof data.linkFresh, "boolean");
+        if (!data.active) assert.equal(data.linkFresh, false);
+      } else {
+        assert.equal(data.count, data.instances.length);
+      }
+    }
+  } finally {
+    await c.close();
+  }
+});

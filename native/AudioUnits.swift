@@ -1,0 +1,198 @@
+import AudioToolbox
+import Foundation
+
+enum PilotUnits {
+    static let fields = ["trim", "balance", "width", "tag"]
+    static let ranges: [ClosedRange<Double>] = [-60...6, -100...100, 0...200, 0...999]
+    static func enrich(_ reply: Obj) -> Obj {
+        var data = reply
+        let age = reply.number("ageMs")
+        let active = !reply.flag("bypass") && (age.map { $0 >= 0 && $0 < 1500 } ?? false)
+        data["freshRender"] = active
+        data["scope"] =
+            "One Pilot Bridge instance. Render values are last observed; transport is available only if the host supplied callbacks. No raw audio leaves the audio unit."
+        if var render = reply["render"] as? Obj {
+            for name in ["inPeakL", "inPeakR", "outPeakL", "outPeakR", "rmsL", "rmsR", "peakHold"] {
+                if let linear = render.number(name) { render[name + "DbFS"] = roundedDB(linear) }
+            }
+            data["render"] = render
+        }
+        return data
+    }
+    static func read(_ instance: String) throws -> Obj {
+        let reply = try LocalChannel.request(instance, line: Data("GET".utf8), timeoutMs: 450)
+        guard reply.int("api") == 2, reply.str("instance") == instance, reply.str("status") == "observed",
+            reply["parameters"] is Obj
+        else {
+            throw Problem("au_changed", "The requested audio unit has been unloaded or its identity changed.")
+        }
+        return enrich(reply)
+    }
+    static func instances() -> [Obj] {
+        let paths = (try? fm.contentsOfDirectory(atPath: LocalChannel.directory.path)) ?? []
+        return paths.filter { $0.hasPrefix("au-") && $0.hasSuffix(".sock") }.sorted().prefix(128).compactMap {
+            name -> Obj? in
+            let id = String(name.dropLast(5))
+            guard let d = try? read(id) else { return nil }
+            return compact([
+                "instance": id, "pid": d["pid"], "parameters": d["parameters"], "bypass": d["bypass"],
+                "freshRender": d["freshRender"], "ageMs": d["ageMs"], "sequence": d["sequence"],
+            ])
+        }
+    }
+    static func registered() -> Bool {
+        var desc = AudioComponentDescription(
+            componentType: kAudioUnitType_Effect, componentSubType: 0x506c_6232, componentManufacturer: 0x4c50_696c,
+            componentFlags: 0, componentFlagsMask: 0)
+        return AudioComponentFindNext(nil, &desc) != nil
+    }
+    /// Read a short sequence of already-rendered block summaries. This never
+    /// asks a host to pull audio or start a transport, and returns no PCM.
+    static func meter(_ id: String, _ before: Obj, _ durationMs: Int) throws -> Obj {
+        let start = ProcessInfo.processInfo.systemUptime
+        let end = start + Double(durationMs) / 1000
+        let initial = before.int("sequence")
+        var sequence = initial
+        var observedPeaks = [String: Double]()
+        var frames = 0
+        var blocks = 0
+        var playing = 0
+        var energy = [String: Double]()
+        var counts = [String: Int]()
+        var correlation: Double?
+        var last = before
+        var sample: Obj?
+        while ProcessInfo.processInfo.systemUptime < end {
+            ms(min(50, max(1, Int((end - ProcessInfo.processInfo.systemUptime) * 1000))))
+            last = try read(id)
+            guard last.int("pid") == before.int("pid") else {
+                throw Problem("au_reloaded", "Instance changed during metering.")
+            }
+            guard last.flag("freshRender"), last.int("sequence") > sequence,
+                let block = last["render"] as? Obj, block.int("blockFrames") > 0
+            else { continue }
+            sequence = last.int("sequence")
+            let size = block.int("blockFrames")
+            frames += size
+            blocks += 1
+            if block.int("playing") == 1 { playing += 1 }
+            for k in ["inPeakL", "inPeakR", "outPeakL", "outPeakR"] {
+                if let level = block.number(k), level >= 0 { observedPeaks[k] = max(observedPeaks[k] ?? 0, level) }
+            }
+            for k in ["rmsL", "rmsR"] {
+                if let rms = block.number(k), rms >= 0 {
+                    energy[k, default: 0] += rms * rms * Double(size)
+                    counts[k, default: 0] += size
+                }
+            }
+            if let value = block.number("correlation") { correlation = min(correlation ?? 1, value) }
+            sample = block
+        }
+        var linear = observedPeaks
+        for (k, value) in energy {
+            if let count = counts[k], count > 0 { linear[k] = sqrt(value / Double(count)) }
+        }
+        var db = Obj()
+        for (k, v) in linear { db[k] = roundedDB(v) }
+        return observed(
+            compact([
+                "instance": id, "advanced": blocks > 0, "sampledBlocks": blocks, "sampledFrames": frames,
+                "elapsedMs": Int((ProcessInfo.processInfo.systemUptime - start) * 1000),
+                "firstSequence": initial, "lastSequence": sequence, "sampledWhilePlaying": playing,
+                "linear": linear, "dBFS": db, "minimumBlockCorrelation": correlation,
+                "bypass": last["bypass"], "lastBlock": sample,
+                "scope": blocks > 0
+                    ? "Sparse snapshots of new audio blocks only. Peak and RMS exclude unsampled blocks. No playback, raw audio or continuous loudness measurement."
+                    : "No new rendered block observed. Silence cannot be inferred. Playback was not started.",
+            ]))
+    }
+    static func handle(_ a: Obj) throws -> Obj {
+        let action = try a.require("action")
+        if action == "list" {
+            let list = instances()
+            return observed([
+                "registered": registered(), "instances": list, "count": list.count,
+                "scope":
+                    "Initialized Pilot Bridge effects only. Insert in an audio FX slot and use a different Bridge ID per strip. A silent, bypassed or suspended instance may have no recent render.",
+            ])
+        }
+        let id = try a.require("instance")
+        guard id.hasPrefix("au-") else { throw Problem("invalid_instance", "Choose an instance from logic_au list.") }
+        let before = try read(id)
+        if action == "read" { return before }
+        if action == "meter" { return try meter(id, before, max(100, min(a.int("durationMs", 1000), 8000))) }
+        if action == "wait" {
+            let start = a.int("afterSequence", before.int("sequence"))
+            let end =
+                ProcessInfo.processInfo.systemUptime + Double(max(1, min(a.int("timeoutMs", 1200), 8000))) / 1000
+            var last = before.int("sequence")
+            repeat {
+                let next = try read(id)
+                last = next.int("sequence", last)
+                if next.int("sequence") > start && next.flag("freshRender") {
+                    var result = next
+                    result["advanced"] = true
+                    return result
+                }
+                ms(45)
+            } while ProcessInfo.processInfo.systemUptime < end
+            return observed([
+                "advanced": false, "afterSequence": start, "lastSequence": last, "instance": id,
+                "message": "No later render observed. Playback was not started.",
+            ])
+        }
+        guard action == "set", a.flag("confirm"), let field = fields.firstIndex(of: a.str("parameter")),
+            let value = a.number("value"), let expected = a.number("expected"), value.isFinite, expected.isFinite,
+            ranges[field].contains(value), field != 3 || value.rounded() == value
+        else {
+            throw Problem(
+                "au_parameter",
+                "Provide an explicit instance, expected, confirm and an in-range trim, balance, width or integer tag."
+            )
+        }
+        guard let params = before["parameters"] as? Obj, let current = params.number(fields[field]),
+            abs(current - expected) <= 0.00001
+        else { throw Problem("changed", "Parameter changed. Read the same instance again.") }
+        if let tag = a.number("expectedTag"), tag != params.number("tag") {
+            throw Problem("au_tag_changed", "Bridge ID changed. Refresh the list.")
+        }
+        if let rendered = before["render"] as? Obj, rendered.int("recording") == 1,
+            (before.number("ageMs") ?? .infinity) < 1500
+        {
+            throw Problem("recording", "No background parameter edits during active recording.")
+        }
+        if abs(current - value) <= 0.00001 {
+            return verified(
+                ["instance": id, "parameter": fields[field], "actual": current, "before": current, "changed": false],
+                "Parameter already has the requested value.")
+        }
+        // One command, one exact socket. Do not route by mutable track name or a tag alone.
+        let cmd = "SET \(id) \(field) \(expected) \(value)"
+        let reply = try LocalChannel.request(id, line: Data(cmd.utf8), write: true)
+        if ["refused", "uncertain"].contains(reply.str("status")) { return reply }
+        guard reply.str("instance") == id, reply.int("pid") == before.int("pid") else {
+            throw Problem("au_reloaded", "Instance changed during the write.")
+        }
+        ms(55)
+        let after = try read(id)
+        let actual = (after["parameters"] as? Obj)?.number(fields[field])
+        let applied = ["appliedTrim", "appliedBalance", "appliedWidth", "appliedTag"][field]
+        let render = after["render"] as? Obj
+        let rendered =
+            after.flag("freshRender") && after.int("sequence") > before.int("sequence")
+            && abs((render?.number(applied) ?? .infinity) - value) < 0.00002 && render?.int("smoothingFrames") == 0
+        let summary = compact([
+            "instance": id, "parameter": fields[field], "before": current, "requested": value, "actual": actual,
+            "newRenderObserved": rendered, "parameters": after["parameters"],
+        ])
+        if abs((actual ?? .infinity) - value) < 0.00002 {
+            return verified(
+                summary,
+                rendered
+                    ? "Parameter and a new completed render agree."
+                    : "Parameter read back. The host has not confirmed a fresh, settled render. Project persistence is not implied."
+            )
+        }
+        return sent(summary, "Value changed or automation overrode the request.")
+    }
+}

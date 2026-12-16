@@ -621,6 +621,62 @@ add(
   ["ports", "notes", "cc", "bend", "pressure", "program", "target", "release"],
   ["ports"],
 );
+add(
+  "surface",
+  "Optional two-way Mackie Control over dedicated CoreMIDI ports. Start only with consent, then pair both ports once in Logic. status reads the current session, strip bank and LEDs. compare checks these against exposed Logic controls. A selection hint never identifies a write target. sync sends only a connection query. First discovery may show Logic’s setup window. Writes require confirm, fresh session and active project token. Save requires a verified checkpoint and a named, modified project. Channels require unique full track and LCD labels, strip 1–8 and bank. Never guess a bank or retry a sent command.",
+  {
+    project,
+    confirm,
+    session: str(80),
+    bank: str(64),
+    direction: choice("left", "right"),
+    track: str(64),
+    expectedLabel: str(7),
+    strip: int(1, 8),
+    raw: int(0, 16383),
+    expectedRaw: int(0, 16383),
+    checkpoint: str(64),
+    enabled: bool,
+    allowSound: bool,
+  },
+  [],
+  [
+    "status",
+    "compare",
+    "start",
+    "disconnect",
+    "sync",
+    "save",
+    "stop",
+    "play",
+    "cycle",
+    "metronome",
+    "mute",
+    "solo",
+    "select",
+    "fader",
+    "bank",
+  ],
+  ["status", "compare"],
+);
+add(
+  "au",
+  "Find initialized Logic Pilot Bridge audio effects or read a specific instance. Only this utility's own trim (dB), balance (-100..100), stereo width (0..200%) and integer tag (0..999) are addressable. Require exact instance, expected current value and confirm. Use meter for short, sparse peak/RMS observations during existing playback. No fresh block is different from silence. A rendered value is stronger evidence than a parameter set. No activation, recording or playback. Instances may belong to another host. Only edit an identified instance.",
+  {
+    instance: str(24),
+    parameter: choice("trim", "balance", "width", "tag"),
+    value: num(-100, 999),
+    expected: num(-100, 999),
+    expectedTag: int(0, 999),
+    afterSequence: int(0, 1e13),
+    durationMs: int(100, 8000),
+    timeoutMs: int(1, 8000),
+    confirm,
+  },
+  [],
+  ["list", "read", "wait", "meter", "set"],
+  ["list", "read", "wait", "meter"],
+);
 const ajv = new Ajv({ strict: true, allErrors: true, ownProperties: true });
 const validators = new Map<string, ReturnType<Ajv["compile"]>>();
 export function validate(name: string, a: Args): string | undefined {
@@ -637,6 +693,31 @@ export function validate(name: string, a: Args): string | undefined {
       " " +
       JSON.stringify(fn.errors?.[0]?.params ?? {})
     );
+  if (name === "logic_au" && a.action !== "list") {
+    if (typeof a.instance !== "string" || !/^au-[0-9a-f]{16}$/.test(a.instance))
+      return "Select a fresh instance from logic_au list.";
+    if (a.action === "set" && (!a.confirm || a.expected === undefined || a.value === undefined || !a.parameter))
+      return "Provide the exact parameter, value, expected and explicit confirm=true.";
+  }
+  if (name === "logic_surface" && !["status", "compare"].includes(String(a.action))) {
+    if (!a.confirm) return "Explicit confirmation required to operate the optional control surface.";
+    if (a.action !== "start" && !a.session) return "Read the current surface session first.";
+    if (!["start", "disconnect", "sync"].includes(String(a.action)) && !a.project)
+      return "Identify the active project first.";
+    if (a.action === "save" && !a.checkpoint) return "A verified checkpoint of this named project is required.";
+    if (a.action === "play" && !a.allowSound) return "Playback requires allowSound=true.";
+    if (
+      ["mute", "solo", "select", "fader"].includes(String(a.action)) &&
+      (!a.strip || !a.track || !a.bank || !a.expectedLabel)
+    )
+      return "Provide unique strip, track, bank and expectedLabel.";
+    if (["mute", "solo", "cycle", "metronome"].includes(String(a.action)) && a.enabled === undefined)
+      return "Specify enabled for the requested switch.";
+    if (a.action === "bank" && (!a.bank || !a.direction))
+      return "Choose left or right and use the latest bank token.";
+    if (a.action === "fader" && (a.raw === undefined || a.expectedRaw === undefined))
+      return "Both raw and expectedRaw are required.";
+  }
   if (name === "logic_batch") {
     for (const change of a.changes as Args[]) {
       const isSwitch = change.field === "mute" || change.field === "solo";

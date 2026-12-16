@@ -66,7 +66,18 @@ try {
   assert.ok(server, "Logic Pilot not discovered. Install before testing.");
   assert.ok(!server.toolsError, server.toolsError || "Tool discovery failed");
   const names = Object.keys(server.tools);
-  assert.ok(names.includes("logic_state") && names.includes("logic_midi"));
+  for (const required of ["logic_state", "logic_midi", "logic_surface", "logic_au"]) {
+    assert.ok(names.includes(required), "Missing tool " + required);
+  }
+  for (const uri of ["logicpilot://surface", "logicpilot://au", "logicpilot://mode"]) {
+    const res = await send("mcpServer/resource/read", { server: "logic-pilot", uri });
+    const data = JSON.parse(res.contents[0].text);
+    assert.equal(data.status, "observed", uri + " " + data.code);
+    if (uri === "logicpilot://mode") {
+      assert.ok(data.readActions.surface.includes("compare"));
+      assert.ok(data.readActions.au.includes("list"));
+    }
+  }
   const resource = await send("mcpServer/resource/read", { server: "logic-pilot", uri: "logicpilot://health" });
   const health = JSON.parse(resource.contents[0].text);
   const skills = await send("skills/list", { cwds: [root], forceReload: true });

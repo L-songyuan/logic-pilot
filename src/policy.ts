@@ -28,10 +28,9 @@ export async function getInventory() {
         : available.length
           ? " Background supports " + available.join(", ") + ". Other actions require interactive mode."
           : " Interactive only. Disabled in the default background server.";
-    const sound =
-      tool.name === "logic_transport" || tool.name === "logic_live_midi"
-        ? " Playback and sounding live messages require explicit allowSound=true."
-        : "";
+    const sound = ["logic_transport", "logic_live_midi", "logic_surface"].includes(tool.name)
+      ? " Playback and sounding live messages require explicit allowSound=true."
+      : "";
     const metadata = {
       mode: mode.mode ?? "unknown",
       readOnly: process.env.LOGIC_PILOT_READ_ONLY === "1",

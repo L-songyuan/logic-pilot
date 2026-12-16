@@ -7,6 +7,7 @@ enum ControlMode {
     static let interactive = ProcessInfo.processInfo.environment["LOGIC_PILOT_INTERACTIVE"] == "1"
     static let name = interactive ? "interactive" : "background"
     static let read: [String: Set<String>] = [
+        "au": ["list", "read", "wait", "meter"], "surface": ["status", "compare"],
         "midi": ["read"], "notes": ["capture", "compare"], "transport": ["get"], "tracks": ["list"],
         "regions": ["list"], "mixer": ["list"],
         "plugins": ["windows", "parameters"], "menu": ["list"], "commands": ["search", "cached"],
@@ -14,6 +15,11 @@ enum ControlMode {
         "bounce": ["inspect"],
     ]
     static let allowed: [String: Set<String>] = [
+        "au": ["set"],
+        "surface": [
+            "start", "disconnect", "sync", "save", "play", "stop", "cycle", "metronome", "mute", "solo", "select",
+            "fader", "bank",
+        ],
         "midi": ["compose", "transform"], "notes": ["rebuild"], "project": ["checkpoint", "hide"],
         "tracks": ["volume", "pan", "mute", "solo", "select", "stack"],
         "regions": ["select", "move"], "batch": ["apply"],
@@ -46,7 +52,7 @@ enum ControlMode {
                 "\(op).\(action) could open or raise UI, change focus, or depend on foreground input. No operation sent."
             )
         }
-        if (op == "transport" && action == "play") || (op == "live_midi" && action != "release") {
+        if (["transport", "surface"].contains(op) && action == "play") || (op == "live_midi" && action != "release") {
             guard args.flag("allowSound") else {
                 throw blocked(
                     "This operation may produce audio. Explicit playback/monitoring intent and allowSound=true are required."
@@ -68,6 +74,8 @@ enum ControlMode {
                 "offline": ["audio", "package", "library", "midi", "commands.cached", "live_midi.ports"],
                 "conditions": [
                     "Hidden controls cannot be assumed available.",
+                    "MCU ports are optional. First discovery may open Logic’s setup window. An active port alone does not prove pairing.",
+                    "Pilot Bridge commands address its own instances only, across all local hosts.",
                     "Range uses the visible custom LCD or trusted whole-bar geometry, with no popup fallback.",
                     "Live MIDI and playback require explicit sound permission.",
                     "Renaming is interactive because the inline editor can unhide Logic.",
