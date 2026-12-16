@@ -10,7 +10,14 @@ struct LogicBridge {
         if operation == "mode" { return ControlMode.status() }
         if operation == "doctor" { return Session.doctor() }
         if operation == "commands" && a.str("action") == "cached" { return try CommandCatalog.cached(a) }
+        if operation == "vital" { return try VitalWorkbench.run(a) }
         if operation == "library" { return try library(a) }
+        if operation == "synth"
+            && ["list", "parameters", "presets", "bindings", "inspectPreset", "comparePresets"].contains(
+                a.str("action"))
+        {
+            return try SynthCatalog.handle(a)
+        }
         if operation == "package" { return try packageInfo(a) }
         if operation == "audio" { return try analyzeAudio(a) }
         if operation == "live_midi" && a.str("action") == "ports" {
@@ -25,6 +32,18 @@ struct LogicBridge {
         if operation == "au" || operation == "midi_fx" {
             defer { lock.release() }
             return try PilotUnits.handle(a, midi: operation == "midi_fx")
+        }
+        if operation == "project", a.str("action") == "save", !ControlMode.interactive {
+            defer { lock.release() }
+            guard a.flag("confirm"), !a.str("project").isEmpty, !a.str("session").isEmpty,
+                !a.str("checkpoint").isEmpty, a.str("path").isEmpty
+            else {
+                throw Problem(
+                    "save_guard",
+                    "Background save needs the current named project, fresh checkpoint, surface session and confirm. Paths require Save As."
+                )
+            }
+            return try SurfaceService.handle(a)
         }
         if operation == "surface" {
             defer { lock.release() }
@@ -45,7 +64,7 @@ struct LogicBridge {
             return observed(data)
         case "transport": return try s.transport(a)
         case "batch": return try s.plan(a)
-        case "history": return try s.history(a)
+        case "history": return try ControlMode.interactive ? s.history(a) : s.backgroundHistory(a)
         case "tracks": return try s.trackCommand(a)
         case "regions": return try s.regionCommand(a)
         case "events": return try s.eventCommand(a)
@@ -56,6 +75,7 @@ struct LogicBridge {
         case "gesture": return try s.gesture(a)
         case "key": return try s.key(a)
         case "commands": return try s.commands(a)
+        case "synth": return try s.synthEditor(a)
         case "plugins": return try s.plugins(a)
         case "mixer": return try s.mixer(a)
         case "ui": return try s.ui(a)
@@ -85,7 +105,7 @@ struct LogicBridge {
             if !ControlMode.interactive
                 && [
                     "transport", "tracks", "regions", "batch", "mixer", "events", "ui", "project", "plugins",
-                    "live_midi", "surface", "au", "midi_fx",
+                    "live_midi", "surface", "au", "midi_fx", "synth", "history",
                 ].contains(o.str("op"))
             {
                 let args = o["args"] as? Obj ?? [:]

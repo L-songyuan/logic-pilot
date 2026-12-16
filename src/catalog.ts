@@ -115,8 +115,8 @@ add(
 );
 add(
   "project",
-  "Background permits disk checkpoints and explicitly hiding an already inactive single-project Logic instance (hide, confirm=true). Other project window actions require separately enabled interactive mode. For open/new/templates/close, protect the current project first. Save As before switching dirty projects. Checkpoint copies the on-disk .logicx package, excluding external media and memory edits. Import/export/bounce actions open dialogs. Inspect them before proceeding.",
-  { ...uiBase, path: file, checkpoint: str(64) },
+  "Background permits checkpoints, save via a paired MCU with a fresh checkpoint and session (confirm=true and no path), and explicitly hiding an inactive single-project instance (hide, confirm=true). Other project window actions require separately enabled interactive mode. For open/new/templates/close, protect the current project first. Save As before switching dirty projects. Checkpoint copies the on-disk .logicx package, excluding external media and memory edits. Import/export/bounce actions open dialogs. Inspect them before proceeding.",
+  { ...uiBase, path: file, checkpoint: str(64), session: str(80) },
   [],
   [
     "launch",
@@ -238,8 +238,8 @@ add(
 );
 add(
   "history",
-  "Read the current Edit menu's undo/redo titles. Execute one named undo or redo with the exact expectedTitle, project and confirm. Verify the affected property independently.",
-  { project, confirm, expectedTitle: str(512) },
+  "Read the current undo/redo titles. In background require backgroundReady, session, a single-use 30 s ticket from list, expectedTitle, project, confirm and confirmLast for generic titles. Never auto-retry. Verify the affected property independently.",
+  { project, confirm, expectedTitle: str(512), session: str(80), ticket: str(72), confirmLast: bool },
   [],
   ["list", "undo", "redo"],
   ["list"],
@@ -694,6 +694,113 @@ add(
   ["list", "read", "wait", "set"],
   ["list", "read", "wait"],
 );
+const synthIdentity = {
+  instrument: choice("alchemy", "retro", "vital"),
+  project,
+  window: windowRef,
+  stripName: str(300),
+};
+add(
+  "synth",
+  "Inspect Alchemy, Retro Synth and Vital resources locally. list detects components, parameters and presets read catalogs, bindings proposes eight Scripter targets. Use preset and otherPreset tokens for inspectPreset and comparePresets. Stored raw values only, Retro Synth reports file hashes only. Catalog IDs are not write addresses. Vital parameters belong to a fresh isolated AU. For an already exposed Logic editor use snapshot, preview and apply with exact project/window/strip identity. Only numeric AX sliders. Never opens or selects a plug-in.",
+  {
+    ...synthIdentity,
+    ...search,
+    preset: str(48),
+    otherPreset: str(48),
+    view: choice("surface", "editor", "smart", "audioUnit"),
+    changes: array(
+      obj(
+        {
+          ref,
+          name: str(200),
+          expected: num(-1e12, 1e12),
+          value: num(-1e12, 1e12),
+          unit: str(16),
+          tolerance: num(0, 1),
+        },
+        ["name", "ref", "expected", "value", "unit"],
+      ),
+      8,
+      1,
+    ),
+    plan: str(70),
+    confirm,
+  },
+  [],
+  [
+    "list",
+    "parameters",
+    "presets",
+    "bindings",
+    "inspectPreset",
+    "comparePresets",
+    "snapshot",
+    "preview",
+    "apply",
+  ],
+  ["list", "parameters", "presets", "bindings", "inspectPreset", "comparePresets", "snapshot", "preview"],
+);
+const vitalDesign = obj({
+  attackMs: num(0.2, 8000),
+  decayMs: num(1, 8000),
+  sustain: num(0, 1),
+  releaseMs: num(5, 8000),
+  cutoffHz: num(30, 17500),
+  resonance: num(0, 0.9),
+  unison: int(1, 8),
+  detunePct: num(0, 45),
+  width: num(0, 1),
+  tone: num(0, 1),
+  secondLevel: num(0, 0.65),
+  secondSemitones: int(-24, 24),
+  chorus: num(0, 0.55),
+  reverb: num(0, 0.6),
+  delay: num(0, 0.4),
+  motionHz: num(0.03125, 8),
+  motionDepth: num(0, 0.22),
+  contour: num(0, 0.45),
+  levelDb: num(-36, 0),
+});
+add(
+  "vital",
+  "Design a new Vital patch using an isolated local AU with no speaker or Logic project. render measures a built-in phrase, explicit notes or one local MIDI track (midiPath and trackIndex, optional fromBeat/toBeat and midiChannel), and returns a reusable recipe and snapshot. refine uses new renders to approach a peak or spectral centroid target. Inspect withinTolerance. Set includeAudio only for a requested WAV preview. export requires the returned recipe fields at top level, snapshot and confirm, and creates a new directory containing .vital, .wav, .mid and recipe.json. Never installs presets automatically. Raw overrides use distinct exact names and raw AU units from logic_synth parameters.",
+  {
+    midiPath: file,
+    trackIndex: int(1, 512),
+    fromBeat: beat,
+    toBeat: beat,
+    midiChannel: channel,
+    style: choice("pad", "bass", "keys", "pluck", "lead"),
+    wave: choice("sine", "triangle", "saw", "pulse", "glass", "velvet"),
+    name: str(80),
+    controls: vitalDesign,
+    changes: array(
+      obj({ name: str(200), raw: num(-1e8, 1e8), expected: num(-1e8, 1e8) }, ["name", "raw"]),
+      96,
+      0,
+    ),
+    notes: array(
+      obj({ pitch: int(0, 127), startMs: int(0, 11998), durationMs: int(1, 11999), velocity: int(1, 127) }, [
+        "pitch",
+        "startMs",
+        "durationMs",
+      ]),
+      128,
+      1,
+    ),
+    tailMs: int(1, 6000),
+    targetPeakDbFS: num(-30, -3),
+    targetCentroidHz: num(40, 8000),
+    includeAudio: bool,
+    directory: file,
+    snapshot: str(64),
+    confirm,
+  },
+  [],
+  ["render", "refine", "export"],
+  ["render", "refine"],
+);
 const ajv = new Ajv({ strict: true, allErrors: true, ownProperties: true });
 const validators = new Map<string, ReturnType<Ajv["compile"]>>();
 export function validate(name: string, a: Args): string | undefined {
@@ -710,6 +817,39 @@ export function validate(name: string, a: Args): string | undefined {
       " " +
       JSON.stringify(fn.errors?.[0]?.params ?? {})
     );
+  if (name === "logic_synth" && a.action !== "list") {
+    if (!a.instrument) return "Choose alchemy, retro or vital.";
+    if (
+      (["inspectPreset", "comparePresets"].includes(String(a.action)) && !a.preset) ||
+      (a.action === "comparePresets" && !a.otherPreset)
+    )
+      return "Choose current preset tokens for this instrument.";
+    if (a.view && (a.instrument === "vital") !== (a.view === "audioUnit"))
+      return "Use audioUnit for Vital and surface, smart or editor for Logic instruments.";
+    if (
+      ["snapshot", "preview", "apply"].includes(String(a.action)) &&
+      (!a.project || !a.window || !a.stripName)
+    )
+      return "Identify the Logic project, the exposed editor window and its channel strip.";
+    if (["preview", "apply"].includes(String(a.action)) && !a.changes)
+      return "Provide 1–8 changes from a live snapshot.";
+    if (a.action === "apply" && (!a.confirm || !a.plan))
+      return "Explicit confirmation and preview plan are required.";
+  }
+  if (name === "logic_vital") {
+    if (a.midiPath !== undefined && (!a.midiPath || !a.trackIndex || a.notes !== undefined))
+      return "Choose midiPath plus trackIndex or notes, never both.";
+    if (
+      a.midiPath === undefined &&
+      ["trackIndex", "midiChannel", "fromBeat", "toBeat"].some((k) => a[k] !== undefined)
+    )
+      return "MIDI selection requires midiPath.";
+    if (a.action === "export" && (!a.confirm || !a.snapshot))
+      return "Provide the exact rendered recipe and its snapshot with confirm=true.";
+    if (a.action !== "export" && a.directory !== undefined) return "Only export may create a new folder.";
+    const targets = a.targetPeakDbFS !== undefined || a.targetCentroidHz !== undefined;
+    if ((a.action === "refine") !== targets) return "Specify refinement targets only with the refine action.";
+  }
   if (name === "logic_midi_fx" && a.action !== "list") {
     if (typeof a.instance !== "string" || !/^mf-[0-9a-f]{16}$/.test(a.instance))
       return "Choose a current Pilot MIDI instance.";

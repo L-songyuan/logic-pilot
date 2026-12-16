@@ -539,3 +539,101 @@ export async function midi(input: Args): Promise<Outcome> {
     return { status: "refused", code: "midi_file", message: String(e).slice(0, 400) };
   }
 }
+
+// Turn a window of one explicit SMF track into notes for the isolated AU.
+// Tempo events from every track contribute to a single piecewise-linear clock.
+// No original SysEx, CC, preset/program or other messages are forwarded.
+export function vitalPhrase(data: MidiData, args: Args) {
+  const ppq = data.header.ticksPerBeat!,
+    trackIndex = Number(args.trackIndex);
+  requireValid(
+    Number.isInteger(trackIndex) && trackIndex >= 1 && trackIndex <= data.tracks.length,
+    "Choose the 1-based instrument track from logic_midi read. The conductor, when present, counts.",
+  );
+  const explicit = args.toBeat !== undefined;
+  const start = tick(Number(args.fromBeat ?? 0), ppq);
+  const end = explicit ? tick(Number(args.toBeat), ppq) : Infinity;
+  requireValid(start < end, "The end beat must be later than the start beat.");
+  const tempos = new Map<number, number>();
+  for (const track of data.tracks) {
+    let at = 0;
+    for (const event of track) {
+      at += event.deltaTime;
+      if (event.type !== "setTempo") continue;
+      const us = event.microsecondsPerBeat;
+      requireValid(us > 0 && Number.isSafeInteger(us), "Invalid SMF tempo.");
+      requireValid(!tempos.has(at) || tempos.get(at) === us, "Conflicting MIDI tempo values at the same tick.");
+      tempos.set(at, us);
+    }
+  }
+  if (!tempos.has(0)) tempos.set(0, 500000);
+  const sections = [...tempos].sort((x, y) => x[0] - y[0]);
+  const times = [0];
+  for (let i = 1; i < sections.length; i++)
+    times.push(times[i - 1] + ((sections[i][0] - sections[i - 1][0]) * sections[i - 1][1]) / ppq);
+  const position = (at: number) => {
+    let lo = 0,
+      hi = sections.length;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (sections[mid][0] <= at) lo = mid;
+      else hi = mid;
+    }
+    return times[lo] + ((at - sections[lo][0]) * sections[lo][1]) / ppq;
+  };
+  const origin = position(start);
+  const ms = (at: number) => Math.round((position(at) - origin) / 1000);
+  const points = absolute(data.tracks[trackIndex - 1]);
+  const channel = args.midiChannel === undefined ? undefined : Number(args.midiChannel);
+  const filtered = points.filter((p) => !channel || !("channel" in p.e) || p.e.channel + 1 === channel);
+  const notes: { pitch: number; velocity: number; startMs: number; durationMs: number }[] = [];
+  let trimmed = 0,
+    last = 0;
+  for (const pair of pairNotes(filtered, true).notes) {
+    if (pair.on.time >= end || pair.off.time <= start) continue;
+    const from = Math.max(start, pair.on.time),
+      to = Math.min(end, pair.off.time);
+    if (from !== pair.on.time || to !== pair.off.time) trimmed++;
+    const attack = ms(from),
+      release = ms(to);
+    requireValid(
+      release > attack,
+      "This segment contains a note shorter than the offline millisecond resolution.",
+    );
+    requireValid(
+      release <= 11999 && notes.length < 128,
+      "Select a shorter beat window (128 notes, up to 12 seconds with release).",
+    );
+    notes.push({ pitch: pair.pitch, startMs: attack, durationMs: release - attack, velocity: pair.velocity });
+    last = Math.max(last, release);
+  }
+  requireValid(
+    notes.length > 0,
+    "No notes in this track and beat window. Check the conductor track and MIDI channel.",
+  );
+  const tailMs = Number(args.tailMs ?? Math.min(12000 - last, (args.style ?? "pad") === "pad" ? 3400 : 1600));
+  requireValid(tailMs >= 1 && last + tailMs <= 12000, "Release tail and notes exceed 12 seconds.");
+  const ignored = filtered.filter(
+    (p) =>
+      ("channel" in p.e && p.e.type !== "noteOn" && p.e.type !== "noteOff") ||
+      p.e.type === "sysEx" ||
+      p.e.type === "endSysEx",
+  ).length;
+  return {
+    notes,
+    tailMs,
+    sourceMidi: {
+      trackIndex,
+      ppq,
+      fromBeat: start / ppq,
+      ...(explicit ? { toBeat: end / ppq } : {}),
+      ...(channel ? { midiChannel: channel } : {}),
+      notes: notes.length,
+      tempoSegments: sections.length,
+      trimmed,
+      ignoredMessages: ignored,
+      scope:
+        "One track. Only pitches, velocities and note timing. Time starts at the selected beat. Boundary notes are trimmed. The exported performance uses a fixed tempo with the same millisecond timing.",
+    },
+  };
+}

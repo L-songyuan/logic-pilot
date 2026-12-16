@@ -25,9 +25,11 @@ const instructions = [
   "Use fresh project/track/window/control references. Check the exact intended project before editing. Preserve unsaved work. Do not overwrite user work.",
   "Use logic_surface status or compare before MCU writes. Start ports only with consent. Never target by position alone or auto-save. logic_au and logic_midi_fx only address loaded Pilot Bridge and Pilot MIDI instances across local hosts. Confirm intended instance before writing.",
   "Prefer direct semantic operations. Menus, gestures and dialogs can be interactive-only. Read effects back. verified is limited to the evidence stated. observed is a read. unverified or uncertain means stop and inspect, never blindly retry. Ask before recording or destructive operations unless authorized.",
+  "Use logic_synth for synth catalogs, bindings and exposed Logic editors. logic_vital renders a separate Vital instance. Keep offline and live state distinct. Do not infer a preset load from a file or MIDI delivery. Never claim that a requested optimization succeeded without its tolerance field.",
   "MIDI creation is an offline file until Logic import is verified. Check bounced files before claiming success. Capture only the needed Logic window.",
 ].join("\n");
 const resources: [string, string, string, Args][] = [
+  ["synths", "Supported synths and local preset counts", "logic_synth", { action: "list" }],
   ["midi_fx", "Active Pilot MIDI processors", "logic_midi_fx", { action: "list" }],
   ["au", "Active Pilot Bridge instances", "logic_au", { action: "list" }],
   ["surface", "Virtual MCU ports and hardware feedback", "logic_surface", { action: "status" }],
@@ -55,6 +57,10 @@ const prompts: Record<string, [string, string]> = {
   mix_review: [
     "提交一份混音调整计划",
     "先只读查看 Logic 工程。列出轨道、处理链、路由和当前需要核实的声音问题。区分静态参数和实际听感。先提出有明确目标、回读方式、恢复值的计划，等待我确认后再改动。",
+  ],
+  design_vital: [
+    "离线设计 Vital 音色",
+    "先用 logic_synth list 确认 Vital 已注册。用 logic_vital render 或 refine 从独立实例生成音色，核对电平、频谱重心和目标误差。若我提供 MIDI，按指定轨道与小节试音。不要播放、启动 Logic 或改工程。需要输出文件时使用验证过的配方和快照，保留旧文件。",
   ],
   compose_midi: [
     "生成可编辑 MIDI 的工作流",

@@ -1,6 +1,20 @@
 // Short, operator-facing examples. A row is a route, not a claim that every subcommand is validated.
 export const rows = [
   [
+    "synth",
+    "编曲",
+    "合成器与参数快照",
+    "比较 Alchemy 和 Vital 的预设参数，核对 Retro Synth 文件摘要。编辑器有可写滑块时，先读快照，再预览并校验修改。",
+    "只读查找 Alchemy 主滤波器的截止频率，对照编辑器和控制台名称。",
+  ],
+  [
+    "vital",
+    "编曲",
+    "Vital 离线音色设计",
+    "独立渲染五种基础音色，比较峰值和频谱重心。可用自选 MIDI 试音。导出生成预设、WAV、MIDI 和参数快照。",
+    "离线设计一个柔和的 Pad，把起音设为 800 毫秒、峰值目标设为负 9 dBFS。不要启动播放。",
+  ],
+  [
     "midi_fx",
     "编曲",
     "Pilot MIDI 效果器",
@@ -102,7 +116,7 @@ export const rows = [
     "history",
     "工程",
     "撤销与重做",
-    "读取“编辑”菜单的精确标题。撤销后要核对实际内容。",
+    "查看精确标题和后台可用性。兼容控制台支持单次撤销或重做，操作后还须核对实际内容。",
     "查看下一步会撤销什么，不要执行。",
   ],
   [

@@ -14,6 +14,8 @@ export async function discover(args: Args, signal?: AbortSignal): Promise<Outcom
   const normalized = query.normalize("NFKC").toLowerCase();
   const compact = normalized.replace(/[\s_\-]+/g, "");
   const specialized: [RegExp, string][] = [
+    [/(vital.*(设计|调音|渲染|生成|优化|试听)|离线音色|音色设计|合成器试听)/, "vital"],
+    [/(合成器|alchemy|retrosynth|vital|截止频率|滤波器|音色快照|包络)/, "synth"],
     [/另存|saveas|保存副本|备份|检查点|checkpoint/, "project"],
     [
       /(?:后台|静默|无界面).{0,8}保存|保存.{0,6}(?:后台|静默)|控制台|硬件通道|mackie|mcu|backgroundsave|配对|指示灯/,

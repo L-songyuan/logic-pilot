@@ -127,7 +127,7 @@ try {
     run("/usr/bin/codesign", ["--verify", "--strict", join(result, "dist/logic-bridge")]);
     for (const { folder } of components)
       run("/usr/bin/codesign", ["--verify", "--strict", join(result, folder)]);
-    for (const key of ["logic_surface", "logic_au", "logic_midi_fx"])
+    for (const key of ["logic_surface", "logic_au", "logic_midi_fx", "logic_synth", "logic_vital"])
       if (!tools.some((t) => t.name === key)) throw Error("Missing tool " + key);
     renameSync(building, out);
     const hash = digest(out);

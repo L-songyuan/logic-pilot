@@ -101,7 +101,7 @@ private func loudness(_ bins: [Double], hop: Int, total: Int) -> Double? {
     guard !final.isEmpty else { return nil }
     return ((-0.691 + 10 * log10(final.reduce(0, +) / Double(final.count))) * 100).rounded() / 100
 }
-private func wav(_ pcm: [Int16], channels: Int, rate: Int) -> Data {
+func wav(_ pcm: [Int16], channels: Int, rate: Int) -> Data {
     var bytes = Data()
     func ascii(_ text: String) { bytes.append(contentsOf: text.utf8) }
     func le<T: FixedWidthInteger>(_ v: T) {

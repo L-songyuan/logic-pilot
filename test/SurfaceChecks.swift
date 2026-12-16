@@ -131,7 +131,7 @@ private func testComparison() throws {
     var x = MCUState()
     let q = x.receive(x.syx(0))
     try check(q.first?[4] == 0x10, "Logic Control identity")
-    try check(x.receive(x.syx(0x13, [0])) == [x.syx(0x14, Array("2.1.0".utf8))], "Firmware reply")
+    try check(x.receive(x.syx(0x13, [0])) == [x.syx(0x14, Array("2.2.0".utf8))], "Firmware reply")
     x.receive([0xf0, 0x7e, 127, 6, 1, 247])
     try check(x.malformed == 0, "Universal query ignored")
     _ = x.receive(x.syx(2, MCUState.serial + [4, 3, 2, 1]))
@@ -254,6 +254,44 @@ private func testIO() throws {
         controller.receive(try exchange(msg, toDesk: true))
     }
     try check(controller.lamp(80) == "off" && controller.faders[0] == 8192, "save light off, fader confirmed")
+    let items: Obj = [
+        "undo": ["path": ["Edit", "Undo Move"], "enabled": true] as Obj,
+        "redo": ["path": ["Edit", "Redo"], "enabled": true] as Obj,
+    ]
+    let session = controller.session
+    let ticket = SurfaceHistoryTicket(project: "test", session: session, items: items, now: 1)
+    var request: Obj = [
+        "action": "undo", "project": "test", "session": session, "confirm": true, "ticket": ticket.token,
+        "expectedTitle": "Undo Move",
+    ]
+    try ticket.check(request, items: items, currentSession: session, now: 2)
+    let undo = try controller.validatedFrames(request)
+    try check(undo == [[144, 81, 127], [144, 81, 0]], "One hardware undo")
+    for frame in undo { _ = try exchange(frame, toDesk: false) }
+    try refuses("history_changed") { try ticket.check(request, items: items, currentSession: session, now: 31) }
+    try refuses("history_changed") { try ticket.check(request, items: items, currentSession: "different", now: 2) }
+    var disabled = items
+    disabled["undo"] = ["path": ["Edit", "Undo Move"], "enabled": false] as Obj
+    try refuses("history_changed") { try ticket.check(request, items: disabled, currentSession: session, now: 2) }
+    request["action"] = "redo"
+    request["expectedTitle"] = "Redo"
+    try refuses("generic_history") { try ticket.check(request, items: items, currentSession: session, now: 2) }
+    request["confirmLast"] = true
+    try ticket.check(request, items: items, currentSession: session, now: 2)
+    let redo = try controller.validatedFrames(request)
+    try check(
+        redo == [[144, 70, 127], [144, 81, 127], [144, 81, 0], [144, 70, 0]], "Redo hardware modifier down/up")
+    try check(
+        MCUState.emergencyReleases(Array(redo.prefix(2))) == [[144, 81, 0], [144, 70, 0]],
+        "Release both MCU buttons on partial send")
+    for frame in redo { _ = try exchange(frame, toDesk: false) }
+    request["ticket"] = "another"
+    try refuses("history_changed") { try ticket.check(request, items: items, currentSession: session, now: 2) }
+    try check(
+        SurfaceHistoryTicket.generic("撤销") && SurfaceHistoryTicket.generic("重做")
+            && !SurfaceHistoryTicket.generic("撤销移动"), "Localized generic menu item")
+    request["ticket"] = nil
+    try refuses("history_ticket") { _ = try controller.validatedFrames(request) }
     print("CoreMIDI unicast passed. No Logic pairing, recording or project write in this test.")
 }
 @main struct SurfaceChecks {

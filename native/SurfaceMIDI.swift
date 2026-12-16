@@ -144,8 +144,9 @@ final class SurfaceMIDI {
             Dispatch.mark("MCU " + args.str("action"))
             for (index, frame) in frames.enumerated() {
                 do { try emit(frame) } catch {
-                    // A failed packet still needs a button/fader release.
-                    if index > 0, let release = frames.last { try? emit(release) }
+                    // Release each possible held control, including the modifier
+                    // in Shift+Undo, even when the failure was on a release.
+                    for release in MCUState.emergencyReleases(Array(frames.prefix(index + 1))) { try? emit(release) }
                     throw error
                 }
                 if index + 1 < frames.count { usleep(8_000) }
@@ -171,6 +172,12 @@ extension MCUState {
         }
         let action = args.str("action")
         switch action {
+        case "undo", "redo":
+            guard !args.str("ticket").isEmpty, !args.str("expectedTitle").isEmpty else {
+                throw Problem("history_ticket", "History must be inspected first.")
+            }
+            if action == "undo" { return Self.press(0x51) }
+            return [[0x90, 0x46, 127]] + Self.press(0x51) + [[0x90, 0x46, 0]]
         case "save", "stop", "play", "cycle", "metronome":
             guard let n = Self.names[action] else { throw Problem("mcu_control", "Missing transport control.") }
             if action == "play" && !args.flag("allowSound") {

@@ -87,7 +87,8 @@ struct MCUState {
     static let serial = Array("LP2MC01".utf8)
     static let names: [String: UInt8] = [
         "save": 0x50, "cycle": 0x56, "metronome": 0x59, "stop": 0x5d, "play": 0x5e, "record": 0x5f, "flip": 0x32,
-        "bankLeft": 0x2e, "bankRight": 0x2f, "panMode": 0x2a, "pluginMode": 0x2b, "eqMode": 0x2c,
+        "undo": 0x51, "instrumentMode": 0x2d, "bankLeft": 0x2e, "bankRight": 0x2f, "panMode": 0x2a,
+        "pluginMode": 0x2b, "eqMode": 0x2c,
     ]
     static let strips: [String: UInt8] = ["arm": 0, "solo": 8, "mute": 16, "select": 24]
     var model: UInt8 = 0x10
@@ -265,6 +266,11 @@ struct MCUState {
             "scope":
                 "MCU feedback only. Display labels can be truncated and meter values may be stale. Strip numbers 1–8 are relative to this bank.",
         ])
+    }
+    static func emergencyReleases(_ frames: [[UInt8]]) -> [[UInt8]] {
+        var notes = [UInt8]()
+        for f in frames where f.count == 3 && f[0] == 0x90 && f[2] > 0 && !notes.contains(f[1]) { notes.append(f[1]) }
+        return notes.reversed().map { [0x90, $0, 0] }
     }
     static func press(_ note: UInt8) -> [[UInt8]] { [[0x90, note, 127], [0x90, note, 0]] }
     static func fader(_ strip: Int, _ target: Int) throws -> [[UInt8]] {

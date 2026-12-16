@@ -7,6 +7,10 @@ enum ControlMode {
     static let interactive = ProcessInfo.processInfo.environment["LOGIC_PILOT_INTERACTIVE"] == "1"
     static let name = interactive ? "interactive" : "background"
     static let read: [String: Set<String>] = [
+        "vital": ["render", "refine"],
+        "synth": [
+            "list", "parameters", "presets", "bindings", "inspectPreset", "comparePresets", "snapshot", "preview",
+        ],
         "midi_fx": ["list", "read", "wait"], "au": ["list", "read", "wait", "meter"],
         "surface": ["status", "compare"],
         "midi": ["read"], "notes": ["capture", "compare"], "transport": ["get"], "tracks": ["list"],
@@ -16,12 +20,13 @@ enum ControlMode {
         "bounce": ["inspect"],
     ]
     static let allowed: [String: Set<String>] = [
-        "midi_fx": ["set"], "au": ["set"],
+        "vital": ["export"], "synth": ["apply"], "midi_fx": ["set"], "au": ["set"],
         "surface": [
             "start", "disconnect", "sync", "save", "play", "stop", "cycle", "metronome", "mute", "solo", "select",
             "fader", "bank",
         ],
-        "midi": ["compose", "transform"], "notes": ["rebuild"], "project": ["checkpoint", "hide"],
+        "midi": ["compose", "transform"], "notes": ["rebuild"], "project": ["checkpoint", "hide", "save"],
+        "history": ["undo", "redo"],
         "tracks": ["volume", "pan", "mute", "solo", "select", "stack"],
         "regions": ["select", "move"], "batch": ["apply"],
         "transport": [
@@ -72,7 +77,11 @@ enum ControlMode {
                 "hidden": instance?.isHidden, "postsGlobalInput": interactive, "canActivate": interactive,
                 "backgroundActions": allowed.mapValues { $0.sorted() },
                 "readActions": read.mapValues { $0.sorted() },
-                "offline": ["audio", "package", "library", "midi", "commands.cached", "live_midi.ports"],
+                "offline": [
+                    "audio", "package", "library", "midi", "commands.cached", "live_midi.ports", "synth.list",
+                    "synth.parameters", "synth.presets", "synth.bindings", "synth.inspectPreset",
+                    "synth.comparePresets", "vital",
+                ],
                 "conditions": [
                     "Hidden controls cannot be assumed available.",
                     "MCU ports are optional. First discovery may open Logic’s setup window. An active port alone does not prove pairing.",

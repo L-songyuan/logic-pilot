@@ -6,7 +6,7 @@ import Foundation
 /// It has no app UI, login item, network listener or periodic MIDI transmission.
 enum SurfaceService {
     static let endpoint = "surface"
-    static let build = "2.1.0"
+    static let build = "2.2.0"
     static func request(_ a: Obj, write: Bool = false) throws -> Obj {
         var args = a
         args["protocolVersion"] = 2
@@ -146,6 +146,7 @@ enum SurfaceService {
         let surface = SurfaceMIDI()
         defer { surface.shutdown() }
         try surface.start()
+        var historyTicket: SurfaceHistoryTicket?
         var finished = false
         var ownerPID = Session.running.first?.processIdentifier
         let created = ProcessInfo.processInfo.systemUptime
@@ -190,8 +191,11 @@ enum SurfaceService {
                         var state = surface.info
                         state["version"] = build
                         state["saveCheck"] = "sha256"
+                        state["historyTickets"] = true
                         state["pid"] = getpid()
                         response = observed(state)
+                    case "historyList", "undo", "redo":
+                        response = try surface.performHistory(a, client: client, ticket: &historyTicket)
                     case "disconnect":
                         guard a.flag("confirm"), a.str("session") == surface.snapshot.session else {
                             throw Problem("surface_session", "Confirm with the current surface session.")

@@ -107,6 +107,145 @@ struct NativeChecks {
         let fresh = folder.appendingPathComponent("中文 新文件.wav")
         let u = try outputURL(fresh.path)
         try check("new filename remains unchanged", u.lastPathComponent == fresh.lastPathComponent)
+        let acp = folder.appendingPathComponent("one.acp")
+        let v1 = folder.appendingPathComponent("one.vital")
+        let v2 = folder.appendingPathComponent("two.vital")
+        let blob = folder.appendingPathComponent("opaque.pst")
+        func localPreset(_ inst: SynthName, _ url: URL) throws -> SynthPresetInspection {
+            try SynthPresetInspection(inst, row: ["name": "Test", "path": url.path, "preset": "fixture"])
+        }
+        try Data(
+            "\r\n<alchemypreset>\r\nVersion = 166\r\n<perform>\r\nCont1Lbl = Brightness\r\n<filters>\r\nF1Cut = 0.250 0.00 1\r\n   Depth = 0.8\r\n<source>\r\nSVAOn = 1\r\n<source>\r\nSVAOn = 0\r\n"
+                .utf8
+        ).write(to: acp)
+        let apple = try localPreset(.alchemy, acp)
+        try check(
+            "Alchemy macros and repeated source groups",
+            apple.values.count == 3 && apple.macros.first?.str("name") == "Brightness")
+        try check(
+            "Stored base value independent of modulation",
+            apple.values["filters.1.F1Cut"] == 0.25 && apple.modulated.contains("filters.1.F1Cut"))
+        try Data([0xff, 1, 2, 3]).write(to: blob)
+        let opaque = try localPreset(.retro, blob)
+        try check(
+            "Opaque preset compared only by SHA",
+            opaque.values.isEmpty && opaque.report([:], other: opaque).flag("identicalFiles"))
+        try Data(#"{"synth_version":"1.0","settings":{"filter_1_cutoff":50,"sample":{"path":"/unopened"}}}"#.utf8)
+            .write(to: v1)
+        try Data(#"{"synth_version":"1.0","settings":{"filter_1_cutoff":55,"hidden":[55]}}"#.utf8).write(to: v2)
+        let one = try localPreset(.vital, v1)
+        let two = try localPreset(.vital, v2)
+        let diff = one.report([:], other: two)
+        try check("Vital sample path never traversed", one.values.count == 1)
+        try check("Comparable Vital values", (diff["differences"] as? [Obj])?.first?.int("rawDelta") == 5)
+        try Data(#"{"synth_version":"1.1","settings":{"filter_1_cutoff":56}}"#.utf8).write(to: v2)
+        let other = try localPreset(.vital, v2)
+        try check(
+            "No numeric delta across versions",
+            (one.report([:], other: other)["differences"] as? [Obj])?.first?["rawDelta"] == nil)
+        try Data("not a preset".utf8).write(to: v2)
+        try fails("preset_format") { _ = try localPreset(.vital, v2) }
+        try fails("preset_file") { _ = try localPreset(.vital, blob) }
+        let index = SynthParameterIndex(
+            .retro,
+            order: [
+                "ControlSurfaceParameterOrder": ["0 Attack", "1 Filter", "2 Resonance", "3 Unknown", "4 Attack"],
+                "SmartControlsParameterOrder": ["0 Attack"],
+            ],
+            layout: [
+                [
+                    "sectionName": "Filter",
+                    "groups": [
+                        [
+                            "parameters": [
+                                ["parameterID": 1, "name": "Attack", "preferredControlType": "knob"] as Obj,
+                                ["parameterID": 2, "name": "Wrong"] as Obj,
+                                ["parameterID": 3, "name": "Resonance"] as Obj,
+                                ["parameterID": 3, "name": "Resonance"] as Obj, ["parameterID": 4] as Obj,
+                            ]
+                        ]
+                    ],
+                ] as Obj
+            ])
+        try check(
+            "editor to surface needs ID and label",
+            index.surface.count == 5 && index.surface[0].flag("crossChecked") && index.surface[0].int("editorID") == 1
+        )
+        try check("inconsistent names stay unbound", index.surface[1]["editorID"] == nil)
+        try check("duplicate editor IDs stay unbound", index.surface[2]["editorID"] == nil)
+        try check("no invented labels", index.unnamed == 1 && !index.surface[3].flag("crossChecked"))
+        try check("duplicate name detected", !index.surface[0].flag("uniqueLabel"))
+        try check("smart controls separate", index.smart.count == 1 && index.smart[0].flag("uniqueLabel"))
+        try check("localized cutoff", SynthCatalog.matchesQuery("截止", "Filter 1 Cutoff"))
+        try check("localized bass", SynthCatalog.matchesQuery("贝斯", "Classic Bass"))
+        try check("localized ADSR", SynthCatalog.matchesQuery("包络", "Amp Env Attack"))
+        let controlInfo: Obj = [
+            "ref": "w/a/hash", "name": "Cutoff", "role": "AXSlider", "raw": 42.0, "minRaw": 0, "maxRaw": 100,
+            "display": "1.2 kHz", "writable": true,
+        ]
+        var edit: Obj = ["name": "Cutoff", "expected": 42.0, "ref": "w/a/hash", "value": 2300.0, "unit": "hz"]
+        let move = try SynthMove(edit, live: controlInfo)
+        let plan = try SynthMove.token([move], ["project": "p1", "instrument": "retro"])
+        let newer = try SynthMove.token([move], ["project": "p2", "instrument": "retro"])
+        try check("synth plan is project bound", plan != newer)
+        try check(
+            "undo binds the post-change value",
+            move.undo(55).int("value") == 42 && move.undo(55).int("expected") == 55)
+        try fails("synth_duplicate") { _ = try SynthMove.token([move, move], [:]) }
+        edit["unit"] = "ms"
+        try fails("synth_unit") { _ = try SynthMove(edit, live: controlInfo) }
+        edit["unit"] = "raw"
+        try fails("synth_range") { _ = try SynthMove(edit, live: controlInfo) }
+        edit["expected"] = 30
+        try fails("synth_changed") { _ = try SynthMove(edit, live: controlInfo) }
+        edit["expected"] = 42
+        edit["name"] = "Blend"
+        try fails("synth_changed") { _ = try SynthMove(edit, live: controlInfo) }
+        let score = try VitalScore(
+            [
+                "notes": [
+                    ["pitch": 48, "startMs": 10, "durationMs": 20], ["pitch": 48, "startMs": 30, "durationMs": 60],
+                ]
+            ], style: "bass")
+        try check(
+            "Vital note boundary releases first",
+            score.events.count == 4 && score.events[1].at == 1440 && !score.events[1].on && score.events[2].on)
+        try fails("phrase_overlap") {
+            _ = try VitalScore(
+                [
+                    "notes": [
+                        ["pitch": 48, "startMs": 10, "durationMs": 100],
+                        ["pitch": 48, "startMs": 50, "durationMs": 70],
+                    ]
+                ], style: "keys")
+        }
+        try fails("phrase_tail") {
+            _ = try VitalScore(["notes": [["pitch": 66, "startMs": 10500, "durationMs": 1000]]], style: "keys")
+        }
+        try fails("vital_name") { _ = try VitalDesign(["name": "../clipboard"]) }
+        try fails("vital_range") { _ = try VitalDesign(["controls": ["unison": 2.3]]) }
+        try fails("vital_template") { _ = try VitalDesign([:]).make([:]) }
+        try fails("vital_mismatch") { try VitalHost.match(["filter_1_on": 1.0], ["filter_1_on": 0.0]) }
+        try check(
+            "Vital recipe has explicit bounds for every control",
+            Set(VitalDesign.keys) == Set(VitalDesign.bounds.keys))
+        for shape in VitalDesign.waves {
+            let encoded = VitalDesign.waveData(shape, 0.3)
+            try check(
+                "one cycle of finite, bounded " + shape,
+                Data(base64Encoded: encoded)?.withUnsafeBytes { raw in
+                    let wave = raw.bindMemory(to: Float.self)
+                    return wave.count == 2048 && wave.allSatisfy { $0.isFinite && abs($0) < 1 }
+                        && wave.contains { abs($0) > 0.8 }
+                } == true)
+        }
+        let signal = (0..<48000).map { Float(0.5 * sin(2 * Double.pi * 440 * Double($0) / 48000)) }
+        let measurement = try VitalSamples(left: signal, right: signal.map { -$0 }).measure()
+        try check("power centroid of a 440 Hz tone", abs((measurement.number("powerCentroidHz") ?? 0) - 440) < 1)
+        try check("known anti-phase", abs((measurement.number("correlation") ?? 0) + 1) < 0.0001)
+        try check("peak calibration at half scale", measurement.number("peakDbFS") == (-6.02))
+        try fails("vital_silent") { _ = try VitalSamples(left: [0], right: [0]).measure() }
+        try fails("vital_samples") { _ = try VitalSamples(left: [.nan], right: [0]).measure() }
         let a = try ExclusiveAccess()
         do {
             try fails("busy") {

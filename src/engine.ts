@@ -1,6 +1,6 @@
 import { noteCapture } from "./notes.ts";
 import { discover } from "./explore.ts";
-import { midi } from "./midi.ts";
+import { midi, readSource, vitalPhrase } from "./midi.ts";
 import { safe, validate, type Args } from "./catalog.ts";
 
 import { native, problem, type Outcome } from "./bridge.ts";
@@ -44,6 +44,18 @@ export class Engine {
     if (op === "find") return discover(a, signal);
     if (op === "notes") return noteCapture(a, signal);
     if (op === "midi") return midi(a);
+    if (op === "vital" && typeof a.midiPath === "string") {
+      try {
+        const { midiPath, trackIndex, midiChannel, fromBeat, toBeat, ...sound } = a;
+        const data = await readSource(midiPath);
+        const { notes, tailMs, sourceMidi } = vitalPhrase(data, a);
+        if (signal?.aborted || this.stopped) return problem("cancelled", "Cancelled before starting the AU.");
+        const rendered = await native(op, { ...sound, notes, tailMs }, signal);
+        return { ...rendered, sourceMidi };
+      } catch (error) {
+        return problem("vital_midi_file", String(error).slice(0, 320));
+      }
+    }
     const out = await native(op, a, signal);
     if (op === "doctor") out.readOnly = this.readOnly;
     return out;
