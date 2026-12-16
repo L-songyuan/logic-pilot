@@ -1,0 +1,725 @@
+{
+  "schema": 1,
+  "recorded": "2026-12-16",
+  "environment": {
+    "macOS": "26.6",
+    "architecture": "arm64",
+    "language": "zh_CN",
+    "logicBuild": "7801.111.1",
+    "server": "logic-pilot",
+    "version": "1.1.0",
+    "tools": 32,
+    "resources": 11,
+    "health": "observed",
+    "logic": "13.0.1",
+    "gui": true,
+    "skill": "logic-pro",
+    "enabled": true
+  },
+  "binary": {
+    "app": "57cb096f2dfdfd15d0e462cf7834f490416d99461b41fc7634fd29209eef2f7f",
+    "bridge": "3bba92456f085474e5bfc9117e523523d2a7362a6f058e57a657ddb01d7367f0"
+  },
+  "silentRelease": {
+    "focus": {
+      "activations": 0,
+      "logicFrontSamples": 0,
+      "samples": 2628,
+      "seconds": 45,
+      "unhidden": 0
+    },
+    "check": "PilotLab",
+    "identicalTracks": true,
+    "identicalRegions": true,
+    "records": [
+      {
+        "tool": "tracks",
+        "action": "volume",
+        "result": "verified",
+        "observed": -3,
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "tracks",
+        "action": "volume",
+        "result": "verified",
+        "observed": 0,
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "tracks",
+        "action": "pan",
+        "result": "verified",
+        "observed": 72,
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "tracks",
+        "action": "pan",
+        "result": "verified",
+        "observed": 64,
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "tracks",
+        "action": "mute",
+        "result": "verified",
+        "observed": true,
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "tracks",
+        "action": "mute",
+        "result": "verified",
+        "observed": false,
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "tracks",
+        "action": "solo",
+        "result": "verified",
+        "observed": true,
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "tracks",
+        "action": "solo",
+        "result": "verified",
+        "observed": false,
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "transport",
+        "action": "tempo",
+        "result": "verified",
+        "observed": 118,
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "transport",
+        "action": "tempo",
+        "result": "verified",
+        "observed": 120,
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "transport",
+        "action": "seek",
+        "result": "verified",
+        "observed": [
+          2,
+          1
+        ],
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "transport",
+        "action": "seek",
+        "result": "verified",
+        "observed": [
+          1,
+          1
+        ],
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "transport",
+        "action": "range",
+        "result": "verified",
+        "observed": 2,
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "transport",
+        "action": "range",
+        "result": "verified",
+        "observed": 1,
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "regions",
+        "action": "move",
+        "result": "verified",
+        "observed": {
+          "bar": 2,
+          "beat": 1
+        },
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "regions",
+        "action": "move",
+        "result": "verified",
+        "observed": {
+          "bar": 1,
+          "beat": 1
+        },
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "batch",
+        "action": "apply",
+        "result": "verified",
+        "observed": 2,
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "batch",
+        "action": "apply",
+        "result": "verified",
+        "observed": 2,
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "transport",
+        "action": "panel",
+        "result": "verified",
+        "property": "mixer",
+        "observed": true,
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      },
+      {
+        "tool": "transport",
+        "action": "panel",
+        "result": "verified",
+        "property": "mixer",
+        "observed": false,
+        "interaction": {
+          "frontAfter": false,
+          "frontBefore": false,
+          "hiddenAfter": true,
+          "hiddenBefore": true,
+          "mode": "background"
+        }
+      }
+    ],
+    "executableAtTest": {
+      "app": "9ae36332fd974a06483f2c6d4525cf46b44f0432a94adf973e68e43cd85c1c5d",
+      "bridge": "c21b4408f35e567595ccd955647e53f618f766b459d80efd462c186d07174905"
+    }
+  },
+  "earlierFocusWindows": [
+    {
+      "activations": 0,
+      "logicFrontSamples": 0,
+      "samples": 5313,
+      "seconds": 90,
+      "unhidden": 0
+    },
+    {
+      "activations": 0,
+      "logicFrontSamples": 0,
+      "samples": 6188,
+      "seconds": 105,
+      "unhidden": 0
+    },
+    {
+      "activations": 0,
+      "logicFrontSamples": 0,
+      "samples": 7902,
+      "seconds": 135,
+      "unhidden": 1
+    },
+    {
+      "activations": 0,
+      "logicFrontSamples": 0,
+      "samples": 6448,
+      "seconds": 110,
+      "unhidden": 0
+    },
+    {
+      "activations": 0,
+      "logicFrontSamples": 0,
+      "samples": 9695,
+      "seconds": 165,
+      "unhidden": 0
+    },
+    {
+      "activations": 0,
+      "logicFrontSamples": 0,
+      "samples": 5276,
+      "seconds": 90,
+      "unhidden": 0
+    }
+  ],
+  "note": "Earlier windows can overlap. Window 3 observed one unhide with an inline rename. Rename has been removed from the default path. The release audit used a separate window.",
+  "interactive": {
+    "events": [
+      {
+        "field": "pitch",
+        "requested": 71,
+        "readback": 71,
+        "status": "verified"
+      },
+      {
+        "field": "pitch",
+        "requested": 69,
+        "readback": 69,
+        "status": "verified"
+      },
+      {
+        "field": "velocity",
+        "requested": 59,
+        "readback": 59,
+        "status": "verified"
+      },
+      {
+        "field": "velocity",
+        "requested": 32,
+        "readback": 32,
+        "status": "verified"
+      },
+      {
+        "field": "lengthDivisions",
+        "requested": 2,
+        "readback": 2,
+        "status": "verified"
+      },
+      {
+        "field": "lengthDivisions",
+        "requested": 3,
+        "readback": 3,
+        "status": "verified"
+      },
+      {
+        "field": "channel",
+        "requested": 2,
+        "readback": 2,
+        "status": "verified"
+      },
+      {
+        "field": "channel",
+        "requested": 1,
+        "readback": 1,
+        "status": "verified"
+      }
+    ],
+    "eq": [
+      {
+        "plugin": "Channel EQ",
+        "name": "Peak 2 Gain",
+        "before": "-3.1 dB",
+        "after": "-4.7 dB",
+        "requested": -4.7,
+        "unit": "db",
+        "steps": 16,
+        "status": "verified"
+      },
+      {
+        "plugin": "Channel EQ",
+        "name": "Peak 2 Gain",
+        "before": "-4.7 dB",
+        "after": "-3.1 dB",
+        "requested": -3.1,
+        "unit": "db",
+        "steps": 16,
+        "status": "verified"
+      },
+      {
+        "plugin": "Channel EQ",
+        "name": "Peak 2 Frequency",
+        "before": "250 Hz",
+        "after": "300 Hz",
+        "requested": 300,
+        "unit": "hz",
+        "steps": 25,
+        "status": "verified"
+      },
+      {
+        "plugin": "Channel EQ",
+        "name": "Peak 2 Frequency",
+        "before": "300 Hz",
+        "after": "250 Hz",
+        "requested": 250,
+        "unit": "hz",
+        "steps": 25,
+        "status": "verified"
+      },
+      {
+        "plugin": "Channel EQ",
+        "name": "Peak 2 Q",
+        "before": "1.70 ",
+        "after": "1.40 ",
+        "requested": 1.4,
+        "unit": "",
+        "steps": 3,
+        "status": "verified"
+      },
+      {
+        "plugin": "Channel EQ",
+        "name": "Peak 2 Q",
+        "before": "1.40 ",
+        "after": "1.70 ",
+        "requested": 1.7,
+        "unit": "",
+        "steps": 3,
+        "status": "verified"
+      }
+    ],
+    "notes": [
+      {
+        "clip": "Pilot Glass",
+        "operation": "compare",
+        "check": {
+          "equal": true,
+          "live": 16,
+          "file": 16,
+          "matched": 16,
+          "onlyLive": [],
+          "onlyFile": []
+        }
+      },
+      {
+        "clip": "Pilot Floor",
+        "operation": "compare",
+        "check": {
+          "equal": true,
+          "live": 4,
+          "file": 4,
+          "matched": 4,
+          "onlyLive": [],
+          "onlyFile": []
+        }
+      },
+      {
+        "clip": "Pilot Floor",
+        "operation": "rebuild",
+        "check": {
+          "equal": true,
+          "live": 4,
+          "file": 4,
+          "matched": 4,
+          "onlyLive": [],
+          "onlyFile": []
+        }
+      },
+      {
+        "clip": "Pilot Keys",
+        "operation": "rebuild",
+        "check": {
+          "equal": true,
+          "live": 4,
+          "file": 4,
+          "matched": 4,
+          "onlyLive": [],
+          "onlyFile": []
+        }
+      }
+    ],
+    "bounce": {
+      "start": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "end": [
+        9,
+        1,
+        1,
+        1
+      ],
+      "format": "AIFF",
+      "bitDepth": 24,
+      "decoded": {
+        "channels": 2,
+        "duration": 16,
+        "fileBytes": 4627022,
+        "formatID": 1819304813,
+        "frames": 768000,
+        "sampleRate": 48000,
+        "status": "observed"
+      },
+      "wavCheck": {
+        "channels": 2,
+        "completeWindow": true,
+        "duration": 16,
+        "estimatedTruePeakDbTP": -0.09,
+        "fileBytes": 4612096,
+        "formatID": 1819304813,
+        "frames": 768000,
+        "integratedLUFS": -11.26,
+        "perChannel": [
+          {
+            "dc": -4.26043135424455e-7,
+            "fullScaleSamples": 0,
+            "rmsDbFS": -13.25,
+            "samplePeakDbFS": -0.15
+          },
+          {
+            "dc": -5.155146742860476e-7,
+            "fullScaleSamples": 0,
+            "rmsDbFS": -13.14,
+            "samplePeakDbFS": -0.1
+          }
+        ],
+        "rmsDbFS": -13.2,
+        "samplePeakDbFS": -0.1,
+        "sampleRate": 48000,
+        "samplesAtOrAboveFullScale": 0,
+        "scope": "Decoded file window. Integrated loudness uses K weighting and 400 ms gated blocks (mono/stereo only). No LUFS for silence or <400 ms. True peak is a 4x estimate. Preview is PCM16.",
+        "seconds": 16,
+        "silent": false,
+        "start": 0,
+        "status": "observed",
+        "stereoCorrelation": 0.9854477002058115
+      }
+    }
+  },
+  "offline": {
+    "loudnessReference": "pyloudnorm 0.2.0 / DeMan",
+    "checks": [
+      {
+        "rate": 44100,
+        "signal": "dual",
+        "referenceLUFS": -19.997,
+        "observedLUFS": -20,
+        "absoluteDifference": 0.0028
+      },
+      {
+        "rate": 44100,
+        "signal": "mono",
+        "referenceLUFS": -23.007,
+        "observedLUFS": -23.01,
+        "absoluteDifference": 0.0025
+      },
+      {
+        "rate": 44100,
+        "signal": "antiphase",
+        "referenceLUFS": -19.997,
+        "observedLUFS": -20,
+        "absoluteDifference": 0.0028
+      },
+      {
+        "rate": 44100,
+        "signal": "silent",
+        "referenceLUFS": null,
+        "observedLUFS": null,
+        "absoluteDifference": null
+      },
+      {
+        "rate": 44100,
+        "signal": "gated",
+        "referenceLUFS": -20.577,
+        "observedLUFS": -20.58,
+        "absoluteDifference": 0.0034
+      },
+      {
+        "rate": 44100,
+        "signal": "mixed",
+        "referenceLUFS": -19.868,
+        "observedLUFS": -19.87,
+        "absoluteDifference": 0.0019
+      },
+      {
+        "rate": 48000,
+        "signal": "dual",
+        "referenceLUFS": -20,
+        "observedLUFS": -20,
+        "absoluteDifference": 0
+      },
+      {
+        "rate": 48000,
+        "signal": "mono",
+        "referenceLUFS": -23.01,
+        "observedLUFS": -23.01,
+        "absoluteDifference": 0.0003
+      },
+      {
+        "rate": 48000,
+        "signal": "antiphase",
+        "referenceLUFS": -20,
+        "observedLUFS": -20,
+        "absoluteDifference": 0
+      },
+      {
+        "rate": 48000,
+        "signal": "silent",
+        "referenceLUFS": null,
+        "observedLUFS": null,
+        "absoluteDifference": null
+      },
+      {
+        "rate": 48000,
+        "signal": "gated",
+        "referenceLUFS": -20.579,
+        "observedLUFS": -20.58,
+        "absoluteDifference": 0.0006
+      },
+      {
+        "rate": 48000,
+        "signal": "mixed",
+        "referenceLUFS": -19.871,
+        "observedLUFS": -19.87,
+        "absoluteDifference": 0.0013
+      },
+      {
+        "rate": 96000,
+        "signal": "dual",
+        "referenceLUFS": -20.017,
+        "observedLUFS": -20.02,
+        "absoluteDifference": 0.0027
+      },
+      {
+        "rate": 96000,
+        "signal": "mono",
+        "referenceLUFS": -23.028,
+        "observedLUFS": -23.03,
+        "absoluteDifference": 0.0024
+      },
+      {
+        "rate": 96000,
+        "signal": "antiphase",
+        "referenceLUFS": -20.017,
+        "observedLUFS": -20.02,
+        "absoluteDifference": 0.0027
+      },
+      {
+        "rate": 96000,
+        "signal": "silent",
+        "referenceLUFS": null,
+        "observedLUFS": null,
+        "absoluteDifference": null
+      },
+      {
+        "rate": 96000,
+        "signal": "gated",
+        "referenceLUFS": -20.597,
+        "observedLUFS": -20.6,
+        "absoluteDifference": 0.0033
+      },
+      {
+        "rate": 96000,
+        "signal": "mixed",
+        "referenceLUFS": -19.89,
+        "observedLUFS": -19.89,
+        "absoluteDifference": 0.0003
+      }
+    ]
+  },
+  "tests": {
+    "node": 38,
+    "swift": 42,
+    "releaseBackgroundCalls": 20
+  },
+  "checksAfterReleaseTrial": {
+    "version": "1.1.0",
+    "notes": "The 20-operation run was on the installed 1.1.0 build. Later changes added explicit background hide, then refused hiding during alerts and diagnosed placeholder windows. Clean release build + offline/native tests were repeated. The current binary digests appear at the top of this record.",
+    "node": 38,
+    "swift": 42
+  }
+}

@@ -1,0 +1,75 @@
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import type { Args } from "./catalog.ts";
+export type Outcome = { status: string; [k: string]: unknown };
+export function problem(code: string, message: string, details: Args = {}): Outcome {
+  return { status: "refused", code, message, details, dispatched: [] };
+}
+export function failed(out: Outcome) {
+  return ["refused", "uncertain", "failed", "partial"].includes(out.status);
+}
+const bridge = fileURLToPath(new URL("../dist/logic-bridge", import.meta.url));
+const LIMIT = 14 * 1024 * 1024;
+export function native(op: string, args: Args, signal?: AbortSignal): Promise<Outcome> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve(problem("cancelled", "Cancelled before dispatch."));
+    const child = spawn(bridge, [], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });
+    let reason = "",
+      done = false,
+      bytes = 0,
+      err = "";
+    const chunks: Buffer[] = [];
+    const kill = (why: string) => {
+      if (!done && !reason) {
+        reason = why;
+        child.kill("SIGKILL");
+      }
+    };
+    const abort = () => kill("cancelled");
+    const timeout = setTimeout(
+      () => kill("timeout"),
+      op === "project" && args.action === "checkpoint" ? 55000 : 40000,
+    );
+    signal?.addEventListener("abort", abort, { once: true });
+    const finish = (out: Outcome) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", abort);
+      resolve(out);
+    };
+    child.stdout.on("data", (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > LIMIT) kill("oversize");
+      else chunks.push(chunk);
+    });
+    child.stderr.on("data", (c: Buffer) => {
+      if (err.length < 1600) err += c.toString("utf8").slice(0, 1600);
+    });
+    child.stdin.on("error", () => {});
+    child.on("error", (e) =>
+      finish(
+        problem("bridge_start", "Unable to start the signed Logic bridge. Run the installer.", {
+          reason: e.message,
+        }),
+      ),
+    );
+    child.on("close", (code) => {
+      if (!reason && code === 0) {
+        try {
+          const out = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          if (out && typeof out.status === "string") return finish(out);
+        } catch {}
+      }
+      finish({
+        status: "uncertain",
+        code: reason || "bridge_exit",
+        message: "Native call did not return a valid result. Check Logic before retrying.",
+        exit: code,
+        diagnostic: err.slice(0, 450),
+        retryWithoutInspection: false,
+      });
+    });
+    child.stdin.end(JSON.stringify({ op, args }));
+  });
+}

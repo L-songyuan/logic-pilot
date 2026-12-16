@@ -1,0 +1,656 @@
+import { Ajv } from "ajv";
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+
+export type Args = Record<string, unknown>;
+type Schema = Record<string, unknown>;
+export type Input = Record<string, Schema>;
+export const obj = (properties: Input, required: string[] = []) => ({
+  type: "object" as const,
+  properties,
+  required,
+  additionalProperties: false as const,
+});
+export const str = (maxLength = 512, description?: string): Schema => ({
+  type: "string",
+  maxLength,
+  ...(description ? { description } : {}),
+});
+export const choice = (...values: string[]): Schema => ({ type: "string", enum: values });
+export const num = (minimum = -1e10, maximum = 1e10): Schema => ({ type: "number", minimum, maximum });
+export const int = (minimum = 0, maximum = 99999): Schema => ({ type: "integer", minimum, maximum });
+export const bool: Schema = { type: "boolean" };
+export const array = (items: Schema, maxItems = 64, minItems = 0): Schema => ({
+  type: "array",
+  items,
+  maxItems,
+  minItems,
+});
+export const scalar = { anyOf: [str(8192), num(-1e20, 1e20), bool] };
+export const project = str(
+  64,
+  "Current p_ token from logic_state. Required for edits whenever a project is open.",
+);
+export const windowRef = str(64, "Exact w_ token. Re-read after changing windows.");
+export const ref = str(600, "Control ref from a current inspection.");
+export const confirm = { type: "boolean", description: "Set true only for an intended, authorized action." };
+export const page = { limit: int(1, 200), offset: int(0, 1_000_000) };
+export const query = str(240);
+export const search = { query, ...page };
+const mods = array(choice("command", "option", "control", "shift", "fn"), 5);
+const path = array(str(512), 14, 1);
+const file = str(4096, "Absolute local file path.");
+const common = { project, window: windowRef };
+const uiBase = { ...common, confirm };
+export const descriptors: Tool[] = [];
+export const safeActions = new Map<string, Set<string>>();
+export function add(
+  name: string,
+  description: string,
+  properties: Input,
+  required: string[] = [],
+  actions: string[] = [],
+  readOnly: string[] = [],
+) {
+  const toolName = "logic_" + name;
+  if (actions.length) {
+    properties = { action: choice(...actions), ...properties };
+    required = ["action", ...required];
+  }
+  const pure = readOnly.includes("*");
+  descriptors.push({
+    name: toolName,
+    description,
+    inputSchema: obj(properties, required),
+    annotations: { readOnlyHint: pure, destructiveHint: !pure, openWorldHint: false, idempotentHint: pure },
+  });
+  safeActions.set(toolName, new Set(readOnly));
+}
+add(
+  "mode",
+  "Read the effective interaction policy and supported silent operations. No automatic foreground fallback. Background is the default.",
+  {},
+  [],
+  [],
+  ["*"],
+);
+add(
+  "doctor",
+  "Check Logic installation, process, locale and macOS permissions. Never prompts.",
+  {},
+  [],
+  [],
+  ["*"],
+);
+add(
+  "state",
+  "Start here. Current project and window tokens, open dialogs, focus, dirty/temporary flags, playhead, tempo, key, meter and panel states. Does not activate Logic.",
+  {},
+  [],
+  [],
+  ["*"],
+);
+add(
+  "snapshot",
+  "Read transport, tracks, selected clips, arrangement and already-visible mixer in one pass. Does not open panels. Use the dedicated lists for a complete paginated inspection.",
+  { project, regions: bool, mixer: bool, limit: int(1, 100) },
+  [],
+  [],
+  ["*"],
+);
+add(
+  "dialog",
+  "Inspect the active dialog, alert, sheet, project chooser or file panel. Returns labeled controls and refs. Never dismisses prompts.",
+  { window: windowRef, detail: bool },
+  [],
+  [],
+  ["*"],
+);
+add(
+  "find",
+  "Discover a task across semantic tools, live menus and the local key command catalog. Optional visible controls and local library. Use actual UI language for menu matches. Never opens a panel.",
+  { query, visible: bool, includeLibrary: bool, limit: int(1, 24) },
+  ["query"],
+  [],
+  ["*"],
+);
+add(
+  "project",
+  "Background permits disk checkpoints and explicitly hiding an already inactive single-project Logic instance (hide, confirm=true). Other project window actions require separately enabled interactive mode. For open/new/templates/close, protect the current project first. Save As before switching dirty projects. Checkpoint copies the on-disk .logicx package, excluding external media and memory edits. Import/export/bounce actions open dialogs. Inspect them before proceeding.",
+  { ...uiBase, path: file, checkpoint: str(64) },
+  [],
+  [
+    "launch",
+    "activate",
+    "hide",
+    "open",
+    "new",
+    "templates",
+    "checkpoint",
+    "save",
+    "saveAs",
+    "saveCopy",
+    "close",
+    "bounce",
+    "exportMidi",
+    "exportSelectionMidi",
+    "exportStems",
+    "importMidi",
+    "importAudio",
+  ],
+);
+add(
+  "transport",
+  "Read or change transport. seek uses 1-based bar/beat. Set tempo in BPM. range uses inclusive start and exclusive end bars. temporaryLCD=true permits showing and restoring locator fields for range/locators. Switches and panels need enabled. Recording requires confirm. Stop is idempotent. Use visible controls.",
+  {
+    project,
+    confirm,
+    allowSound: bool,
+    enabled: bool,
+    bpm: num(5, 990),
+    bar: int(1, 9999),
+    beat: int(1, 64),
+    start: int(1, 9998),
+    end: int(2, 9999),
+    temporaryLCD: bool,
+    panel: choice(
+      "automation",
+      "flex",
+      "mixer",
+      "library",
+      "inspector",
+      "editors",
+      "smartControls",
+      "quickHelp",
+      "toolbar",
+      "lists",
+      "notes",
+      "browsers",
+    ),
+  },
+  [],
+  [
+    "get",
+    "play",
+    "stop",
+    "record",
+    "tempo",
+    "seek",
+    "locators",
+    "range",
+    "cycle",
+    "countIn",
+    "metronome",
+    "panel",
+  ],
+  ["get"],
+);
+add(
+  "tracks",
+  "List rendered Logic track headers, create a track by kind, or target one track token. Volume value is dB. Pan is -64..63. Switches need enabled. Refresh tokens after structure/name changes. Stop before edits.",
+  {
+    project,
+    track: str(64),
+    expectedName: str(240),
+    kind: choice("audio", "instrument", "midi", "dialog", "sessionPlayer"),
+    name: str(120),
+    value: num(-96, 63),
+    enabled: bool,
+    detail: bool,
+    confirm,
+    ...search,
+  },
+  [],
+  [
+    "list",
+    "create",
+    "select",
+    "rename",
+    "volume",
+    "pan",
+    "mute",
+    "solo",
+    "arm",
+    "monitor",
+    "freeze",
+    "protect",
+    "power",
+    "stack",
+  ],
+  ["list"],
+);
+const change = obj(
+  {
+    track: str(64),
+    expectedName: str(240),
+    field: choice("volume", "pan", "mute", "solo"),
+    target: { anyOf: [num(-96, 63), bool] },
+    expected: scalar,
+  },
+  ["track", "field", "target"],
+);
+add(
+  "batch",
+  "Preview up to 32 volume (dB), pan, mute or solo moves. Supply project and changes, then apply identical changes with the returned plan and confirm. Stops on first mismatch. Non-atomic, read partial results before acting.",
+  { project, changes: array(change, 32, 1), confirm, plan: str(64) },
+  ["project", "changes"],
+  ["preview", "apply"],
+  ["preview"],
+);
+add(
+  "history",
+  "Read the current Edit menu's undo/redo titles. Execute one named undo or redo with the exact expectedTitle, project and confirm. Verify the affected property independently.",
+  { project, confirm, expectedTitle: str(512) },
+  [],
+  ["list", "undo", "redo"],
+  ["list"],
+);
+add(
+  "regions",
+  "List rendered track lanes and clips. Times are 1-based when available. Use fresh region tokens. select is exclusive unless add=true. move uses bar and a unique selected whole-bar clip. No overlaps. split and moveToPlayhead use the current LCD. Preview options before contextual choose. Region operations change selection.",
+  {
+    project,
+    track: str(64),
+    region: str(64),
+    name: str(120),
+    selectedOnly: bool,
+    bar: int(1, 9999),
+    enabled: bool,
+    add: bool,
+    detail: bool,
+    path,
+    confirm,
+    ...search,
+  },
+  [],
+  [
+    "list",
+    "select",
+    "move",
+    "rename",
+    "duplicate",
+    "split",
+    "moveToPlayhead",
+    "cycle",
+    "delete",
+    "options",
+    "choose",
+  ],
+  ["list"],
+);
+add(
+  "events",
+  "Open an Event List for a fresh MIDI region, inspect live rows, or edit one note by exact row and event reference. Pitch and velocity use MIDI units. Duration fields use Logic display components. Refresh after every change. Editing temporarily disables MIDI preview.",
+  {
+    ...common,
+    region: str(64),
+    event: str(64),
+    row: int(1, 1000000),
+    value: int(0, 960),
+    field: choice("pitch", "channel", "velocity", "lengthBeats", "lengthDivisions", "lengthTicks"),
+    detail: bool,
+    ...page,
+  },
+  [],
+  ["open", "list", "set", "close"],
+  ["list"],
+);
+add(
+  "notes",
+  "Capture, compare, or rebuild the displayed Event List as MIDI. Requires its exact regionName and window. Supply a constant meter like 4/4, Logic display division (16 for /16), originBar and bpm. For compare supply file path and SMF trackIndex. Rebuild writes a new file, then compares every note.",
+  {
+    ...common,
+    regionName: str(256),
+    originBar: int(1, 9999),
+    division: { type: "integer", enum: [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128] },
+    meter: str(16),
+    bpm: num(5, 990),
+    output: file,
+    path: file,
+    trackIndex: int(1, 512),
+    noteOnly: bool,
+    ...page,
+  },
+  ["project", "window", "regionName", "originBar", "division", "meter", "bpm"],
+  ["capture", "compare", "rebuild"],
+  ["capture", "compare"],
+);
+add(
+  "mixer",
+  "Main Mixer must be open. list returns strip and slot tokens. open an editor, set fader dB, pan or send level dB, enable bypass/automation, preview options, or choose an exact path for inserts, instruments, buses, routing, automation or groups. expectedAfter verifies the new label.",
+  {
+    project,
+    strip: str(64),
+    slot: str(64),
+    detail: bool,
+    enabled: bool,
+    value: num(-96, 63),
+    confirm,
+    path,
+    expectedAfter: str(240),
+    ...search,
+  },
+  [],
+  ["list", "volume", "pan", "open", "bypass", "level", "automation", "options", "choose"],
+  ["list"],
+);
+add(
+  "plugins",
+  "Find visible plug-in editors and parameters. For set, pass window, plugin, stripName, ref, expected raw value, value and displayed unit (dB, Hz, ms, %, empty for Q, or raw). Checkboxes use enabled. Change view to controls to expose more AU parameters. Close by exact editor identity.",
+  {
+    ...common,
+    plugin: str(260),
+    stripName: str(260),
+    ref,
+    expected: scalar,
+    value: num(-1e12, 1e12),
+    enabled: bool,
+    tolerance: num(0, 100),
+    unit: str(30),
+    mode: choice("controls", "editor"),
+    ...search,
+  },
+  [],
+  ["windows", "parameters", "set", "view", "close"],
+  ["windows", "parameters"],
+);
+add(
+  "menu",
+  "Search the current localized Logic menu hierarchy by query or path prefix. For invoke supply exact full path, window and confirm. A dispatch is not verification. Use logic_project for document lifecycle.",
+  { ...uiBase, path, includeBranches: bool, ...search },
+  [],
+  ["list", "invoke"],
+  ["list"],
+);
+add(
+  "commands",
+  "Index live expanded Key Commands via refresh, then search by name/group. cached reads the last index offline. invoke sends a mapped key using a command token. Shared bindings require the matching group and editor context. Check keypad source when ambiguous. Never changes assignments.",
+  { ...uiBase, command: str(64), group: str(240), keyboard: choice("pad", "main"), boundOnly: bool, ...search },
+  [],
+  ["refresh", "search", "cached", "invoke"],
+  ["search", "cached"],
+);
+add(
+  "inspect",
+  "Inspect a visible Logic window or descend from a ref. Filter by query, role (AXSlider etc.), id, exact, searchHelp. Frames are absolute screen points. Results include action names, values, bounds and stable-checked refs. Use detail for help and writable attributes.",
+  {
+    window: windowRef,
+    ref,
+    ...search,
+    role: str(100),
+    id: str(250),
+    depth: int(0, 45),
+    budget: int(1, 24000),
+    exact: bool,
+    searchHelp: bool,
+    writableOnly: bool,
+    detail: bool,
+  },
+  [],
+  [],
+  ["*"],
+);
+add(
+  "ui",
+  "Act on one inspected control in the foreground Logic window. Supply confirm. Use expected to detect stale values. set uses native AX values. For perform pass an advertised axAction. Use logic_options for popup menus.",
+  { project, ref, confirm, value: scalar, expected: scalar, axAction: str(420) },
+  ["ref", "confirm"],
+  [
+    "press",
+    "set",
+    "select",
+    "focus",
+    "expand",
+    "minimize",
+    "fullscreen",
+    "increment",
+    "decrement",
+    "showMenu",
+    "confirm",
+    "cancel",
+    "raise",
+    "perform",
+  ],
+);
+add(
+  "options",
+  "Read or choose an exact path in a contextual menu. Give a menu control ref and confirm to open it. context=true invokes AXShowMenu. Without ref, use an already-open popup. Inspect results before repeating.",
+  { ...uiBase, ref, context: bool, path, ...search },
+  ["window"],
+  ["list", "choose", "cancel"],
+);
+add(
+  "key",
+  "Send a single physical shortcut to foreground Logic only. key uses US names (space, return, enter, left, pad1 etc.) or code is a virtual key. Navigation times only. Recheck state. Prefer menus and actual bound Logic commands.",
+  { ...uiBase, key: str(24), code: int(0, 126), modifiers: mods, times: int(1, 32), inField: bool },
+  ["window", "confirm"],
+);
+add(
+  "screen",
+  "Return only the selected Logic window as an image. Optional local OCR. Crop [x,y,width,height] and geometry use window-relative points. No disk capture or whole-screen fallback. Content is returned to the requesting client.",
+  { window: windowRef, ocr: bool, textOnly: bool, crop: array(num(0, 100000), 4, 4), maxWidth: int(360, 3000) },
+  [],
+  [],
+  ["*"],
+);
+add(
+  "gesture",
+  "Target a visible Logic control ref or window-relative point x,y with geometry from logic_screen. Drag destination toX,toY uses the same units. Scroll dx/dy are pixels. Checks frontmost process and hit surface. Moves the real pointer. Verify afterward.",
+  {
+    ...uiBase,
+    ref,
+    geometry: str(64),
+    x: num(0, 100000),
+    y: num(0, 100000),
+    toX: num(0, 100000),
+    toY: num(0, 100000),
+    fractionX: num(0, 1),
+    fractionY: num(0, 1),
+    dx: int(-5000, 5000),
+    dy: int(-5000, 5000),
+    durationMs: int(80, 3000),
+    modifiers: mods,
+  },
+  ["window", "confirm"],
+  ["click", "double", "triple", "right", "hover", "drag", "hold", "scroll"],
+);
+
+add(
+  "library",
+  "Search the local Logic 13 library index by localized or source name. Optionally filter by type or loop BPM. audioUnits lists registered Audio Units. No downloads or launches. For live stock plug-ins use mixer options.",
+  {
+    kind: choice("patch", "instrument", "audio", "loop", "sample", "preset", "impulse", "template"),
+    bpm: int(1, 990),
+    includeUnavailable: bool,
+    ...search,
+  },
+  [],
+  ["search", "audioUnits"],
+  ["*"],
+);
+add(
+  "package",
+  "Read saved .logicx metadata, alternatives and bundled media paths without opening Logic.",
+  { path: file, ...page },
+  ["path"],
+  [],
+  ["*"],
+);
+add(
+  "files",
+  "Navigate the current Logic open or save panel only. select verifies the selected file URL. prepareSave sets a new path without submitting. open/save require confirm and refuse overwrites. Use absolute paths. File panels may trigger macOS privacy prompts.",
+  { ...uiBase, path: file, checkpoint: str(64) },
+  ["window"],
+  ["select", "open", "prepareSave", "save", "cancel"],
+);
+add(
+  "transfer",
+  "Start from the main project. Import a MIDI/audio file from an absolute path (check actual region placement), export MIDI, or save to a fresh .logicx path. Opens the file menu, uses a verified system picker and checks the result. Stops at extra prompts. Never blindly repeat.",
+  { project, path: file, confirm },
+  ["project", "path", "confirm"],
+  ["importMidi", "importAudio", "exportMidi", "exportSelectionMidi", "saveAs", "saveCopy"],
+);
+add(
+  "bounce",
+  "Inspect the current Bounce dialog, prepare an exact start/end bar range, or render one new interleaved PCM file. End is exclusive. Path extension sets format. Additional targets, Music library exports and overwrites are refused. Render uses current settings unless specified. Read actual path (AIFF may become .aif).",
+  {
+    ...uiBase,
+    path: file,
+    start: int(1, 9998),
+    end: int(2, 9999),
+    type: choice("AIFF", "WAVE", "CAF"),
+    bits: choice("16", "24", "32"),
+    sampleRate: choice("44.1", "48", "88.2", "96", "176.4", "192"),
+    normalize: choice("off", "on", "protection"),
+    tail: bool,
+    offline: bool,
+  },
+  [],
+  ["inspect", "prepare", "render"],
+  ["inspect"],
+);
+add(
+  "audio",
+  "Read local audio metadata, analyze a bounce (sample peak, estimated true peak, RMS, gated LUFS for mono/stereo, clipping, correlation, optional peak envelope), or return a PCM16 MCP audio preview up to 12 seconds. Does not play sound or change volume.",
+  { path: file, start: num(0, 10000000), seconds: num(0.001, 36000), truePeak: bool, bins: int(0, 500) },
+  ["path"],
+  ["info", "analyze", "preview"],
+  ["*"],
+);
+
+const beat = num(0, 100000),
+  channel = int(1, 16),
+  data7 = int(0, 127);
+const note = obj(
+  {
+    pitch: { anyOf: [data7, str(8)] },
+    start: beat,
+    duration: num(0.00001, 100000),
+    velocity: int(1, 127),
+    channel,
+  },
+  ["pitch", "start", "duration"],
+);
+const cc = obj({ beat, controller: data7, value: data7, channel }, ["beat", "controller", "value"]);
+const bend = obj({ beat, value: int(-8192, 8191), channel }, ["beat", "value"]);
+const curve = obj(
+  {
+    start: beat,
+    end: beat,
+    controller: data7,
+    target: int(1, 8),
+    channel,
+    from: num(0, 127),
+    to: num(0, 127),
+    shape: choice("linear", "smooth", "hold"),
+    steps: int(1, 512),
+  },
+  ["start", "end", "from", "to"],
+);
+const part = obj(
+  {
+    name: str(180),
+    channel,
+    program: data7,
+    notes: array(note, 40000),
+    cc: array(cc, 40000),
+    bends: array(bend, 20000),
+    curves: array(curve, 180),
+  },
+  ["name"],
+);
+add(
+  "midi",
+  "Read, compose or transform local SMF 0/1 files. Beats are zero-based quarter notes. Scientific pitch C4=60. Channels 1–16, program 0–127. TrackIndex includes conductor. Grid in quarter notes. Compose uses tracks/notes, bends, CC, tempo/meter maps, optional key -7 flats to 7 sharps. Curves use one CC controller (0–127) or Pilot target slot (normalized 0–1, channel 16). Transform keeps non-note events. Outputs new files only. Use project open/import separately.",
+  {
+    path: file,
+    output: file,
+    tracks: array(part, 128, 1),
+    ppq: int(24, 9600),
+    bpm: num(5, 990),
+    length: beat,
+    tempos: array(obj({ beat, bpm: num(5, 990) }, ["beat", "bpm"]), 4000),
+    meters: array(
+      obj({ beat, numerator: int(1, 64), denominator: { type: "integer", enum: [1, 2, 4, 8, 16, 32, 64] } }, [
+        "beat",
+        "numerator",
+        "denominator",
+      ]),
+      1000,
+    ),
+    markers: array(obj({ beat, name: str(180) }, ["beat", "name"]), 5000),
+    key: int(-7, 7),
+    minor: bool,
+    trackIndex: int(1, 512),
+    transpose: int(-127, 127),
+    offsetBeats: num(-100000, 100000),
+    grid: num(0.0001, 64),
+    swing: num(-0.49, 0.49),
+    strength: num(0, 1),
+    velocityScale: num(0, 4),
+    durationScale: num(0.001, 32),
+    ...page,
+  },
+  [],
+  ["read", "compose", "transform"],
+  ["read"],
+);
+
+add(
+  "live_midi",
+  "List Logic virtual input ports or send a bounded MIDI performance. Requires a selected track token, destination and confirm. Audible output, routing and recording cannot be inferred from driver acceptance. target requires previously learned PilotTargets.js routing. release sends sustain-off/all-notes-off on one channel.",
+  {
+    project,
+    confirm,
+    allowSound: bool,
+    track: str(64),
+    destination: str(64),
+    channel,
+    controller: data7,
+    value: int(-8192, 8191),
+    duringRecording: bool,
+    learned: bool,
+    slot: int(1, 8),
+    normalized: num(0, 1),
+    notes: array(
+      obj({ pitch: data7, velocity: int(1, 127), atMs: int(0, 11999), durationMs: int(1, 12000) }, ["pitch"]),
+      128,
+      1,
+    ),
+  },
+  [],
+  ["ports", "notes", "cc", "bend", "pressure", "program", "target", "release"],
+  ["ports"],
+);
+const ajv = new Ajv({ strict: true, allErrors: true, ownProperties: true });
+const validators = new Map<string, ReturnType<Ajv["compile"]>>();
+export function validate(name: string, a: Args): string | undefined {
+  let fn = validators.get(name);
+  if (!fn) {
+    const tool = descriptors.find((t) => t.name === name);
+    if (!tool) return "Unknown Logic tool.";
+    fn = ajv.compile(tool.inputSchema);
+    validators.set(name, fn);
+  }
+  if (!fn(a))
+    return (
+      ajv.errorsText(fn.errors?.slice(0, 5), { dataVar: name }) +
+      " " +
+      JSON.stringify(fn.errors?.[0]?.params ?? {})
+    );
+  if (name === "logic_batch") {
+    for (const change of a.changes as Args[]) {
+      const isSwitch = change.field === "mute" || change.field === "solo";
+      if (typeof change.target !== (isSwitch ? "boolean" : "number"))
+        return "Batch target type differs from the named field.";
+    }
+  }
+  if (name === "logic_key" && "code" in a === "key" in a) return "Choose exactly one of key or code.";
+  if (name === "logic_screen" && a.textOnly && !a.ocr) return "textOnly requires ocr=true.";
+  if (name === "logic_plugins" && a.action === "view" && !a.mode) return "Choose controls or editor.";
+  if (name === "logic_options" && a.context && !a.ref) return "context requires an inspected ref.";
+  return undefined;
+}
+export function safe(name: string, a: Args) {
+  const actions = safeActions.get(name);
+  return !!actions && (actions.has("*") || actions.has(String(a.action)));
+}

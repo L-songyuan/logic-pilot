@@ -1,0 +1,37 @@
+{
+  "name": "logic-pilot-mcp",
+  "version": "1.1.0",
+  "description": "A local macOS MCP server for Logic Pro with live, localized controls and verified readback",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build:native": "bash scripts/build-native.sh",
+    "build:js": "node scripts/bundle.mjs",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && npm run build:native && npm run build:js",
+    "test": "node --experimental-strip-types --test test/*.test.mjs",
+    "doctor": "node dist/main.mjs doctor",
+    "start": "node dist/main.mjs",
+    "test:native": "bash scripts/test-native.sh",
+    "guide": "node scripts/guide.mjs",
+    "guide:local": "node scripts/guide.mjs --local",
+    "verify:codex": "node scripts/verify-codex.mjs",
+    "check": "npm run build && npm test && npm run test:native && npm run guide",
+    "format": "xcrun swift-format format --in-place --parallel native/*.swift test/*.swift && prettier --write src/*.ts scripts/*.mjs test/*.mjs assets/*.js",
+    "package:local": "node scripts/pack.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "ajv": "8.20.0",
+    "midi-file": "1.2.4"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "esbuild": "0.28.2",
+    "prettier": "3.6.2",
+    "typescript": "5.9.3"
+  }
+}

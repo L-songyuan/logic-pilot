@@ -1,0 +1,6 @@
+#!/bin/bash
+set -euo pipefail
+BASE="$(cd "$(dirname "$0")" && pwd -P)"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+if ! command -v node >/dev/null; then echo 'Logic Pilot requires Node.js 22.13+.' >&2; exit 1; fi
+exec node "$BASE/dist/main.mjs" "$@"

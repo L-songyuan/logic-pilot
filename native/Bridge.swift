@@ -1,0 +1,88 @@
+import AppKit
+import Foundation
+
+@main
+struct LogicBridge {
+    static func run(_ input: Obj) throws -> Obj {
+        let operation = try input.require("op")
+        let a = input["args"] as? Obj ?? [:]
+        try ControlMode.policy(operation, a)
+        if operation == "mode" { return ControlMode.status() }
+        if operation == "doctor" { return Session.doctor() }
+        if operation == "commands" && a.str("action") == "cached" { return try CommandCatalog.cached(a) }
+        if operation == "library" { return try library(a) }
+        if operation == "package" { return try packageInfo(a) }
+        if operation == "audio" { return try analyzeAudio(a) }
+        if operation == "live_midi" && a.str("action") == "ports" {
+            return observed(["inputs": LogicEndpoint.available().map(\.item)])
+        }
+        let lock = try ExclusiveAccess()
+        if operation == "project", a.str("action") == "launch" {
+            defer { lock.release() }
+            return try launchLogic()
+        }
+        defer { lock.release() }
+        let s = try Session()
+        switch operation {
+        case "snapshot": return try s.snapshot(a)
+        case "dialog": return try s.alerts(a)
+        case "state":
+            var data = s.overview()
+            if let w = s.arrange, let b = try? Toolbar(w) { data["transport"] = b.snapshot() }
+            return observed(data)
+        case "transport": return try s.transport(a)
+        case "batch": return try s.plan(a)
+        case "history": return try s.history(a)
+        case "tracks": return try s.trackCommand(a)
+        case "regions": return try s.regionCommand(a)
+        case "events": return try s.eventCommand(a)
+        case "menu": return try s.menu(a)
+        case "options": return try s.options(a)
+        case "inspect": return try s.inspect(a)
+        case "screen": return try s.screenshot(a)
+        case "gesture": return try s.gesture(a)
+        case "key": return try s.key(a)
+        case "commands": return try s.commands(a)
+        case "plugins": return try s.plugins(a)
+        case "mixer": return try s.mixer(a)
+        case "ui": return try s.ui(a)
+        case "project": return try s.project(a)
+        case "live_midi": return try s.liveMidi(a)
+        case "files": return try s.files(a)
+        case "transfer": return try s.transfer(a)
+        case "bounce": return try s.bounce(a)
+        default: throw Problem("unknown_operation", "No matching native operation.")
+        }
+    }
+    static func main() {
+        var out: Obj
+        var before: VisibilitySample?
+        do {
+            let d = FileHandle.standardInput.readDataToEndOfFile()
+            guard d.count <= 16_777_216, let o = try JSONSerialization.jsonObject(with: d) as? Obj else {
+                throw Problem("invalid_input", "Expected a JSON object.")
+            }
+            if !ControlMode.interactive
+                && [
+                    "transport", "tracks", "regions", "batch", "mixer", "events", "ui", "project", "plugins",
+                    "live_midi",
+                ].contains(o.str("op"))
+            {
+                let args = o["args"] as? Obj ?? [:]
+                if ControlMode.allowed[o.str("op")]?.contains(args.str("action")) == true {
+                    before = VisibilitySample()
+                }
+            }
+            out = try run(o)
+        } catch let p as Problem { out = Dispatch.failure(p) } catch {
+            out = Dispatch.failure(Problem("native_error", error.localizedDescription))
+        }
+        before?.annotate(&out)
+        let fallback = Data(
+            #"{"status":"uncertain","code":"encoding","message":"Result serialization failed. Inspect state."}"#.utf8)
+        let bytes =
+            (try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .withoutEscapingSlashes]))
+            ?? fallback
+        FileHandle.standardOutput.write(bytes)
+    }
+}

@@ -1,0 +1,11 @@
+node_modules/
+.local/
+.build/
+dist/
+.DS_Store
+*.log
+
+docs/本机控制手册.html
+release/
+docs/本机工程处理记录.md
+docs/本机校验对照.json

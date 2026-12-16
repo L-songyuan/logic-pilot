@@ -1,0 +1,45 @@
+{
+  "action": "compose",
+  "bpm": 96,
+  "ppq": 960,
+  "length": 16,
+  "meters": [{"beat": 0, "numerator": 4, "denominator": 4}],
+  "markers": [{"beat": 0, "name": "Opening"}, {"beat": 8, "name": "Answer"}],
+  "tracks": [
+    {
+      "name": "Pilot Glass",
+      "channel": 1,
+      "program": 4,
+      "notes": [
+        {"pitch": "D4", "start": 0, "duration": 2.8, "velocity": 50},
+        {"pitch": "A4", "start": 0.5, "duration": 2.4, "velocity": 51},
+        {"pitch": "C5", "start": 1, "duration": 1.5, "velocity": 48},
+        {"pitch": "F4", "start": 3, "duration": 0.9, "velocity": 54},
+        {"pitch": "E4", "start": 4, "duration": 3.5, "velocity": 50},
+        {"pitch": "A4", "start": 4.5, "duration": 2.8, "velocity": 45},
+        {"pitch": "C5", "start": 5.5, "duration": 1.8, "velocity": 59},
+        {"pitch": "G4", "start": 7, "duration": 0.6, "velocity": 42},
+        {"pitch": "F4", "start": 8, "duration": 3.3, "velocity": 44},
+        {"pitch": "C5", "start": 8.5, "duration": 2.9, "velocity": 52},
+        {"pitch": "E5", "start": 9, "duration": 1.5, "velocity": 60},
+        {"pitch": "D5", "start": 11, "duration": 0.65, "velocity": 53},
+        {"pitch": "E4", "start": 12, "duration": 2.8, "velocity": 46},
+        {"pitch": "B4", "start": 12.5, "duration": 2.5, "velocity": 47},
+        {"pitch": "G4", "start": 13, "duration": 2.2, "velocity": 40},
+        {"pitch": "A4", "start": 15.5, "duration": 0.5, "velocity": 39}
+      ],
+      "cc": [{"beat":0,"controller":11,"value":92},{"beat":8,"controller":11,"value":100}]
+    },
+    {
+      "name":"Pilot Floor",
+      "channel":2,
+      "program":33,
+      "notes":[
+        {"pitch":"D2","start":0,"duration":3.75,"velocity":47},
+        {"pitch":"A1","start":4,"duration":3.75,"velocity":47},
+        {"pitch":"F2","start":8,"duration":3.75,"velocity":47},
+        {"pitch":"C2","start":12,"duration":3.5,"velocity":43}
+      ]
+    }
+  ]
+}

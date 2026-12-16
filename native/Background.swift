@@ -1,0 +1,115 @@
+import AppKit
+import Foundation
+
+/// The bridge enforces this policy on every invocation. Even an older connected
+/// MCP client cannot activate Logic or post a global event with default settings.
+enum ControlMode {
+    static let interactive = ProcessInfo.processInfo.environment["LOGIC_PILOT_INTERACTIVE"] == "1"
+    static let name = interactive ? "interactive" : "background"
+    static let read: [String: Set<String>] = [
+        "midi": ["read"], "notes": ["capture", "compare"], "transport": ["get"], "tracks": ["list"],
+        "regions": ["list"], "mixer": ["list"],
+        "plugins": ["windows", "parameters"], "menu": ["list"], "commands": ["search", "cached"],
+        "history": ["list"], "events": ["list", "capture"], "live_midi": ["ports"], "batch": ["preview"],
+        "bounce": ["inspect"],
+    ]
+    static let allowed: [String: Set<String>] = [
+        "midi": ["compose", "transform"], "notes": ["rebuild"], "project": ["checkpoint", "hide"],
+        "tracks": ["volume", "pan", "mute", "solo", "select", "stack"],
+        "regions": ["select", "move"], "batch": ["apply"],
+        "transport": [
+            "stop", "play", "tempo", "seek", "cycle", "countIn", "metronome", "panel", "range", "locators",
+        ],
+        "plugins": ["set"], "mixer": ["volume", "pan", "level", "bypass", "automation"],
+        "events": ["set"], "ui": ["set", "select", "increment", "decrement"],
+        "live_midi": ["notes", "cc", "program", "pressure", "bend", "target", "release"],
+    ]
+    static func blocked(_ reason: String) -> Problem {
+        Problem(
+            "background_only", reason,
+            [
+                "mode": "background", "activated": false,
+                "fallback": "No automatic foreground fallback. Use an exposed control or prepare the file offline.",
+            ])
+    }
+    static func policy(_ op: String, _ args: Obj) throws {
+        if interactive { return }
+        let action = args.str("action")
+        if ["doctor", "state", "snapshot", "inspect", "screen", "dialog", "audio", "library", "package", "mode"]
+            .contains(op)
+        {
+            return
+        }
+        if read[op]?.contains(action) == true { return }
+        guard allowed[op]?.contains(action) == true else {
+            throw blocked(
+                "\(op).\(action) could open or raise UI, change focus, or depend on foreground input. No operation sent."
+            )
+        }
+        if (op == "transport" && action == "play") || (op == "live_midi" && action != "release") {
+            guard args.flag("allowSound") else {
+                throw blocked(
+                    "This operation may produce audio. Explicit playback/monitoring intent and allowSound=true are required."
+                )
+            }
+        }
+    }
+    static func requireInteractive(_ feature: String) throws {
+        guard interactive else { throw blocked("\(feature) is unavailable in background mode.") }
+    }
+    static func status() -> Obj {
+        let instance = Session.running.first
+        return observed(
+            compact([
+                "mode": name, "logicRunning": instance != nil, "logicFrontmost": instance?.isActive,
+                "hidden": instance?.isHidden, "postsGlobalInput": interactive, "canActivate": interactive,
+                "backgroundActions": allowed.mapValues { $0.sorted() },
+                "readActions": read.mapValues { $0.sorted() },
+                "offline": ["audio", "package", "library", "midi", "commands.cached", "live_midi.ports"],
+                "conditions": [
+                    "Hidden controls cannot be assumed available.",
+                    "Range uses the visible custom LCD or trusted whole-bar geometry, with no popup fallback.",
+                    "Live MIDI and playback require explicit sound permission.",
+                    "Renaming is interactive because the inline editor can unhide Logic.",
+                ],
+                "scope":
+                    "Read tools and the listed direct operations. Never brings Logic forward in background mode. Installed UI-dependent workflows are isolated from the silent path.",
+            ]))
+    }
+    static func checkElement(_ e: Element, action: String) throws {
+        if interactive { return }
+        guard !["AXRaise", "AXShowMenu", "AXShowAlternateUI"].contains(action),
+            !["AXMenu", "AXMenuBarItem", "AXMenuItem", "AXMenuButton", "AXPopUpButton"].contains(e.role),
+            !["AXCloseButton", "AXMinimizeButton", "AXFullScreenButton"].contains(e.subrole)
+        else {
+            throw blocked("Menu, window and popup actions require interactive mode.")
+        }
+    }
+}
+
+/// Sample only Logic's own state. Do not inspect other apps' windows or users' input.
+struct VisibilitySample {
+    let pid: pid_t, active: Bool, hidden: Bool
+    init?() {
+        guard let app = Session.running.first else { return nil }
+        pid = app.processIdentifier
+        active = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+        hidden = app.isHidden
+    }
+    func annotate(_ result: inout Obj) {
+        guard let after = VisibilitySample(), after.pid == pid else { return }
+        result["interaction"] =
+            [
+                "mode": ControlMode.name, "frontBefore": active, "frontAfter": after.active,
+                "hiddenBefore": hidden, "hiddenAfter": after.hidden,
+            ] as Obj
+        if !ControlMode.interactive && ((!active && after.active) || (hidden && !after.hidden)) {
+            result["priorStatus"] = result["status"]
+            result["status"] = "uncertain"
+            result["code"] = "visibility_changed"
+            result["message"] =
+                "Logic's foreground or hidden state changed. Pause and inspect the project before any further action."
+            result["retryWithoutInspection"] = false
+        }
+    }
+}

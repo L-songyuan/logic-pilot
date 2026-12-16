@@ -1,0 +1,51 @@
+import { noteCapture } from "./notes.ts";
+import { discover } from "./explore.ts";
+import { midi } from "./midi.ts";
+import { safe, validate, type Args } from "./catalog.ts";
+
+import { native, problem, type Outcome } from "./bridge.ts";
+export { native, failed, problem, type Outcome } from "./bridge.ts";
+
+export class Engine {
+  private queue = Promise.resolve();
+  private waiting = 0;
+  stopped = false;
+  readonly readOnly: boolean;
+  constructor(readOnly = process.env.LOGIC_PILOT_READ_ONLY === "1") {
+    this.readOnly = readOnly;
+  }
+  async call(name: string, a: Args = {}, signal?: AbortSignal): Promise<Outcome> {
+    const invalid = validate(name, a);
+    if (invalid) return problem("invalid_arguments", invalid);
+    if (this.readOnly && !safe(name, a))
+      return problem("read_only", "Read-only mode is enabled. No action was dispatched.");
+    if (this.waiting >= 10) return problem("busy", "Too many pending Logic calls.");
+    const start = Date.now();
+    this.waiting++;
+    const work = this.queue
+      .then(async () => {
+        if (signal?.aborted || this.stopped) return problem("cancelled", "Cancelled before dispatch.");
+        if (Date.now() - start > 12000)
+          return problem("queue_expired", "Queue expired before dispatch. Refresh state.");
+        return this.execute(name, a, signal);
+      })
+      .catch((e: unknown) => ({
+        status: "uncertain",
+        code: "engine_exception",
+        message: String(e).slice(0, 500),
+        retryWithoutInspection: false,
+      }))
+      .finally(() => this.waiting--);
+    this.queue = work.then(() => {});
+    return work;
+  }
+  private async execute(name: string, a: Args, signal?: AbortSignal): Promise<Outcome> {
+    const op = name.slice(6);
+    if (op === "find") return discover(a, signal);
+    if (op === "notes") return noteCapture(a, signal);
+    if (op === "midi") return midi(a);
+    const out = await native(op, a, signal);
+    if (op === "doctor") out.readOnly = this.readOnly;
+    return out;
+  }
+}

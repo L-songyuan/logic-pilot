@@ -1,0 +1,16 @@
+{
+  "action": "compose",
+  "ppq": 960,
+  "bpm": 100,
+  "length": 16,
+  "tracks": [
+    {
+      "name": "Pilot Target 1",
+      "channel": 16,
+      "curves": [
+        {"target": 1, "start": 0, "end": 8, "from": 0.15, "to": 0.68, "shape": "smooth", "steps": 48},
+        {"target": 1, "start": 8, "end": 16, "from": 0.68, "to": 0.15, "shape": "smooth", "steps": 48}
+      ]
+    }
+  ]
+}

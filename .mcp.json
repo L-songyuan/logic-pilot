@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "logic-pilot": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/dist/main.mjs","--stdio"],
+      "cwd": "${PLUGIN_ROOT}"
+    }
+  }
+}
