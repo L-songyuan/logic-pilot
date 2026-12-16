@@ -17,6 +17,9 @@ description: 需要在这台 Mac 上实际读取或控制 Logic Pro 时使用。
 - 需要展示制作进度时，在同一持久 MCP 连接中调用 `logic_progress begin`，提供标题和里程碑总数。编辑工程必须传入当前 project。用户希望查看进度时优先绑定插件。用 logic_au list 核对 progressUI、实例和 Bridge ID，带 instance、expectedTag 和 confirm=true 调用 bind。不要自动打开编辑器。独立面板仅在用户希望使用备用浮窗时用 show 和 confirm=true。用 update 更新实际完成数量及短说明。切勿伪造进度。暂停或发现用户接手时，先 check 并核对变化，只有在确认目标和最新改动后才 resume。结束时 finish。单次 CLI 调用之间不保留任务。
 - 为分轨指定简短的中文乐器名称和音色特征。用 `logic_sync preview`、stage 将对齐音频、可选 MIDI 和 XML 整理到独立新目录。交互导入需明确授权并核对工程备份。verify 比对同名轨道、音频片段和起点。把“文件已生成”“已进入 Logic”“已保存到磁盘”分开报告。不要仅凭名称推断已加载某个音源。
 
+- 离线改编用 `logic_arrange inspect` 检查源版本、固定 BPM 和片段 ID，preview 后在新目录 commit。Parts.mid 按音符和宏曲线重建。用 `logic_automation inspect/compare` 比较文件的音量、声像关键帧。不得声称已改写 Logic 自动化。
+- `logic_curve` 仅在已识别且支持 curveAPI 的 Pilot Bridge 上使用。先 read，再按用户意图用准确原值、Bridge ID 和 revision 预览并应用。临时曲线可用空数组预览并清除，不能当作持久轨道自动化。后台不自动播放验证。旋钮微调仅限明确的 PN、IN 层且两行显示与控件对应。映射过渡 targetRamp 要求已学习的独立目标和发声授权。发出后先核对，不自动重试。
+
 ## 识别与保护
 
 - 根据用户要求选择只读或编辑。离线 MIDI、音频和音色搜索无需启动 Logic。实时检查从 `logic_doctor` 和 `logic_state` 开始。只读要求下不激活、切换窗口、打开面板或刷新命令目录。

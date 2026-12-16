@@ -1,5 +1,5 @@
 import { Progress } from "./progress.ts";
-import { sync } from "./sync.ts";
+import { sync, arrange } from "./sync.ts";
 import { noteCapture } from "./notes.ts";
 import { discover } from "./explore.ts";
 import { midi, readSource, vitalPhrase } from "./midi.ts";
@@ -46,6 +46,7 @@ export class Engine {
   }
   private async execute(name: string, a: Args, signal?: AbortSignal, guard = false): Promise<Outcome> {
     const op = name.slice(6);
+    if (op === "arrange") return arrange(a, signal);
     if (op === "sync") {
       if (a.action === "import" && process.env.LOGIC_PILOT_INTERACTIVE !== "1")
         return problem(

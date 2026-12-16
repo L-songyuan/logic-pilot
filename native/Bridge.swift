@@ -13,6 +13,7 @@ struct LogicBridge {
         if operation == "doctor" { return Session.doctor() }
         if operation == "commands" && a.str("action") == "cached" { return try CommandCatalog.cached(a) }
         if operation == "vital" { return try VitalWorkbench.run(a) }
+        if operation == "automation" { return try TimelineReader.handle(a) }
         if operation == "library" { return try library(a) }
         if operation == "synth"
             && ["list", "parameters", "presets", "bindings", "inspectPreset", "comparePresets"].contains(
@@ -30,7 +31,12 @@ struct LogicBridge {
             return try PilotUnits.handle(a, midi: operation == "midi_fx")
         }
         if operation == "surface", a.str("action") == "status" { return try SurfaceService.handle(a) }
+        if operation == "curve", a.str("action") != "apply" { return try BridgeCurve.handle(a) }
         let lock = try ExclusiveAccess()
+        if operation == "curve" {
+            defer { lock.release() }
+            return try BridgeCurve.handle(a)
+        }
         if operation == "au" || operation == "midi_fx" {
             defer { lock.release() }
             return try PilotUnits.handle(a, midi: operation == "midi_fx")
@@ -79,7 +85,11 @@ struct LogicBridge {
         case "key": return try s.key(a)
         case "commands": return try s.commands(a)
         case "synth": return try s.synthEditor(a)
-        case "plugins": return try s.plugins(a)
+        case "plugins":
+            if ["snapshot", "preview", "apply"].contains(a.str("action")) {
+                return try s.synthEditor(a, thirdParty: true)
+            }
+            return try s.plugins(a)
         case "mixer": return try s.mixer(a)
         case "ui": return try s.ui(a)
         case "project": return try s.project(a)
@@ -112,7 +122,7 @@ struct LogicBridge {
             if !ControlMode.interactive
                 && [
                     "transport", "tracks", "regions", "batch", "mixer", "events", "ui", "project", "plugins",
-                    "live_midi", "surface", "au", "midi_fx", "synth", "history",
+                    "live_midi", "surface", "au", "curve", "midi_fx", "synth", "history",
                 ].contains(o.str("op"))
             {
                 let args = o["args"] as? Obj ?? [:]

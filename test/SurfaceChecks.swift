@@ -131,7 +131,7 @@ private func testComparison() throws {
     var x = MCUState()
     let q = x.receive(x.syx(0))
     try check(q.first?[4] == 0x10, "Logic Control identity")
-    try check(x.receive(x.syx(0x13, [0])) == [x.syx(0x14, Array("2.3.0".utf8))], "Firmware reply")
+    try check(x.receive(x.syx(0x13, [0])) == [x.syx(0x14, Array("2.4.0".utf8))], "Firmware reply")
     x.receive([0xf0, 0x7e, 127, 6, 1, 247])
     try check(x.malformed == 0, "Universal query ignored")
     _ = x.receive(x.syx(2, MCUState.serial + [4, 3, 2, 1]))
@@ -248,6 +248,39 @@ private func testIO() throws {
     let lcd = controller.syx(0x12, [0] + line)
     controller.receive(try exchange(lcd, toDesk: true))
     try check(controller.paired && controller.label(0) == "Bass", "MCU feedback through real CoreMIDI")
+    controller.receive([0x90, 0x32, 0])
+    controller.receive([0x90, 0x2a, 127])
+    controller.digits[10] = 14
+    controller.digits[11] = 16
+    controller.receive(controller.syx(0x12, [56] + Array("0      ".utf8)))
+    var turn: Obj = [
+        "action": "panStep", "steps": -2, "strip": 1, "track": "t", "session": controller.session, "confirm": true,
+        "bank": controller.bank, "expectedLabel": "Bass", "expectedDisplay": "0", "expectedValue": 0,
+    ]
+    let pan = try controller.validatedFrames(turn)
+    try check(pan == [[0xb0, 0x10, 0x42]], "Pan counterclockwise delta")
+    _ = try exchange(pan[0], toDesk: false)
+    turn["steps"] = 0
+    try refuses("encoder_guard") { _ = try controller.validatedFrames(turn) }
+    turn["steps"] = 5
+    try refuses("encoder_guard") { _ = try controller.validatedFrames(turn) }
+    turn["steps"] = 1
+    turn["action"] = "instrumentStep"
+    try refuses("encoder_mode") { _ = try controller.validatedFrames(turn) }
+    controller.digits[11] = 9
+    controller.receive([0x90, 0x2d, 127])
+    controller.receive(controller.syx(0x12, [0] + Array("Cutoff ".utf8)))
+    turn["ref"] = "ref"
+    turn["window"] = "w"
+    turn["plugin"] = "test"
+    turn["stripName"] = "Bass"
+    turn["bank"] = controller.bank
+    turn["expectedLabel"] = "Cutoff"
+    let instrument = try controller.validatedFrames(turn)
+    try check(instrument == [[0xb0, 0x10, 1]], "Instrument edit always rotates without a press")
+    _ = try exchange(instrument[0], toDesk: false)
+    controller.receive(controller.syx(0x12, [56] + Array("8      ".utf8)))
+    try refuses("encoder_guard") { _ = try controller.validatedFrames(turn) }
     let save = try controller.validatedFrames(["action": "save", "confirm": true, "session": controller.session])
     for frame in save { _ = try exchange(frame, toDesk: false) }
     for msg: [UInt8] in [[0x90, 80, 0], [0x90, 16, 127], [0xe0, 0, 64], [0xd0, 9], [0xb0, 0x30, 12]] {

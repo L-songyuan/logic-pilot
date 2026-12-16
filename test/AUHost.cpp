@@ -11,7 +11,9 @@
 #include <chrono>
 #include <csignal>
 #include <unistd.h>
+#include <poll.h>
 #include <dispatch/dispatch.h>
+#include <dlfcn.h>
 
 constexpr UInt32 size = 480;
 constexpr double hz = 48000;
@@ -32,6 +34,7 @@ void valid(OSStatus code, const char *field) {
 struct Engine {
     AudioUnit au{};
     int channels;
+    char transportMode = 'P';
     double cursor{0};
     float peakL{0}, peakR{0}, error{0};
     std::array<float, size> sine{}, left{}, right{};
@@ -77,9 +80,9 @@ struct Engine {
     static OSStatus transport(void *ctx, Boolean *playing, Boolean *recording, Boolean *change,
                               Float64 *frame, Boolean *cycle, Float64 *l, Float64 *r) noexcept {
         if (playing)
-            *playing = true;
+            *playing = static_cast<Engine *>(ctx)->transportMode != 'S';
         if (recording)
-            *recording = false;
+            *recording = static_cast<Engine *>(ctx)->transportMode == 'R';
         if (change)
             *change = false;
         if (frame)
@@ -94,7 +97,20 @@ struct Engine {
     }
     explicit Engine(int ch, float tag) : channels(ch) {
         AudioComponentDescription desc{'aufx', 'Plb2', 'LPil', 0, 0};
-        const auto component = AudioComponentFindNext(nullptr, &desc);
+        auto component = AudioComponentFindNext(nullptr, &desc);
+        if (std::getenv("LP_TEST_LOCAL")) {
+            static const auto local = []() {
+                auto *module = dlopen("dist/Logic Pilot Bridge.component/Contents/MacOS/PilotBridge",
+                                      RTLD_LOCAL | RTLD_NOW);
+                require(module != nullptr, "Built AU bundle");
+                auto factory =
+                    reinterpret_cast<AudioComponentFactoryFunction>(dlsym(module, "PilotBridgeFactory"));
+                require(factory != nullptr, "Built AU entry");
+                AudioComponentDescription d{'aufx', 'Plb2', 'LPil', 0, 0};
+                return AudioComponentRegister(&d, CFSTR("Logic Pilot: Pilot Bridge"), 0x20400, factory);
+            }();
+            component = local;
+        }
         require(component != nullptr, "registered Pilot Bridge");
         if (std::getenv("LP_TEST_REMOTE")) {
             __block AudioUnit result = nullptr;
@@ -257,6 +273,12 @@ int main(int argc, char **argv) {
     std::fflush(stdout);
     const int max = argc == 2 ? std::min(180, std::max(0, atoi(argv[1]))) * 100 : 1;
     for (int n = 0; n < max && !stopped; ++n) {
+        pollfd input{STDIN_FILENO, POLLIN, 0};
+        if (poll(&input, 1, 0) == 1 && (input.revents & POLLIN)) {
+            char event = 0;
+            if (read(STDIN_FILENO, &event, 1) == 1 && (event == 'P' || event == 'R' || event == 'S'))
+                stereo.transportMode = event;
+        }
         stereo.render();
         mono.render();
         if (n % 20 == 0) {

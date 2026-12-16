@@ -333,9 +333,24 @@ add(
   ["list", "volume", "pan", "open", "bypass", "level", "automation", "options", "choose"],
   ["list"],
 );
+const editorChanges = array(
+  obj(
+    {
+      ref,
+      name: str(200),
+      expected: num(-1e12, 1e12),
+      value: num(-1e12, 1e12),
+      unit: str(16),
+      tolerance: num(0, 1),
+    },
+    ["name", "ref", "expected", "value", "unit"],
+  ),
+  8,
+  1,
+);
 add(
   "plugins",
-  "Find visible plug-in editors and parameters. For set, pass window, plugin, stripName, ref, expected raw value, value and displayed unit (dB, Hz, ms, %, empty for Q, or raw). Checkboxes use enabled. Change view to controls to expose more AU parameters. Close by exact editor identity.",
+  "Find visible plug-in editors and parameters. For set, pass window, plugin, stripName, ref, expected raw value, value and displayed unit (dB, Hz, ms, %, empty for Q, or raw). Checkboxes use enabled. Change view to controls to expose more AU parameters. For up to eight exposed named sliders, snapshot then preview changes and apply the unchanged plan with confirmation. Close by exact editor identity.",
   {
     ...common,
     plugin: str(260),
@@ -347,11 +362,14 @@ add(
     tolerance: num(0, 100),
     unit: str(30),
     mode: choice("controls", "editor"),
+    plan: str(70),
+    confirm,
+    changes: editorChanges,
     ...search,
   },
   [],
-  ["windows", "parameters", "set", "view", "close"],
-  ["windows", "parameters"],
+  ["windows", "parameters", "set", "view", "close", "snapshot", "preview", "apply"],
+  ["windows", "parameters", "snapshot", "preview"],
 );
 add(
   "menu",
@@ -597,7 +615,7 @@ add(
 
 add(
   "live_midi",
-  "List Logic virtual input ports or send a bounded MIDI performance. Requires a selected track token, destination and confirm. Audible output, routing and recording cannot be inferred from driver acceptance. target requires previously learned PilotTargets.js routing. release sends sustain-off/all-notes-off on one channel.",
+  "List Logic virtual input ports or send a bounded MIDI performance. Requires a selected track token, destination and confirm. Audible output, routing and recording cannot be inferred from driver acceptance. target and targetRamp require previously learned PilotTargets.js routing. targetRamp sends 1–8 simultaneous normalized transitions (20–2000 ms) after checking a unique selected track and expectedName. Once submitted, scheduled CC messages cannot be recalled. release sends sustain-off/all-notes-off on one channel.",
   {
     project,
     confirm,
@@ -608,6 +626,10 @@ add(
     controller: data7,
     value: int(-8192, 8191),
     duringRecording: bool,
+    expectedName: str(260),
+    durationMs: int(20, 2000),
+    shape: choice("linear", "smooth"),
+    targets: array(obj({ slot: int(1, 8), from: num(0, 1), to: num(0, 1) }, ["slot", "from", "to"]), 8, 1),
     learned: bool,
     slot: int(1, 8),
     normalized: num(0, 1),
@@ -618,12 +640,12 @@ add(
     ),
   },
   [],
-  ["ports", "notes", "cc", "bend", "pressure", "program", "target", "release"],
+  ["ports", "notes", "cc", "bend", "pressure", "program", "target", "targetRamp", "release"],
   ["ports"],
 );
 add(
   "surface",
-  "Optional two-way Mackie Control over dedicated CoreMIDI ports. Start only with consent, then pair both ports once in Logic. status reads the current session, strip bank and LEDs. compare checks these against exposed Logic controls and reports read-only savePreflight blockers. A selection hint never identifies a write target. sync sends only a connection query. First discovery may show Logic’s setup window. Writes require confirm, fresh session and active project token. Save requires a verified checkpoint and a named, modified project. Channels require unique full track and LCD labels, strip 1–8 and bank. Never guess a bank or retry a sent command.",
+  "Optional two-way Mackie Control over dedicated CoreMIDI ports. Start only with consent, then pair both ports once in Logic. status reads the current session, strip bank and LEDs. compare checks these against exposed Logic controls and reports read-only savePreflight blockers. A selection hint never identifies a write target. sync sends only a connection query. First discovery may show Logic’s setup window. Writes require confirm, fresh session and active project token. Save requires a verified checkpoint and a named, modified project. Channels require unique full track and LCD labels, strip 1–8 and bank. panStep and instrumentStep rotate one already assigned encoder by signed 1–4 steps. Supply both LCD rows and expectedValue (signed pan or raw editor value). Instrument mode requires a verified editor slider. Never guess a bank or retry a sent command.",
   {
     project,
     confirm,
@@ -632,6 +654,13 @@ add(
     direction: choice("left", "right"),
     track: str(64),
     expectedLabel: str(7),
+    expectedDisplay: str(7),
+    steps: int(-4, 4),
+    expectedValue: num(-1e12, 1e12),
+    plugin: str(260),
+    stripName: str(260),
+    ref,
+    window: windowRef,
     strip: int(1, 8),
     raw: int(0, 16383),
     expectedRaw: int(0, 16383),
@@ -655,6 +684,8 @@ add(
     "solo",
     "select",
     "fader",
+    "panStep",
+    "instrumentStep",
     "bank",
   ],
   ["status", "compare"],
@@ -709,21 +740,7 @@ add(
     preset: str(48),
     otherPreset: str(48),
     view: choice("surface", "editor", "smart", "audioUnit"),
-    changes: array(
-      obj(
-        {
-          ref,
-          name: str(200),
-          expected: num(-1e12, 1e12),
-          value: num(-1e12, 1e12),
-          unit: str(16),
-          tolerance: num(0, 1),
-        },
-        ["name", "ref", "expected", "value", "unit"],
-      ),
-      8,
-      1,
-    ),
+    changes: editorChanges,
     plan: str(70),
     confirm,
   },
@@ -860,6 +877,76 @@ add(
   ["begin", "bind", "unbind", "update", "status", "check", "pause", "resume", "show", "hide", "finish"],
   ["status", "check"],
 );
+add(
+  "automation",
+  "Inspect or compare volume and stereo pan automation in local FCPXML files. No referenced media loaded. A numeric comparison cannot verify native project automation, curve shapes or effective sound.",
+  { path: file, otherPath: file, ...search },
+  ["path"],
+  ["inspect", "compare"],
+  ["*"],
+);
+add(
+  "curve",
+  "Read, preview, arm or clear a temporary beat-based lane in a Pilot Bridge supporting curveAPI. Strictly increasing host beats from zero, 2–48 points. An empty list clears. Require expectedTag, expected base, revision, plan and confirmation. Does not start transport. Only affects this plug-in while playing with known recording status. This does not edit native Logic automation.",
+  {
+    instance: str(24),
+    parameter: choice("trim", "balance", "width"),
+    expectedTag: int(0, 999),
+    expected: num(-100, 200),
+    revision: int(0, 1e12),
+    points: array(obj({ beat, value: num(-100, 200) }, ["beat", "value"]), 48, 0),
+    plan: str(70),
+    confirm,
+  },
+  ["instance", "parameter"],
+  ["read", "preview", "apply"],
+  ["read", "preview"],
+);
+export const automationLane = obj(
+  {
+    track: int(1, 48),
+    parameter: choice("volume", "pan", "macro"),
+    slot: int(1, 8),
+    points: array(obj({ beat, value: num(-96, 6) }, ["beat", "value"]), 256, 1),
+    remove: bool,
+  },
+  ["track", "parameter"],
+);
+add(
+  "arrange",
+  "Create a new, non-destructive revision from a logic_sync folder. inspect returns clips c1, c2…, time in zero-based quarter-note beats. preview and commit support split, move, duplicate, insert, trim, remove and renameTrack. New clip IDs are required for split/duplicate/insert. Curves: volume (-96..+6 dB, absolute), stereo pan (-1..1) and assigned channel-16 macro (0..1, slots 1–8). Source MIDI must match the fixed tempo. A revision is offline until imported and verified in Logic.",
+  {
+    source: file,
+    directory: file,
+    name: str(80),
+    bpm: num(20, 320),
+    plan: str(80),
+    confirm,
+    edits: array(
+      obj(
+        {
+          op: choice("split", "move", "duplicate", "insert", "trim", "remove", "renameTrack"),
+          clip: str(24),
+          newId: str(24),
+          track: int(1, 48),
+          atBeat: beat,
+          sourceBeat: beat,
+          durationBeats: beat,
+          trimStartBeats: beat,
+          trimEndBeats: beat,
+          name: str(80),
+        },
+        ["op"],
+      ),
+      128,
+      1,
+    ),
+    curves: array(automationLane, 64, 1),
+  },
+  ["source"],
+  ["inspect", "preview", "commit"],
+  ["inspect", "preview"],
+);
 const ajv = new Ajv({ strict: true, allErrors: true, ownProperties: true });
 const validators = new Map<string, ReturnType<Ajv["compile"]>>();
 export function validate(name: string, a: Args): string | undefined {
@@ -890,6 +977,25 @@ export function validate(name: string, a: Args): string | undefined {
     if ((a.action === "show" && !a.confirm) || (a.action === "resume" && (!a.review || !a.confirm)))
       return "Showing the panel or resuming changes requires confirmation, and resume requires review.";
   }
+  if (name === "logic_curve") {
+    if (typeof a.instance !== "string" || !/^au-[0-9a-f]{16}$/.test(a.instance))
+      return "Choose an exact Pilot Bridge instance.";
+    if (
+      a.action !== "read" &&
+      (a.revision === undefined ||
+        a.expectedTag === undefined ||
+        a.expected === undefined ||
+        !Array.isArray(a.points) ||
+        a.points.length === 1)
+    )
+      return "Read the lane, then provide expected base, tag, revision and two or more points or [] to clear.";
+    if (a.action === "apply" && (!a.plan || !a.confirm)) return "Preview and confirm the lane first.";
+  }
+  if (name === "logic_arrange" && a.action !== "inspect") {
+    if (!a.directory || (!a.edits && !a.curves)) return "Choose a new revision directory and edits or curves.";
+    if (a.action === "commit" && (!a.confirm || !a.plan))
+      return "Use the exact preview plan and confirm the revision.";
+  }
   if (name === "logic_sync") {
     if ((a.action === "preview" || a.action === "stage") && (!a.tracks || !a.name))
       return "Choose a project name and one or more stems.";
@@ -898,6 +1004,26 @@ export function validate(name: string, a: Args): string | undefined {
     if ((a.action === "verify" || a.action === "import") && !a.project) return "Provide the current project.";
     if (a.action === "import" && !a.checkpoint) return "Checkpoint the named project first.";
   }
+  if (name === "logic_plugins" && ["snapshot", "preview", "apply"].includes(String(a.action))) {
+    if (!a.window || !a.project || !a.stripName || !a.plugin || (a.action !== "snapshot" && !a.changes))
+      return "Use exact project, editor, plugin and strip identities. A preview needs live slider changes.";
+    if (a.action === "apply" && (!a.confirm || !a.plan)) return "Use a fresh editor preview and confirm.";
+  }
+  if (
+    name === "logic_live_midi" &&
+    a.action === "targetRamp" &&
+    (!a.project ||
+      !a.track ||
+      !a.destination ||
+      !a.expectedName ||
+      !a.targets ||
+      !a.durationMs ||
+      !a.learned ||
+      !a.allowSound ||
+      !a.confirm ||
+      a.duringRecording)
+  )
+    return "Explicitly identify the target, mapping, duration and allowSound. Do not use while recording.";
   if (name === "logic_synth" && a.action !== "list") {
     if (!a.instrument) return "Choose alchemy, retro or vital.";
     if (
@@ -963,12 +1089,19 @@ export function validate(name: string, a: Args): string | undefined {
     if (a.action === "save" && !a.checkpoint) return "A verified checkpoint of this named project is required.";
     if (a.action === "play" && !a.allowSound) return "Playback requires allowSound=true.";
     if (
-      ["mute", "solo", "select", "fader"].includes(String(a.action)) &&
+      ["mute", "solo", "select", "fader", "panStep", "instrumentStep"].includes(String(a.action)) &&
       (!a.strip || !a.track || !a.bank || !a.expectedLabel)
     )
       return "Provide unique strip, track, bank and expectedLabel.";
     if (["mute", "solo", "cycle", "metronome"].includes(String(a.action)) && a.enabled === undefined)
       return "Specify enabled for the requested switch.";
+    if (
+      ["panStep", "instrumentStep"].includes(String(a.action)) &&
+      (!a.steps || !a.expectedDisplay || a.expectedValue === undefined)
+    )
+      return "A relative step requires both display rows and the expected current value.";
+    if (a.action === "instrumentStep" && (!a.ref || !a.window || !a.plugin || !a.stripName))
+      return "Identify the current instrument editor and the exposed slider.";
     if (a.action === "bank" && (!a.bank || !a.direction))
       return "Choose left or right and use the latest bank token.";
     if (a.action === "fader" && (a.raw === undefined || a.expectedRaw === undefined))

@@ -4,6 +4,7 @@
 #include "LocalPort.hpp"
 #include "Monitor.hpp"
 #include "PilotDisplay.hpp"
+#include "Curve.hpp"
 #include <dlfcn.h>
 #include <mutex>
 #include <locale>
@@ -37,6 +38,62 @@ class PilotBridge final : public ausdk::AUEffectBase {
     pilot::Processor dsp;
     pilot::LocalPort local;
     std::atomic<bool> bypass{false};
+    std::array<pilot::SharedCurve, 3> automation;
+    std::array<pilot::Curve, 3> activeCurves;
+    std::atomic<unsigned> moving{0};
+    std::string curveCommand(const std::string &request) {
+        std::istringstream in(request);
+        in.imbue(std::locale::classic());
+        std::string verb, token, extra;
+        unsigned index = 0;
+        static constexpr const char *invalid =
+            R"({"status":"refused","code":"curve_input","message":"Check the lane, ordered points and current identifier."})";
+        if (!(in >> verb >> token >> index) || token != local.id || index >= 3)
+            return invalid;
+        if (verb == "DRAW") {
+            unsigned tag = 0, n = 0;
+            uint64_t revision = 0;
+            double base = 0;
+            if (!(in >> tag >> revision >> base >> n) || n > pilot::Curve::maxPoints || n == 1 ||
+                !std::isfinite(base) || tag > 999 || base < params[index].low || base > params[index].high)
+                return invalid;
+            pilot::Curve c{};
+            c.count = n;
+            c.base = float(base);
+            c.tag = tag;
+            for (unsigned i = 0; i < n; ++i) {
+                if (!(in >> c.beat[i] >> c.value[i]) || !std::isfinite(c.beat[i]) ||
+                    !std::isfinite(c.value[i]) || c.beat[i] < 0 || c.beat[i] > 1000000 ||
+                    c.value[i] < params[index].low || c.value[i] > params[index].high ||
+                    (i > 0 && c.beat[i] <= c.beat[i - 1]))
+                    return invalid;
+            }
+            if ((in >> extra) || revision != automation[index].revision() ||
+                GetParameterRT(3) != float(tag) || std::abs(GetParameterRT(index) - c.base) > 0.00001)
+                return invalid;
+            pilot::Snapshot last;
+            uint64_t when{}, seq{};
+            if (n > 0 && monitor.read(last, when, seq) && last.v[pilot::Snapshot::recording] == 1)
+                return R"({"status":"refused","code":"recording","message":"No curve edit while recording."})";
+            automation[index].publish(c);
+        } else if (verb != "CURVE" || (in >> extra))
+            return invalid;
+        pilot::Curve c{};
+        if (!automation[index].load(c))
+            return invalid;
+        std::ostringstream reply;
+        reply.imbue(std::locale::classic());
+        reply << std::setprecision(16) << "{\"status\":\"observed\",\"instance\":\"" << local.id
+              << "\",\"parameter\":\"" << params[index].key << "\",\"revision\":" << c.revision
+              << ",\"tag\":" << c.tag << ",\"base\":" << c.base << ",\"points\":[";
+        for (unsigned i = 0; i < c.count; ++i) {
+            if (i)
+                reply << ',';
+            reply << "{\"beat\":" << c.beat[i] << ",\"value\":" << c.value[i] << '}';
+        }
+        reply << "]}";
+        return reply.str();
+    }
     // Deliberately not part of presets, project state or render resources.
     std::mutex uiLock;
     std::string job, display;
@@ -91,7 +148,9 @@ class PilotBridge final : public ausdk::AUEffectBase {
         o.imbue(std::locale::classic());
         o << std::setprecision(15) << "{\"status\":\"observed\",\"api\":2,\"instance\":\"" << local.id
           << "\",\"pid\":" << getpid();
-        o << ",\"progressUI\":true,\"progressRevision\":" << displayRevision.load() << ",\"editorReadRevision\":" << editorRead.load();
+        o << ",\"curveAPI\":1,\"curveMask\":" << moving.load();
+        o << ",\"progressUI\":true,\"progressRevision\":" << displayRevision.load()
+          << ",\"editorReadRevision\":" << editorRead.load();
         o << ",\"bypass\":" << (bypass.load() ? "true" : "false") << ",\"parameters\":{";
         for (unsigned i = 0; i < std::size(params); ++i) {
             const float val = GetParameterRT(i);
@@ -127,6 +186,8 @@ class PilotBridge final : public ausdk::AUEffectBase {
         return o.str();
     }
     std::string handle(const std::string &request) {
+        if (request.starts_with("DRAW ") || request.starts_with("CURVE "))
+            return curveCommand(request);
         if (request.starts_with("PROGRESS "))
             return progress(request);
         if (request == "GET")
@@ -217,6 +278,7 @@ class PilotBridge final : public ausdk::AUEffectBase {
                     std::memcpy(packet.message, display.data(), display.size());
                 }
                 packet.bypass = bypass.load();
+                packet.automation = moving.load();
                 pilot::Snapshot snapshot;
                 uint64_t time{}, seq{};
                 if (!packet.bypass && monitor.read(snapshot, time, seq)) {
@@ -224,6 +286,9 @@ class PilotBridge final : public ausdk::AUEffectBase {
                     mach_timebase_info(&tb);
                     if (double(mach_absolute_time() - time) * tb.numer / tb.denom < 300000000.0) {
                         packet.channels = uint32_t(snapshot.v[pilot::Snapshot::channels]);
+                        packet.effective[0] = float(snapshot.v[pilot::Snapshot::appliedGain]);
+                        packet.effective[1] = float(snapshot.v[pilot::Snapshot::appliedBalance]);
+                        packet.effective[2] = float(snapshot.v[pilot::Snapshot::appliedWidth]);
                         packet.left = float(snapshot.v[pilot::Snapshot::outPeakL]);
                         packet.right =
                             packet.channels == 2 ? float(snapshot.v[pilot::Snapshot::outPeakR]) : packet.left;
@@ -252,6 +317,9 @@ class PilotBridge final : public ausdk::AUEffectBase {
     }
     void Cleanup() override {
         local.stop();
+        for (auto &lane : automation)
+            lane.publish(pilot::Curve{});
+        moving = 0;
         AUEffectBase::Cleanup();
     }
     OSStatus Reset(AudioUnitScope scope, AudioUnitElement element) override {
@@ -316,8 +384,22 @@ class PilotBridge final : public ausdk::AUEffectBase {
             l = a;
             r = b;
         }
-        dsp.process(l, r, a, b, frames, GetSampleRate(), GetParameterRT(0), GetParameterRT(1),
-                    GetParameterRT(2), data);
+        float values[3] = {GetParameterRT(0), GetParameterRT(1), GetParameterRT(2)};
+        const double tag = data.v[pilot::Snapshot::appliedTag], beat = data.v[pilot::Snapshot::beat];
+        unsigned mask = 0;
+        if (std::isfinite(tag) && tag >= 0 && tag <= 999 && std::trunc(tag) == tag) {
+            for (unsigned i = 0; i < (channels == 1 ? 1u : 3u); ++i) {
+                auto &curve = activeCurves[i];
+                if (automation[i].load(curve) &&
+                    curve.applicable(beat, int(tag), values[i], data.v[pilot::Snapshot::playing] == 1,
+                                     data.v[pilot::Snapshot::recording] == 0)) {
+                    values[i] = curve.interpolate(beat);
+                    mask |= 1u << i;
+                }
+            }
+        }
+        moving.store(mask, std::memory_order_release);
+        dsp.process(l, r, a, b, frames, GetSampleRate(), values[0], values[1], values[2], data);
         monitor.publish(data);
         return noErr;
     }

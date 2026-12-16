@@ -73,6 +73,35 @@ struct MidiMessage {
                 messages.append(try MidiMessage(0x90, ch, pitch, velocity, at: onset))
                 messages.append(try MidiMessage(0x80, ch, pitch, 0, at: onset + duration))
             }
+        case "targetRamp":
+            guard args.flag("learned"), args.int("channel", 16) == 16, let targets = args["targets"] as? [Obj],
+                (1...8).contains(targets.count), Set(targets.map { $0.int("slot") }).count == targets.count,
+                (20...2000).contains(args.int("durationMs"))
+            else {
+                throw Problem(
+                    "target_ramp", "Confirm 1–8 distinct learned PilotTargets destinations and a 20–2000 ms duration."
+                )
+            }
+            let duration = args.int("durationMs")
+            let steps = min(31, duration / 5)
+            for lane in targets {
+                let slot = lane.int("slot")
+                guard (1...8).contains(slot), let from = lane.number("from"), let to = lane.number("to"),
+                    (0...1).contains(from), (0...1).contains(to)
+                else {
+                    throw Problem("target_ramp", "Use a learned slot 1–8 and normalized values 0–1.")
+                }
+                var prior = -1
+                for step in 0...steps {
+                    let x = Double(step) / Double(steps)
+                    let fraction = args.str("shape") == "smooth" ? x * x * (3 - 2 * x) : x
+                    let value = Int((127 * (from + (to - from) * fraction)).rounded())
+                    if value != prior || step == steps {
+                        messages.append(try MidiMessage(0xb0, 16, 101 + slot, value, at: step * duration / steps))
+                        prior = value
+                    }
+                }
+            }
         case "target":
             guard args.flag("learned"), (1...8).contains(args.int("slot")), let v = args.number("normalized"),
                 (0...1).contains(v), args.int("channel", 16) == 16
@@ -130,6 +159,12 @@ extension Session {
                 )
             }
         }
+        if args.str("action") == "targetRamp" {
+            guard try Toolbar(w).toggle("record") == false, !args.str("expectedName").isEmpty, soleSurfaceProject(w)
+            else {
+                throw Problem("ramp_guard", "Verify one named target and a non-recording project.")
+            }
+        }
         let messages = try MidiMessage.build(args)
         var client = MIDIClientRef()
         var port = MIDIPortRef()
@@ -145,6 +180,20 @@ extension Session {
             byteCount: capacity, alignment: MemoryLayout<MIDIEventList>.alignment)
         defer { raw.deallocate() }
         let list = raw.bindMemory(to: MIDIEventList.self, capacity: 1)
+        try checkAccess()
+        guard projectKey == args.str("project") else { throw Problem("stale_project", "Logic project changed.") }
+        if args.str("action") == "targetRamp" {
+            refresh()
+            let project = try checkProject(args)
+            let map = try Arrangement(project)
+            guard modalWindow == nil, try Toolbar(project).toggle("record") == false, try map.target(args).selected,
+                map.tracks.filter({ $0.selected }).count == 1,
+                map.tracks.filter({ $0.name == args.str("expectedName") }).count == 1,
+                !map.tracks.contains(where: { !$0.selected && $0.controls["arm"]?.number == 1 })
+            else { throw Problem("target_changed", "Refresh the MIDI route.") }
+        }
+        try ControlMode.checkCooperation()
+        // AX checks can take longer than the lookahead. Stamp the schedule only after they complete.
         var cursor = MIDIEventListInit(list, ._1_0)
         let base = AudioGetCurrentHostTime() + AudioConvertNanosToHostTime(15_000_000)
         for msg in messages {
@@ -153,8 +202,6 @@ extension Session {
             // At most 256 single-word messages, well below the 64 KiB capacity.
             cursor = MIDIEventListAdd(list, capacity, cursor, time, 1, &word)
         }
-        try checkAccess()
-        guard projectKey == args.str("project") else { throw Problem("stale_project", "Logic project changed.") }
         Dispatch.mark("MIDISendEventList")
         let code = MIDISendEventList(port, dest.ref, list)
         guard code == noErr else {
@@ -165,7 +212,7 @@ extension Session {
         return sent(
             [
                 "sent": messages.count, "throughMs": end, "destination": dest.label,
-                "channel": args.str("action") == "target" ? 16 : args.int("channel", 1),
+                "channel": ["target", "targetRamp"].contains(args.str("action")) ? 16 : args.int("channel", 1),
             ],
             "CoreMIDI accepted this event list. Track addressing depends on Logic input routing. Audible or recorded output was not measured."
         )

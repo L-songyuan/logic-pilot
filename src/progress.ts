@@ -17,8 +17,11 @@ type Stamp = {
 type Log = { at: string; action: string; result: string };
 const labels: Record<string, string> = {
   synth: "合成器",
+  curve: "节拍自动化",
+  automation: "核对自动化",
   vital: "Vital 音色设计",
   sync: "时间线同步",
+  arrange: "编排与自动化",
   tracks: "轨道",
   regions: "片段",
   batch: "批量混音",
@@ -44,6 +47,7 @@ const labels: Record<string, string> = {
 const ops: Record<string, string> = {
   preview: "预检",
   stage: "整理分轨",
+  commit: "生成新版本",
   inspect: "检查",
   verify: "核对",
   import: "导入",
@@ -121,6 +125,7 @@ export function stamp(s: Outcome, project: string): Stamp {
 export function liveCommand(op: string, action: string) {
   if ((op === "transport" && action === "stop") || (op === "live_midi" && action === "release")) return false;
   if (op === "sync") return action === "import";
+  if (op === "arrange") return false;
   if (
     ["vital", "midi", "audio", "notes", "library", "package", "find", "listen", "reference", "mix"].includes(op)
   )
@@ -370,6 +375,7 @@ export class Progress {
     let outcome: Outcome = { status: "uncertain" };
     try {
       outcome = await execute(isLive);
+      if (op === "arrange" && action === "commit" && outcome.status === "verified") this.evidence = "staged";
       if (op === "sync") {
         if (action === "stage" && outcome.status === "verified") this.evidence = "staged";
         if (action === "verify" || action === "import")

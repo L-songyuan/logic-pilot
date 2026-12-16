@@ -7,9 +7,10 @@
 namespace pilot {
 constexpr AudioUnitPropertyID progressProperty = 0x506c4473; // PlDs
 struct DisplayPacket {
-    uint32_t version{1}, revision{0};
+    uint32_t version{2}, revision{0};
+    float effective[3]{};
     float left{0}, right{0};
-    uint32_t channels{0}, bypass{0};
+    uint32_t channels{0}, bypass{0}, automation{0};
     char message[8192]{};
 };
 } // namespace pilot

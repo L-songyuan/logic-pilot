@@ -14,6 +14,7 @@ enum ControlMode {
     static let interactive = ProcessInfo.processInfo.environment["LOGIC_PILOT_INTERACTIVE"] == "1"
     static let name = interactive ? "interactive" : "background"
     static let read: [String: Set<String>] = [
+        "curve": ["read", "preview"], "automation": ["inspect", "compare"], "arrange": ["inspect", "preview"],
         "sync": ["preview", "inspect", "verify"], "progress": ["status", "check"],
         "vital": ["render", "refine"],
         "synth": [
@@ -23,17 +24,18 @@ enum ControlMode {
         "surface": ["status", "compare"],
         "midi": ["read"], "notes": ["capture", "compare"], "transport": ["get"], "tracks": ["list"],
         "regions": ["list"], "mixer": ["list"],
-        "plugins": ["windows", "parameters"], "menu": ["list"], "commands": ["search", "cached"],
+        "plugins": ["windows", "parameters", "snapshot", "preview"], "menu": ["list"],
+        "commands": ["search", "cached"],
         "history": ["list"], "events": ["list", "capture"], "live_midi": ["ports"], "batch": ["preview"],
         "bounce": ["inspect"],
     ]
     static let allowed: [String: Set<String>] = [
-        "sync": ["stage"],
+        "curve": ["apply"], "arrange": ["commit"], "sync": ["stage"],
         "progress": ["bind", "unbind", "begin", "update", "pause", "resume", "finish", "show", "hide"],
         "vital": ["export"], "synth": ["apply"], "midi_fx": ["set"], "au": ["set"],
         "surface": [
             "start", "disconnect", "sync", "save", "play", "stop", "cycle", "metronome", "mute", "solo", "select",
-            "fader", "bank",
+            "fader", "bank", "panStep", "instrumentStep",
         ],
         "midi": ["compose", "transform"], "notes": ["rebuild"], "project": ["checkpoint", "hide", "save"],
         "history": ["undo", "redo"],
@@ -42,9 +44,9 @@ enum ControlMode {
         "transport": [
             "stop", "play", "tempo", "seek", "cycle", "countIn", "metronome", "panel", "range", "locators",
         ],
-        "plugins": ["set"], "mixer": ["volume", "pan", "level", "bypass", "automation"],
+        "plugins": ["set", "apply"], "mixer": ["volume", "pan", "level", "bypass", "automation"],
         "events": ["set"], "ui": ["set", "select", "increment", "decrement"],
-        "live_midi": ["notes", "cc", "program", "pressure", "bend", "target", "release"],
+        "live_midi": ["notes", "cc", "program", "pressure", "bend", "target", "targetRamp", "release"],
     ]
     static func blocked(_ reason: String) -> Problem {
         Problem(
@@ -88,7 +90,8 @@ enum ControlMode {
                 "backgroundActions": allowed.mapValues { $0.sorted() },
                 "readActions": read.mapValues { $0.sorted() },
                 "offline": [
-                    "audio", "package", "library", "midi", "commands.cached", "live_midi.ports", "synth.list",
+                    "audio", "package", "library", "midi", "automation", "arrange", "commands.cached",
+                    "live_midi.ports", "synth.list",
                     "synth.parameters", "synth.presets", "synth.bindings", "synth.inspectPreset",
                     "synth.comparePresets", "vital",
                 ],

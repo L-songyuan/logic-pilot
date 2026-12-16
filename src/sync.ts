@@ -1,3 +1,12 @@
+import {
+  type Layout,
+  layoutXML,
+  baseLayout,
+  validateLayout,
+  editLayout,
+  describeLayout,
+  arrangeNotes,
+} from "./layout.ts";
 import { existsSync } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
 import { extname, join } from "node:path";
@@ -26,7 +35,7 @@ const formats = [".wav", ".aif", ".aiff", ".caf", ".bwf", ".wave"];
 const rates = [32000, 44100, 48000, 88200, 96000, 176400, 192000];
 const maxFile = 1024 * 1024 * 1024;
 const maxTotal = 4 * maxFile;
-type Stem = {
+export type Stem = {
   name: string;
   role: string;
   file: string;
@@ -37,7 +46,8 @@ type Stem = {
   channels: number;
   gainDb: number;
 };
-type Project = {
+export type Project = {
+  layout?: Layout;
   format: 1;
   name: string;
   rate: number;
@@ -78,27 +88,32 @@ function timeline(p: Project, dir: string) {
         '"/>',
     )
     .join("\n    ");
-  const clips = p.tracks
-    .map(
-      (t, i) =>
-        '<asset-clip ref="r' +
-        (i + 2) +
-        '" name="' +
-        xml(t.name) +
-        '" lane="-' +
-        (i + 1) +
-        '" offset="0s" start="0s" duration="' +
-        t.frames +
-        "/" +
-        p.rate +
-        's" srcEnable="audio" audioRole="music.' +
-        xml(t.name) +
-        '"><adjust-volume amount="' +
-        t.gainDb +
-        'dB"/></asset-clip>',
-    )
-    .join("\n          ");
-  const duration = Math.ceil((Math.max(...p.tracks.map((t) => t.frames)) * 25) / p.rate) + "/25s";
+  const clips = p.layout
+    ? layoutXML(p, p.layout, xml)
+    : p.tracks
+        .map(
+          (t, i) =>
+            '<asset-clip ref="r' +
+            (i + 2) +
+            '" name="' +
+            xml(t.name) +
+            '" lane="-' +
+            (i + 1) +
+            '" offset="0s" start="0s" duration="' +
+            t.frames +
+            "/" +
+            p.rate +
+            's" srcEnable="audio" audioRole="music.' +
+            xml(t.name) +
+            '"><adjust-volume amount="' +
+            t.gainDb +
+            'dB"/></asset-clip>',
+        )
+        .join("\n          ");
+  const longest = p.layout
+    ? Math.max(...p.layout.clips.map((c) => c.at + c.frames))
+    : Math.max(...p.tracks.map((t) => t.frames));
+  const duration = Math.ceil((longest * 25) / p.rate) + "/25s";
   return (
     '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n<fcpxml version="1.8">\n  <resources>\n    <format id="r1" name="FFVideoFormat1080p25" frameDuration="1/25s" width="1920" height="1080"/>\n    ' +
     resources +
@@ -182,6 +197,7 @@ function validateProject(p: Project) {
       p.tracks.length <= 48,
     "Invalid project manifest.",
   );
+  if (p.layout) validateLayout(p, p.layout);
   const unique = new Set<string>();
   for (const [i, t] of p.tracks.entries()) {
     insist(
@@ -245,7 +261,7 @@ async function prepare(a: Args, dir: string, signal?: AbortSignal) {
   const plan = "sync_" + sha(stable({ dir, p, xml })).slice(0, 32);
   return { p, plan, paths, midi, xml, validation };
 }
-async function load(dir: string, signal?: AbortSignal) {
+export async function load(dir: string, signal?: AbortSignal) {
   const file = await readLocal(join(dir, "Session.json"), [".json"], 192 * 1024, signal);
   const p = JSON.parse(file.toString("utf8")) as Project;
   validateProject(p);
@@ -263,6 +279,11 @@ async function load(dir: string, signal?: AbortSignal) {
       sha(await readLocal(join(dir, p.midi.file), [".mid"], 16 * 1024 * 1024, signal)) === p.midi.sha256,
       "MIDI changed.",
     );
+  if (p.layout?.sourceMidi)
+    insist(
+      sha(await readLocal(join(dir, "Source.mid"), [".mid"], 16 * 1024 * 1024, signal)) === p.layout.sourceMidi,
+      "Original MIDI changed.",
+    );
   const xml = timeline(p, dir);
   const observed = await readLocal(join(dir, "Timeline.fcpxml"), [".fcpxml"], 256 * 1024, signal);
   insist(observed.equals(Buffer.from(xml)), "This session was moved or edited. Re-stage it before import.");
@@ -274,7 +295,7 @@ async function load(dir: string, signal?: AbortSignal) {
   };
 }
 
-export function correlate(tracks: Stem[], state: Outcome) {
+export function correlate(tracks: Stem[], state: Outcome, layout?: Layout, rate?: number) {
   const headers = (state.tracks as Args[]) ?? [],
     regions = (state.regions as Args[]) ?? [];
   const complete =
@@ -290,6 +311,55 @@ export function correlate(tracks: Stem[], state: Outcome) {
   const results = tracks.map((t, i) => {
     const aliases = new Set([t.name, prefix(i) + " " + t.name]);
     const candidates = headers.filter((h) => aliases.has(key(h.name)));
+    if (layout && rate) {
+      const expected = layout.clips.filter((c) => c.track === i + 1);
+      const transport = state.transport as Args | undefined;
+      const positions = expected.map((c) => {
+        const hits = regions.filter(
+          (r) =>
+            r.kind === "audio" && key(r.name).replace(/(?:，已静音|, muted)$/i, "") === t.name + " · " + c.id,
+        );
+        const hit = hits[0],
+          start = hit?.start as Args | undefined;
+        const beat = (c.at * layout.bpm) / (60 * rate);
+        const whole = Math.abs(beat - Math.round(beat)) < 0.0001;
+        const correct =
+          !!start &&
+          whole &&
+          Number(start.bar) === Math.floor(Math.round(beat) / 4) + 1 &&
+          Number(start.beat ?? 1) === (Math.round(beat) % 4) + 1 &&
+          Number(start.division ?? 1) === 1 &&
+          Number(start.tick ?? 1) === 1;
+        const clock =
+          c.at === 0 || (transport?.meter === "4/4" && Math.abs(Number(transport?.tempo) - layout.bpm) < 0.001);
+        return {
+          clip: c.id,
+          hits: hits.length,
+          atBeat: beat,
+          start,
+          matched:
+            hits.length === 1 &&
+            candidates.length === 1 &&
+            hit?.track === candidates[0]?.track &&
+            clock &&
+            correct,
+        };
+      });
+      const found = positions.reduce((n, x) => n + x.hits, 0);
+      return {
+        name: t.name,
+        positions,
+        trackMatches: candidates.length,
+        clipMatches: found,
+        state: !complete
+          ? "incomplete"
+          : positions.every((p) => p.matched)
+            ? "present"
+            : candidates.length === 0 && !found
+              ? "missing"
+              : "check_position",
+      };
+    }
     const clips = regions.filter(
       (r) =>
         r.kind === "audio" &&
@@ -388,7 +458,7 @@ export async function sync(a: Args, signal?: AbortSignal): Promise<Outcome> {
         state.status === "observed" && state.project === a.project,
         "The live target is unavailable or changed. No automatic retargeting.",
       );
-      return correlate(p.tracks, state);
+      return correlate(p.tracks, state, p.layout, p.rate);
     };
     const before = await scan();
     if (action === "verify")
@@ -400,7 +470,7 @@ export async function sync(a: Args, signal?: AbortSignal): Promise<Outcome> {
         ...before,
         phase: before.matched ? "visible" : "pending",
         evidence:
-          "Match by unique visible track and audio-region labels at the timeline origin. Does not prove media bytes, synth assignments or project persistence.",
+          "Match by unique visible track and audio-region labels at expected whole-beat starts. Fractional starts need manual review. Does not prove media bytes, synth assignments or project persistence.",
       };
     insist(
       action === "import" && a.confirm === true && a.plan === plan && a.checkpoint,
@@ -447,5 +517,118 @@ export async function sync(a: Args, signal?: AbortSignal): Promise<Outcome> {
         retryWithoutInspection: false,
       };
     return problem("sync_preflight", String(e).slice(0, 410));
+  }
+}
+
+export async function arrange(a: Args, signal?: AbortSignal): Promise<Outcome> {
+  let dispatched = false;
+  try {
+    const source = await folderPath(a.source, true);
+    const previous = await load(source, signal);
+    const p = structuredClone(previous.p);
+    if (a.action === "inspect") {
+      const current = p.layout ?? baseLayout(p, Number(a.bpm ?? 120));
+      validateLayout(p, current);
+      return {
+        status: "observed",
+        source,
+        sourcePlan: previous.plan,
+        ...describeLayout(current, p.rate),
+        sampleRate: p.rate,
+        sourceBpmKnown: !!p.layout,
+        tracks: p.tracks.map((t, i) => ({ track: i + 1, name: t.name, gainDb: t.gainDb })),
+      };
+    }
+    const dir = await folderPath(a.directory);
+    insist(!dir.startsWith(source + "/"), "Keep new revisions outside the source folder.");
+    const layout = editLayout(p, a);
+    layout.previous = previous.plan;
+    p.layout = layout;
+    if (a.name !== undefined) p.name = nameOf(a.name);
+    for (const [i, t] of p.tracks.entries()) t.file = trackFile(t, i);
+    const sourceMidi = previous.p.layout ? previous.p.layout.sourceMidi : previous.p.midi?.sha256;
+    let origin: Buffer | undefined;
+    if (sourceMidi) {
+      origin = await readLocal(
+        join(source, previous.p.layout ? "Source.mid" : "Parts.mid"),
+        [".mid"],
+        16 * 1024 * 1024,
+        signal,
+      );
+      insist(sha(origin) === sourceMidi, "MIDI changed since inspection.");
+      layout.sourceMidi = sourceMidi;
+    }
+    const midi = arrangeNotes(p, layout, origin);
+    if (midi) p.midi = { file: "Parts.mid", notes: midi.notes, sha256: sha(midi.bytes) };
+    else delete p.midi;
+    validateProject(p);
+    const xml = timeline(p, dir),
+      manifest = JSON.stringify(p, null, 2) + "\n";
+    insist(
+      Buffer.byteLength(xml) <= 256 * 1024 && Buffer.byteLength(manifest) <= 192 * 1024,
+      "Split this arrangement into smaller revisions.",
+    );
+    const validation = validateTimeline(xml),
+      plan = "sync_" + sha(stable({ dir, p, xml })).slice(0, 32);
+    const info = {
+      plan,
+      previous: previous.plan,
+      directory: dir,
+      source,
+      validation,
+      phase: "preview",
+      inLogic: false,
+      sampleRate: p.rate,
+      tracks: p.tracks.map((t, i) => ({ track: i + 1, name: t.name })),
+      ...describeLayout(layout, p.rate),
+      midiNotes: midi?.notes ?? 0,
+      macroMessages: midi?.controllers ?? 0,
+      scope:
+        "New fixed-tempo audio edit. XML volume and pan envelopes are interchange data. Parts.mid rebuilds notes and requested CC curves. Original messages remain in Source.mid. No DAW edit or native automation readback.",
+    };
+    if (a.action === "preview") return { status: "observed", ...info };
+    insist(
+      a.action === "commit" && a.confirm === true && a.plan === plan,
+      "The revision needs an exact preview and confirmation.",
+    );
+    signal?.throwIfAborted();
+    await makeDir(dir);
+    dispatched = true;
+    await makeDir(join(dir, "Audio"));
+    for (const [i, t] of p.tracks.entries()) {
+      const copy = await digestFile(
+        join(source, "Audio", previous.p.tracks[i].file),
+        formats,
+        maxFile,
+        signal,
+        join(dir, "Audio", t.file),
+      );
+      insist(copy.sha256 === t.sha256, "Source audio changed during copy.");
+    }
+    if (origin) await saveNew(join(dir, "Source.mid"), origin);
+    if (midi) await saveNew(join(dir, "Parts.mid"), midi.bytes);
+    await saveNew(join(dir, "Timeline.fcpxml"), xml);
+    await saveNew(join(dir, "Session.json"), manifest);
+    const checked = await load(dir, signal);
+    insist(checked.plan === plan, "Output manifest verification failed.");
+    return {
+      ...info,
+      status: "verified",
+      phase: "staged",
+      timeline: join(dir, "Timeline.fcpxml"),
+      midiPath: midi ? join(dir, "Parts.mid") : undefined,
+      evidence:
+        "A new immutable revision was read back. The original files were not modified. The timeline is not yet imported.",
+    };
+  } catch (e) {
+    if (dispatched)
+      return {
+        status: "partial",
+        code: "arrange_interrupted",
+        message: String(e).slice(0, 400),
+        directory: a.directory,
+        retryWithoutInspection: false,
+      };
+    return problem("arrange_preflight", String(e).slice(0, 400));
   }
 }

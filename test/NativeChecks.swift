@@ -82,6 +82,44 @@ struct NativeChecks {
         try fails("target_not_prepared") {
             _ = try MidiMessage.build(["action": "target", "slot": 1, "normalized": 0.5])
         }
+        let maps: [[String: Any]] = (1...8).map { ["slot": $0, "from": 0.0, "to": 1.0] }
+        let ramp = try MidiMessage.build([
+            "action": "targetRamp", "learned": true, "targets": maps, "durationMs": 1000, "shape": "smooth",
+        ])
+        try check(
+            "eight ramps fit the UMP buffer",
+            ramp.count <= 256 && ramp.filter { $0.delay == 0 }.count == 8
+                && ramp.filter { $0.delay == 1000 }.count == 8)
+        try check(
+            "strict Scripter channel and endpoints",
+            ramp.allSatisfy { ($0.data >> 16) == 0x20bf && ((102...109).contains(Int(($0.data >> 8) & 127))) }
+                && ramp.filter { $0.delay == 1000 }.allSatisfy { $0.data & 127 == 127 })
+        try fails("target_ramp") {
+            _ = try MidiMessage.build([
+                "action": "targetRamp", "learned": true, "targets": [maps[0], maps[0]], "durationMs": 400,
+            ])
+        }
+        try fails("target_ramp") {
+            _ = try MidiMessage.build(["action": "targetRamp", "learned": false, "targets": maps, "durationMs": 400])
+        }
+        try BridgeCurve.validate([["beat": 0, "value": -3], ["beat": 2, "value": 1]], field: 0)
+        try fails("curve_bounds") {
+            try BridgeCurve.validate([["beat": 0, "value": -3], ["beat": 2, "value": 7]], field: 0)
+        }
+        try fails("curve_bounds") {
+            try BridgeCurve.validate([["beat": 1, "value": 80], ["beat": 1, "value": 89]], field: 2)
+        }
+        try fails("curve_count") { try BridgeCurve.validate([["beat": 1, "value": 100]], field: 2) }
+        try check("fractional XML time", TimelineReader.time("1152/48000s") == 0.024)
+        try check("reject invalid timebase", TimelineReader.time("64/0s") == nil)
+        try check("reject malformed gain", TimelineReader.value("-4dB2") == nil)
+        try check("read decimal gain", TimelineReader.value("-4.25 dB") == -4.25)
+        try fails("automation_xml") {
+            _ = try TimelineReader.read(Data(#"<fcpxml version="1.8"><clip>"#.utf8))
+        }
+        try fails("automation_xml") {
+            _ = try TimelineReader.read(Data(#"<!DOCTYPE fcpxml SYSTEM "local.dtd"><fcpxml version="1.8"/>"#.utf8))
+        }
         let folder = fm.temporaryDirectory.appendingPathComponent("LogicPilot-test-\(UUID().uuidString)")
         try fm.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: folder) }

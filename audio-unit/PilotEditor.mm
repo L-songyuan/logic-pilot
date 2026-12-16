@@ -56,7 +56,9 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     uint32_t _revision;
     NSDictionary *_task;
     float _levels[2];
-    bool _live, _bypassed;
+    bool _live, _bypassed, _automating;
+    unsigned _mask;
+    float _effective[3];
 }
 - (instancetype)initWithUnit:(AudioUnit)unit {
     if (!(self = [super initWithFrame:NSMakeRect(0, 0, 590, 344)]))
@@ -84,10 +86,12 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     // Out-of-process hosts can replace the proxy's backing window without
     // reattaching the view. Bind refresh to the lifetime of this editor.
     __weak LPPilotChannelView *weakSelf = self;
-    _clock = [NSTimer timerWithTimeInterval:0.10 repeats:YES block:^(NSTimer *) {
-        [weakSelf refresh];
-    }];
-    _clock.tolerance=0.02;
+    _clock = [NSTimer timerWithTimeInterval:0.10
+                                    repeats:YES
+                                      block:^(NSTimer *) {
+                                        [weakSelf refresh];
+                                      }];
+    _clock.tolerance = 0.02;
     [[NSRunLoop mainRunLoop] addTimer:_clock forMode:NSRunLoopCommonModes];
     [self refresh];
     return self;
@@ -121,7 +125,7 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     UInt32 bytes = sizeof(frame);
     const auto ok = AudioUnitGetProperty(_unit, pilot::progressProperty, kAudioUnitScope_Global, 0, &frame,
                                          &bytes) == noErr &&
-                    bytes == sizeof(frame) && frame.version == 1;
+                    bytes == sizeof(frame) && frame.version == 2;
     if (ok && _revision != frame.revision) {
         _revision = frame.revision;
         const size_t n = strnlen(frame.message, sizeof(frame.message));
@@ -132,6 +136,10 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     }
     _bypassed = ok && frame.bypass;
     _live = ok && frame.channels > 0 && !_bypassed;
+    _automating = _live && frame.automation != 0;
+    _mask = _live ? frame.automation : 0;
+    for (int i = 0; i < 3; ++i)
+        _effective[i] = frame.effective[i];
     _levels[0] = _live ? std::max(frame.left, _levels[0] * .74f) : 0;
     _levels[1] = _live ? std::max(frame.right, _levels[1] * .74f) : 0;
     for (int i = 0; i < 4; i++) {
@@ -209,7 +217,11 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
               true);
     }
     label(@"输出电平", NSMakeRect(21, 186, 86, 19), 12, fg, NSFontWeightMedium);
-    label(_bypassed ? @"旁通" : _live ? @"渲染中" : @"无新音频块", NSMakeRect(21, 207, 89, 16), 11, sub);
+    label(_bypassed     ? @"旁通"
+          : _automating ? @"自动化中"
+          : _live       ? @"渲染中"
+                        : @"无新音频块",
+          NSMakeRect(21, 207, 89, 16), 11, sub);
     for (int i = 0; i < 2; ++i) {
         int y = 184 + i * 21;
         label(i ? @"R" : @"L", NSMakeRect(105, y + 1, 14, 17), 11, sub);
@@ -231,11 +243,15 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     for (int i = 0; i < 4; i++) {
         int x = 21 + i * 143;
         label(titles[i], NSMakeRect(x, 252, 126, 21), 12, sub, NSFontWeightMedium);
-        float v = _controls[i].floatValue;
+        const bool follows = i < 3 && (_mask & (1U << i));
+        float v = follows ? _effective[i] : _controls[i].floatValue;
+        if (follows)
+            box(NSMakeRect(x + 110, 256, 7, 7), 3.5, amber);
         NSString *s = i == 0   ? [NSString stringWithFormat:@"%+.1f dB", v]
                       : i == 3 ? [NSString stringWithFormat:@"%03d", int(std::round(v))]
                                : [NSString stringWithFormat:@"%.0f %%", v];
-        label(s, NSMakeRect(x, 273, 126, 21), 15, i == 3 ? fg : blue, NSFontWeightMedium, false, true);
+        label(s, NSMakeRect(x, 273, 126, 21), 15, follows ? amber : (i == 3 ? fg : blue), NSFontWeightMedium,
+              false, true);
         if (i < 3)
             box(NSMakeRect(x + 130, 255, 1, 63), 0, 0x404148);
     }

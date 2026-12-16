@@ -72,7 +72,7 @@ static pilot::DisplayPacket getPacket(AudioUnit unit) {
     UInt32 bytes = sizeof(packet);
     ok(AudioUnitGetProperty(unit, pilot::progressProperty, kAudioUnitScope_Global, 0, &packet, &bytes),
        "progress packet");
-    require(bytes == sizeof(packet) && packet.version == 1, "display protocol");
+    require(bytes == sizeof(packet) && packet.version == 2, "display protocol");
     return packet;
 }
 static void render(AudioUnit unit, unsigned position) {
@@ -122,7 +122,7 @@ int main(int argc, char **argv) {
             require(lib != nullptr, "load local AU");
             auto entry = (AudioComponentFactoryFunction)dlsym(lib, "PilotBridgeFactory");
             require(entry, "AU factory");
-            component = AudioComponentRegister(&desc, CFSTR("Logic Pilot: Pilot Bridge"), 0x20300, entry);
+            component = AudioComponentRegister(&desc, CFSTR("Logic Pilot: Pilot Bridge"), 0x20400, entry);
         }
         require(component, "component");
         AVAudioUnit *node = remote ? remoteUnit(desc) : nil;

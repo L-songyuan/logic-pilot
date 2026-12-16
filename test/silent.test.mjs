@@ -153,7 +153,7 @@ test("read-only mode covers every optional hardware and audio mutation", async (
               strip: 1,
               track: "t_x",
               enabled: true,
-              expectedLabel: "Bass",
+              expectedLabel: "Bass",expectedDisplay:"0",steps:1,expectedValue:0,window:"w_target",ref:"p1",plugin:"Retro Synth",stripName:"Bass",
               raw: 11000,
               expectedRaw: 11001,
               direction: "left",

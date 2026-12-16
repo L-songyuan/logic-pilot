@@ -11,7 +11,7 @@ async function test(remote) {
   const ids = new Set(base.instances.map((t) => t.instance));
   const child = spawn(".build/PilotAUHost", ["30"], {
     env: { ...process.env, ...(remote ? { LP_TEST_REMOTE: "1" } : {}) },
-    stdio: ["ignore", "pipe", "inherit"],
+    stdio: ["pipe", "pipe", "inherit"],
   });
   let last;
   const reader = createInterface({ input: child.stdout });
@@ -116,6 +116,67 @@ async function test(remote) {
       assert.equal(rejected.code, code, JSON.stringify(rejected));
       assert.equal((await read(stereo.instance)).parameters.trim, 0);
     }
+    const curve = (args) => c.call("curve", { instance: stereo.instance, parameter: "trim", ...args });
+    const lane = await curve({ action: "read" });
+    assert.equal(lane.status, "observed", JSON.stringify(lane));
+    const spec = {
+      revision: lane.revision,
+      expected: 0,
+      expectedTag: 932,
+      points: [
+        { beat: 0, value: -6.0206 },
+        { beat: 999, value: -6.0206 },
+      ],
+    };
+    const plan = await curve({ ...spec, action: "preview" });
+    assert.equal(plan.status, "observed", JSON.stringify(plan));
+    const applied = await curve({ ...spec, action: "apply", plan: plan.plan, confirm: true });
+    assert.equal(applied.armed, true, JSON.stringify(applied));
+    await pause(350);
+    assert.ok(Math.abs(last.left - 0.125) < 0.00001 && last.other === 0.25, "AU level follows lane");
+    const reread = await curve({ action: "read" });
+    assert.equal(reread.activeOnLastBlock, true);
+    assert.equal((await read(stereo.instance)).parameters.trim, 0);
+    assert.equal(
+      (await curve({ ...spec, action: "apply", plan: plan.plan, confirm: true })).code,
+      "curve_stale",
+    );
+    // Change only this test host's callback. No speaker, recording or Logic transport.
+    for (const [mode, level, active] of [
+      ["S", 0.25, false],
+      ["P", 0.125, true],
+      ["R", 0.25, false],
+      ["P", 0.125, true],
+    ]) {
+      child.stdin.write(mode);
+      let found = false;
+      for (let i = 0; i < 40; i++) {
+        await pause(35);
+        if (Math.abs(last.left - level) > 1e-5) continue;
+        const readback = await read(stereo.instance);
+        if (
+          readback.render.playing === Number(mode !== "S") &&
+          readback.render.recording === Number(mode === "R") &&
+          (await curve({ action: "read" })).activeOnLastBlock === active
+        ) {
+          found = true;
+          break;
+        }
+      }
+      assert.ok(found, "host state and curve gating " + mode);
+      assert.equal(last.other, 0.25);
+      if (mode === "R")
+        assert.equal(
+          (await curve({ ...spec, revision: reread.revision, action: "preview" })).code,
+          "recording",
+        );
+    }
+    const clear = { ...spec, revision: reread.revision, points: [] };
+    const reset = await curve({ ...clear, action: "preview" });
+    assert.equal((await curve({ ...clear, action: "apply", plan: reset.plan, confirm: true })).armed, false);
+    await pause(350);
+    assert.equal(last.left, 0.25);
+    assert.equal(last.other, 0.25);
   } finally {
     if (child.exitCode === null) child.kill("SIGTERM");
     await checked;
@@ -129,12 +190,12 @@ async function test(remote) {
   assert.equal(stale.code, "offline");
   console.log(
     (remote ? "Apple AUHostingService" : "In-process AudioComponent") +
-      " — transport, 2 instances, 6 signal changes, guards and disposal verified",
+      " — transport, 2 instances, 6 signal changes, stop/record gating, guards and disposal verified",
   );
 }
 try {
   await test(false);
-  await test(true);
+  if (!process.env.LP_TEST_LOCAL) await test(true);
 } finally {
   await c.close();
 }

@@ -1,6 +1,27 @@
 // Short, operator-facing examples. A row is a route, not a claim that every subcommand is validated.
 export const rows = [
   [
+    "curve",
+    "混音",
+    "插件节拍自动化",
+    "按宿主拍点设置 Pilot Bridge 临时增益、平衡、宽度曲线。重新加载后失效。",
+    "先读取这条 Pilot Bridge 的增益曲线，预览第 0 到 8 拍逐渐增加 3 dB，不写入。",
+  ],
+  [
+    "automation",
+    "混音",
+    "自动化核对",
+    "读取时间线文件中的音量与声像关键帧。按唯一片段名及时间比较，不打开 Logic。",
+    "对照这两份 FCPXML，标出声像或音量数值有差异的片段。",
+  ],
+  [
+    "arrange",
+    "编曲",
+    "片段编排与自动化",
+    "按固定速度在新目录编排音频时间线和音符。支持分割、复制、裁切、移动和自动化点。首次导入需另行授权。",
+    "预览在第 8 拍拆分铺底，把后半段复制一遍。先显示移动的片段及音符变化。",
+  ],
+  [
     "progress",
     "工程",
     "协作与进度",

@@ -76,6 +76,9 @@ try {
     "logic_vital",
     "logic_sync",
     "logic_progress",
+    "logic_arrange",
+    "logic_automation",
+    "logic_curve",
   ]) {
     assert.ok(names.includes(required), "Missing tool " + required);
   }

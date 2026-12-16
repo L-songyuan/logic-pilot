@@ -6,7 +6,7 @@ import Foundation
 /// It has no app UI, login item, network listener or periodic MIDI transmission.
 enum SurfaceService {
     static let endpoint = "surface"
-    static let build = "2.3.0"
+    static let build = "2.4.0"
     static func request(_ a: Obj, write: Bool = false) throws -> Obj {
         var args = a
         if write, ProcessInfo.processInfo.environment["LOGIC_PILOT_COOPERATE"] == "1" {
@@ -74,6 +74,14 @@ enum SurfaceService {
         }
         if action == "disconnect", !args.flag("confirm") {
             throw Problem("confirmation_required", "Stopping the MCU port owner requires confirm=true.")
+        }
+        if ["panStep", "instrumentStep"].contains(action) {
+            let before = try handle(["action": "status"])
+            guard before.flag("encoderSteps") else {
+                throw Problem(
+                    "encoder_unavailable",
+                    "This controller was loaded before guarded encoders were available. Reconnect only when safe.")
+            }
         }
         if action == "mute" {
             let before = try handle(["action": "status"])
@@ -201,9 +209,11 @@ enum SurfaceService {
                         state["version"] = build
                         state["saveCheck"] = "sha256"
                         state["historyTickets"] = true
+                        state["encoderSteps"] = true
                         state["cooperation"] = true
                         state["pid"] = getpid()
                         response = observed(state)
+                    case "panStep", "instrumentStep": response = try surface.step(a, client: client)
                     case "historyList", "undo", "redo":
                         response = try surface.performHistory(a, client: client, ticket: &historyTicket)
                     case "disconnect":

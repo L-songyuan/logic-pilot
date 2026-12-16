@@ -172,6 +172,7 @@ extension MCUState {
         }
         let action = args.str("action")
         switch action {
+        case "panStep", "instrumentStep": return try rotation(args)
         case "undo", "redo":
             guard !args.str("ticket").isEmpty, !args.str("expectedTitle").isEmpty else {
                 throw Problem("history_ticket", "History must be inspected first.")

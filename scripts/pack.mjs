@@ -138,6 +138,9 @@ try {
       "logic_vital",
       "logic_sync",
       "logic_progress",
+      "logic_arrange",
+      "logic_automation",
+      "logic_curve",
     ])
       if (!tools.some((t) => t.name === key)) throw Error("Missing tool " + key);
     renameSync(building, out);

@@ -6,8 +6,8 @@
  <key>CFBundleExecutable</key><string>PilotBridge</string>
  <key>CFBundleName</key><string>Logic Pilot Bridge</string>
  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
- <key>CFBundleShortVersionString</key><string>2.3.0</string>
- <key>CFBundleVersion</key><string>2.3.0</string>
+ <key>CFBundleShortVersionString</key><string>2.4.0</string>
+ <key>CFBundleVersion</key><string>2.4.0</string>
  <key>CFBundlePackageType</key><string>BNDL</string>
  <key>LSMinimumSystemVersion</key><string>14.0</string>
  <key>AudioComponents</key>
@@ -19,7 +19,7 @@
    <key>description</key><string>Stereo utility and local metering bridge</string>
    <key>name</key><string>Logic Pilot: Pilot Bridge</string>
    <key>factoryFunction</key><string>PilotBridgeFactory</string>
-   <key>version</key><integer>131840</integer>
+   <key>version</key><integer>132096</integer>
    <key>sandboxSafe</key><false/>
   </dict>
  </array>

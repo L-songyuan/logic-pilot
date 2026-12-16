@@ -56,14 +56,15 @@ struct SynthMove {
         return "edit_"
             + hashKey(
                 args.str("project"), args.str("window"), args.str("stripName"), args.str("instrument"),
+                args.str("plugin"),
                 data.base64EncodedString())
     }
 }
 
 extension Session {
-    func synthEditor(_ args: Obj) throws -> Obj {
+    func synthEditor(_ args: Obj, thirdParty: Bool = false) throws -> Obj {
         let action = try args.require("action")
-        let instrument = try SynthName(args)
+        let engine = try thirdParty ? args.require("plugin") : SynthName(args).title
         let strip = try args.require("stripName")
         let key = try args.require("window")
         func lookup(_ writing: Bool) throws -> Window {
@@ -71,8 +72,8 @@ extension Session {
             let project = try checkProject(args)
             let w = try window(key)
             guard windowsAccessible, modalWindow == nil, soleSurfaceProject(project),
-                w.title == strip, w.pluginName == instrument.title,
-                winList.filter({ $0.title == strip && $0.pluginName == instrument.title }).count == 1
+                w.title == strip, w.pluginName == engine,
+                winList.filter({ $0.title == strip && $0.pluginName == engine }).count == 1
             else {
                 throw Problem(
                     "synth_identity",
@@ -92,8 +93,8 @@ extension Session {
         }
         let w = try lookup(false)
         let identity: Obj = [
-            "project": args.str("project"), "stripName": strip, "window": key, "instrument": instrument.rawValue,
-            "plugin": instrument.title,
+            "project": args.str("project"), "stripName": strip, "window": key, "instrument": args.str("instrument"),
+            "plugin": engine,
         ]
         func describe(_ e: Element, _ editor: Window) -> Obj {
             let data = e.batch(commonKeys)
