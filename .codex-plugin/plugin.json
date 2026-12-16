@@ -1,6 +1,6 @@
 {
   "name": "logic-pilot",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "在 Mac 上后台控制 Logic Pro。",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",

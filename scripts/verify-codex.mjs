@@ -74,6 +74,8 @@ try {
     "logic_midi_fx",
     "logic_synth",
     "logic_vital",
+    "logic_sync",
+    "logic_progress",
   ]) {
     assert.ok(names.includes(required), "Missing tool " + required);
   }
@@ -82,6 +84,7 @@ try {
     "logicpilot://au",
     "logicpilot://midi_fx",
     "logicpilot://synths",
+    "logicpilot://progress",
     "logicpilot://mode",
   ]) {
     const res = await send("mcpServer/resource/read", { server: "logic-pilot", uri });

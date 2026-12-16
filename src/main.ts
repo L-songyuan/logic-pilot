@@ -25,10 +25,12 @@ const instructions = [
   "Use fresh project/track/window/control references. Check the exact intended project before editing. Preserve unsaved work. Do not overwrite user work.",
   "Use logic_surface status or compare before MCU writes. Start ports only with consent. Never target by position alone or auto-save. logic_au and logic_midi_fx only address loaded Pilot Bridge and Pilot MIDI instances across local hosts. Confirm intended instance before writing.",
   "Prefer direct semantic operations. Menus, gestures and dialogs can be interactive-only. Read effects back. verified is limited to the evidence stated. observed is a read. unverified or uncertain means stop and inspect, never blindly retry. Ask before recording or destructive operations unless authorized.",
+  "Use logic_progress begin on a persistent session to cooperate. Never resume a paused job without checking human edits and intent. Prefer an explicitly selected Pilot Bridge instance for progress. Show the separate panel only when requested. logic_sync staging does not import into the DAW. Verify visible region matches after import.",
   "Use logic_synth for synth catalogs, bindings and exposed Logic editors. logic_vital renders a separate Vital instance. Keep offline and live state distinct. Do not infer a preset load from a file or MIDI delivery. Never claim that a requested optimization succeeded without its tolerance field.",
   "MIDI creation is an offline file until Logic import is verified. Check bounced files before claiming success. Capture only the needed Logic window.",
 ].join("\n");
 const resources: [string, string, string, Args][] = [
+  ["progress", "Connection progress and collaboration guard", "logic_progress", { action: "status" }],
   ["synths", "Supported synths and local preset counts", "logic_synth", { action: "list" }],
   ["midi_fx", "Active Pilot MIDI processors", "logic_midi_fx", { action: "list" }],
   ["au", "Active Pilot Bridge instances", "logic_au", { action: "list" }],
@@ -138,6 +140,7 @@ async function serve(engine: Engine) {
   });
   process.stdin.once("end", () => {
     engine.stopped = true;
+    engine.progress.shutdown();
   });
   await server.connect(transport);
 }

@@ -64,9 +64,12 @@ for (const { folder, unit } of components) {
     ].map((f) => folder + "/Contents/" + f),
   );
 }
+const ui = components[0].folder + "/Contents/Resources/PilotEditor.bundle/Contents";
+binaries.add(ui + "/MacOS/PilotEditor");
+base.push(ui + "/Info.plist", ui + "/MacOS/PilotEditor", ui + "/_CodeSignature/CodeResources");
 for (const folder of ["scripts", "native", "src", "test", "audio-unit"]) {
   for (const entry of readdirSync(join(root, folder))) {
-    if (entry.startsWith(".") || !/\.(?:ts|swift|mjs|sh|html|cpp|hpp|plist)$/.test(entry)) continue;
+    if (entry.startsWith(".") || !/\.(?:ts|swift|mjs|sh|html|cpp|hpp|plist|mm)$/.test(entry)) continue;
     base.push(folder + "/" + entry);
   }
 }
@@ -127,7 +130,15 @@ try {
     run("/usr/bin/codesign", ["--verify", "--strict", join(result, "dist/logic-bridge")]);
     for (const { folder } of components)
       run("/usr/bin/codesign", ["--verify", "--strict", join(result, folder)]);
-    for (const key of ["logic_surface", "logic_au", "logic_midi_fx", "logic_synth", "logic_vital"])
+    for (const key of [
+      "logic_surface",
+      "logic_au",
+      "logic_midi_fx",
+      "logic_synth",
+      "logic_vital",
+      "logic_sync",
+      "logic_progress",
+    ])
       if (!tools.some((t) => t.name === key)) throw Error("Missing tool " + key);
     renameSync(building, out);
     const hash = digest(out);

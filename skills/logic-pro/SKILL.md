@@ -12,6 +12,11 @@ description: 需要在这台 Mac 上实际读取或控制 Logic Pro 时使用。
 - 后台模式通过受限接口操作现有窗口、本地文件、虚拟控制台及已经加载的 Pilot Bridge、Pilot MIDI。遇到 `background_only` 时，继续完成能静默处理的部分，直接说明受阻项。不要绕过限制或自行打开交互模式。只有用户另外明确要求可见操作时，才可使用已由用户启用的交互配置。
 - 播放、试听、录音和可能出声的实时 MIDI 需有相应的明确用户意图。音频预览只向会话返回数据，不在电脑上自动播放。不要改系统音量。
 
+## 协作进度
+
+- 需要展示制作进度时，在同一持久 MCP 连接中调用 `logic_progress begin`，提供标题和里程碑总数。编辑工程必须传入当前 project。用户希望查看进度时优先绑定插件。用 logic_au list 核对 progressUI、实例和 Bridge ID，带 instance、expectedTag 和 confirm=true 调用 bind。不要自动打开编辑器。独立面板仅在用户希望使用备用浮窗时用 show 和 confirm=true。用 update 更新实际完成数量及短说明。切勿伪造进度。暂停或发现用户接手时，先 check 并核对变化，只有在确认目标和最新改动后才 resume。结束时 finish。单次 CLI 调用之间不保留任务。
+- 为分轨指定简短的中文乐器名称和音色特征。用 `logic_sync preview`、stage 将对齐音频、可选 MIDI 和 XML 整理到独立新目录。交互导入需明确授权并核对工程备份。verify 比对同名轨道、音频片段和起点。把“文件已生成”“已进入 Logic”“已保存到磁盘”分开报告。不要仅凭名称推断已加载某个音源。
+
 ## 识别与保护
 
 - 根据用户要求选择只读或编辑。离线 MIDI、音频和音色搜索无需启动 Logic。实时检查从 `logic_doctor` 和 `logic_state` 开始。只读要求下不激活、切换窗口、打开面板或刷新命令目录。

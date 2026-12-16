@@ -1,6 +1,20 @@
 // Short, operator-facing examples. A row is a route, not a claim that every subcommand is validated.
 export const rows = [
   [
+    "progress",
+    "工程",
+    "协作与进度",
+    "在同一个 MCP 会话里记录里程碑。工程变化或用户切回 Logic 时，受保护的写入会暂停。优先将进度绑定到 Pilot Bridge 插件。",
+    "为当前已确认的工程开启协作保护，先核对轨道变化，不开启面板。",
+  ],
+  [
+    "sync",
+    "工程",
+    "多轨时间线",
+    "将命名分轨整理为可验证的 XML 时间线和 MIDI。首次导入需要交互授权。核对可见片段后才报告进度。",
+    "预览把这些分轨整理为时间线的方案。保留中文乐器名，先不创建文件。",
+  ],
+  [
     "synth",
     "编曲",
     "合成器与参数快照",

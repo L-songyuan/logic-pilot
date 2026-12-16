@@ -246,6 +246,22 @@ struct NativeChecks {
         try check("peak calibration at half scale", measurement.number("peakDbFS") == (-6.02))
         try fails("vital_silent") { _ = try VitalSamples(left: [0], right: [0]).measure() }
         try fails("vital_samples") { _ = try VitalSamples(left: [.nan], right: [0]).measure() }
+        let panel: Obj = ["title": "Logic Pilot", "finished": false]
+        try check(
+            "show an opted-in panel for foreground Logic",
+            ProgressPanel.shouldShow(panel, front: true, hidden: false, sameProject: true))
+        try check(
+            "hide panel when Logic is inactive",
+            !ProgressPanel.shouldShow(panel, front: false, hidden: false, sameProject: true))
+        try check(
+            "no panel over another project",
+            !ProgressPanel.shouldShow(panel, front: true, hidden: false, sameProject: false))
+        try check(
+            "no panel when Logic is hidden",
+            !ProgressPanel.shouldShow(panel, front: true, hidden: true, sameProject: true))
+        try check(
+            "panel closes after completion",
+            !ProgressPanel.shouldShow(["finished": true], front: true, hidden: false, sameProject: true))
         let a = try ExclusiveAccess()
         do {
             try fails("busy") {

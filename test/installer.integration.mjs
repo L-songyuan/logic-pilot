@@ -50,6 +50,8 @@ try {
   assert.ok(inventory.find((t) => t.name === "logic_midi_fx"));
   assert.ok(inventory.find((t) => t.name === "logic_synth"));
   assert.ok(inventory.find((t) => t.name === "logic_vital"));
+  assert.ok(inventory.find((t) => t.name === "logic_progress"));
+  assert.ok(inventory.find((t) => t.name === "logic_sync"));
   assert.ok(existsSync(join(skill, "SKILL.md")));
   const previous = setup("install");
   assert.ok(existsSync(join(previous.backup, "previous/server/logic-pilot")));

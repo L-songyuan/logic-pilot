@@ -41,7 +41,7 @@ function inspect(path) {
     "Component name collision. Left unchanged.",
   );
   check(
-    spawnSync("/usr/bin/codesign", ["--verify", "--strict", path]).status === 0,
+    spawnSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", path]).status === 0,
     "Invalid component signature.",
   );
   return createHash("sha256")
@@ -49,6 +49,11 @@ function inspect(path) {
     .digest("hex");
 }
 function validate() {
+  const expected = spawnSync(
+    "/usr/bin/plutil",
+    ["-extract", "CFBundleShortVersionString", "raw", "-o", "-", join(dest, "Contents/Info.plist")],
+    { encoding: "utf8" },
+  ).stdout.trim();
   let report = "";
   for (let i = 0; i < 30; i++) {
     // Registration by the per-user AudioComponent server is asynchronous.
@@ -68,6 +73,10 @@ function validate() {
     });
     report = (r.stdout || "") + (r.stderr || "");
     if (process.argv.includes("--verbose")) process.stderr.write(report);
+    if (r.status === 0 && expected && !report.includes("Component Version: " + expected + " ")) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 450);
+      continue;
+    }
     if (r.status === 0 && report.includes("AU VALIDATION SUCCEEDED"))
       return { valid: true, warnings: report.split("\n").filter((l) => l.includes("WARNING")) };
     if (!/didn't find|cannot get component|could not find/i.test(report)) break;

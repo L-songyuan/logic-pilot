@@ -1,3 +1,5 @@
+import { Progress } from "./progress.ts";
+import { sync } from "./sync.ts";
 import { noteCapture } from "./notes.ts";
 import { discover } from "./explore.ts";
 import { midi, readSource, vitalPhrase } from "./midi.ts";
@@ -7,6 +9,7 @@ import { native, problem, type Outcome } from "./bridge.ts";
 export { native, failed, problem, type Outcome } from "./bridge.ts";
 
 export class Engine {
+  readonly progress = new Progress();
   private queue = Promise.resolve();
   private waiting = 0;
   stopped = false;
@@ -19,6 +22,7 @@ export class Engine {
     if (invalid) return problem("invalid_arguments", invalid);
     if (this.readOnly && !safe(name, a))
       return problem("read_only", "Read-only mode is enabled. No action was dispatched.");
+    if (name === "logic_progress" && a.action === "status") return this.progress.control(a);
     if (this.waiting >= 10) return problem("busy", "Too many pending Logic calls.");
     const start = Date.now();
     this.waiting++;
@@ -27,7 +31,8 @@ export class Engine {
         if (signal?.aborted || this.stopped) return problem("cancelled", "Cancelled before dispatch.");
         if (Date.now() - start > 12000)
           return problem("queue_expired", "Queue expired before dispatch. Refresh state.");
-        return this.execute(name, a, signal);
+        if (name === "logic_progress") return this.progress.control(a);
+        return this.progress.around(name.slice(6), a, (guard) => this.execute(name, a, signal, guard));
       })
       .catch((e: unknown) => ({
         status: "uncertain",
@@ -39,8 +44,16 @@ export class Engine {
     this.queue = work.then(() => {});
     return work;
   }
-  private async execute(name: string, a: Args, signal?: AbortSignal): Promise<Outcome> {
+  private async execute(name: string, a: Args, signal?: AbortSignal, guard = false): Promise<Outcome> {
     const op = name.slice(6);
+    if (op === "sync") {
+      if (a.action === "import" && process.env.LOGIC_PILOT_INTERACTIVE !== "1")
+        return problem(
+          "background_only",
+          "The first XML import requires explicit interactive mode. Stage files or verify the visible arrangement instead.",
+        );
+      return sync(a, signal);
+    }
     if (op === "find") return discover(a, signal);
     if (op === "notes") return noteCapture(a, signal);
     if (op === "midi") return midi(a);
@@ -56,7 +69,7 @@ export class Engine {
         return problem("vital_midi_file", String(error).slice(0, 320));
       }
     }
-    const out = await native(op, a, signal);
+    const out = await native(op, a, signal, guard);
     if (op === "doctor") out.readOnly = this.readOnly;
     return out;
   }

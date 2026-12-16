@@ -801,6 +801,65 @@ add(
   ["render", "refine", "export"],
   ["render", "refine"],
 );
+add(
+  "sync",
+  "Plan and stage a named multitrack interchange folder outside Logic. Use preview with a new absolute directory, name, mono/stereo tracks at one rate and optional corresponding MIDI, then stage with the same inputs, plan and confirm. Stage is not an import. Inspect checks hashes, verify matches visible Logic headers and regions. First import requires an explicitly interactive session, one saved project, a fresh checkpoint and the unchanged plan. Never blindly retry.",
+  {
+    directory: file,
+    name: str(80),
+    project,
+    plan: str(80),
+    checkpoint: str(80),
+    confirm,
+    midiPath: file,
+    tracks: array(
+      obj(
+        {
+          name: str(80),
+          role: choice(
+            "pad",
+            "bass",
+            "lead",
+            "pluck",
+            "keys",
+            "piano",
+            "drums",
+            "strings",
+            "guitar",
+            "vocals",
+            "audio",
+          ),
+          path: file,
+          gainDb: num(-60, 6),
+        },
+        ["path"],
+      ),
+      48,
+      1,
+    ),
+  },
+  ["directory"],
+  ["preview", "stage", "inspect", "verify", "import"],
+  ["preview", "inspect", "verify"],
+);
+add(
+  "progress",
+  "Job for one persistent MCP connection. Prefer bind with an exact AU instance, expectedTag and confirm to display in Pilot Bridge. unbind detaches it. Begin with title and total milestones. Provide a project token to enable cooperative edits. Otherwise the job is offline-only. The optional non-activating status panel is visible only with Logic in front. Live writes pause on foreground activity or detected drift. Check actual changes before explicit resume using review. Finish the job to close its panel. No auto-resume.",
+  {
+    project,
+    title: str(80),
+    total: int(1, 999),
+    done: int(0, 999),
+    note: str(240),
+    review: str(70),
+    instance: str(24),
+    expectedTag: int(0, 999),
+    confirm,
+  },
+  [],
+  ["begin", "bind", "unbind", "update", "status", "check", "pause", "resume", "show", "hide", "finish"],
+  ["status", "check"],
+);
 const ajv = new Ajv({ strict: true, allErrors: true, ownProperties: true });
 const validators = new Map<string, ReturnType<Ajv["compile"]>>();
 export function validate(name: string, a: Args): string | undefined {
@@ -817,6 +876,28 @@ export function validate(name: string, a: Args): string | undefined {
       " " +
       JSON.stringify(fn.errors?.[0]?.params ?? {})
     );
+  if (name === "logic_progress") {
+    if (
+      a.action === "bind" &&
+      (!a.confirm ||
+        typeof a.instance !== "string" ||
+        !/^au-[0-9a-f]{16}$/.test(a.instance) ||
+        typeof a.expectedTag !== "number")
+    )
+      return "Confirm the exact AU instance and expectedTag.";
+    if (a.action === "begin" && (!(typeof a.title === "string" && a.title.trim()) || !a.total))
+      return "Provide a title and total milestones.";
+    if ((a.action === "show" && !a.confirm) || (a.action === "resume" && (!a.review || !a.confirm)))
+      return "Showing the panel or resuming changes requires confirmation, and resume requires review.";
+  }
+  if (name === "logic_sync") {
+    if ((a.action === "preview" || a.action === "stage") && (!a.tracks || !a.name))
+      return "Choose a project name and one or more stems.";
+    if ((a.action === "stage" || a.action === "import") && (!a.confirm || !a.plan))
+      return "Supply plan and confirm=true.";
+    if ((a.action === "verify" || a.action === "import") && !a.project) return "Provide the current project.";
+    if (a.action === "import" && !a.checkpoint) return "Checkpoint the named project first.";
+  }
   if (name === "logic_synth" && a.action !== "list") {
     if (!a.instrument) return "Choose alchemy, retro or vital.";
     if (

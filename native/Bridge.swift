@@ -7,7 +7,9 @@ struct LogicBridge {
         let operation = try input.require("op")
         let a = input["args"] as? Obj ?? [:]
         try ControlMode.policy(operation, a)
+        try ControlMode.checkCooperation()
         if operation == "mode" { return ControlMode.status() }
+        if operation == "progress" { return try PilotUnits.display(a) }
         if operation == "doctor" { return Session.doctor() }
         if operation == "commands" && a.str("action") == "cached" { return try CommandCatalog.cached(a) }
         if operation == "vital" { return try VitalWorkbench.run(a) }
@@ -56,6 +58,7 @@ struct LogicBridge {
         defer { lock.release() }
         let s = try Session()
         switch operation {
+        case "sync": return try s.importTimeline(a)
         case "snapshot": return try s.snapshot(a)
         case "dialog": return try s.alerts(a)
         case "state":
@@ -88,6 +91,10 @@ struct LogicBridge {
         }
     }
     static func main() {
+        if CommandLine.arguments.dropFirst().first == "--progress-panel" {
+            ProgressPanel.run()
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "--serve-surface" {
             do { try SurfaceService.listen() } catch {
                 FileHandle.standardError.write(Data(String(describing: error).utf8))

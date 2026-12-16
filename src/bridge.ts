@@ -10,10 +10,13 @@ export function failed(out: Outcome) {
 }
 const bridge = fileURLToPath(new URL("../dist/logic-bridge", import.meta.url));
 const LIMIT = 14 * 1024 * 1024;
-export function native(op: string, args: Args, signal?: AbortSignal): Promise<Outcome> {
+export function native(op: string, args: Args, signal?: AbortSignal, cooperate = false): Promise<Outcome> {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve(problem("cancelled", "Cancelled before dispatch."));
-    const child = spawn(bridge, [], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env } });
+    const child = spawn(bridge, [], {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: { ...process.env, ...(cooperate ? { LOGIC_PILOT_COOPERATE: "1" } : {}) },
+    });
     let reason = "",
       done = false,
       bytes = 0,

@@ -3,6 +3,9 @@
 #include <AudioUnit/AudioUnit.h>
 #include "LocalPort.hpp"
 #include "Monitor.hpp"
+#include "PilotDisplay.hpp"
+#include <dlfcn.h>
+#include <mutex>
 #include <locale>
 #include <sstream>
 #include <iomanip>
@@ -34,12 +37,61 @@ class PilotBridge final : public ausdk::AUEffectBase {
     pilot::Processor dsp;
     pilot::LocalPort local;
     std::atomic<bool> bypass{false};
+    // Deliberately not part of presets, project state or render resources.
+    std::mutex uiLock;
+    std::string job, display;
+    std::atomic<uint32_t> displayRevision{0}, editorRead{0};
+    std::chrono::steady_clock::time_point lastUpdate{};
+    std::string progress(const std::string &line) {
+        std::istringstream s(line);
+        s.imbue(std::locale::classic());
+        std::string verb, instance, key, payload, other;
+        unsigned expected = 0, finished = 0;
+        if (!(s >> verb >> instance >> expected >> key >> finished >> payload) || (s >> other) ||
+            instance != local.id || verb != "PROGRESS" || expected > 999 || finished > 1 ||
+            key.size() != 36 || key.find_first_not_of("0123456789abcdef-") != std::string::npos ||
+            payload.size() > 8188 ||
+            payload.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") !=
+                std::string::npos ||
+            float(expected) != GetParameterRT(3)) {
+            return R"({"status":"refused","code":"progress_identity","message":"Check the exact Bridge ID and instance."})";
+        }
+        std::lock_guard guard(uiLock);
+        const auto now = std::chrono::steady_clock::now();
+        if (!job.empty() && job != key && now - lastUpdate < std::chrono::minutes(5))
+            return R"({"status":"refused","code":"progress_busy","message":"Another job is attached to this editor."})";
+        lastUpdate = now;
+        job = finished ? "" : key;
+        display = payload;
+        const auto rev = ++displayRevision;
+        return "{\"status\":\"verified\",\"instance\":\"" + local.id +
+               "\",\"revision\":" + std::to_string(rev) + "}";
+    }
+    static OSStatus cocoa(void *out) {
+        Dl_info location{};
+        if (!dladdr(reinterpret_cast<const void *>(&cocoa), &location) || !location.dli_fname)
+            return kAudioUnitErr_InvalidProperty;
+        auto path = std::string(location.dli_fname);
+        const auto pos = path.rfind("/Contents/MacOS/");
+        if (pos == std::string::npos)
+            return kAudioUnitErr_InvalidProperty;
+        path.resize(pos);
+        path += "/Contents/Resources/PilotEditor.bundle";
+        auto *v = static_cast<AudioUnitCocoaViewInfo *>(out);
+        v->mCocoaAUViewBundleLocation = CFURLCreateFromFileSystemRepresentation(
+            kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(path.data()), path.size(), true);
+        if (!v->mCocoaAUViewBundleLocation)
+            return kAudioUnitErr_InvalidProperty;
+        v->mCocoaAUViewClass[0] = CFStringCreateCopy(kCFAllocatorDefault, CFSTR("LPPilotEditorFactory"));
+        return noErr;
+    }
 
     std::string info() {
         std::ostringstream o;
         o.imbue(std::locale::classic());
         o << std::setprecision(15) << "{\"status\":\"observed\",\"api\":2,\"instance\":\"" << local.id
           << "\",\"pid\":" << getpid();
+        o << ",\"progressUI\":true,\"progressRevision\":" << displayRevision.load() << ",\"editorReadRevision\":" << editorRead.load();
         o << ",\"bypass\":" << (bypass.load() ? "true" : "false") << ",\"parameters\":{";
         for (unsigned i = 0; i < std::size(params); ++i) {
             const float val = GetParameterRT(i);
@@ -75,6 +127,8 @@ class PilotBridge final : public ausdk::AUEffectBase {
         return o.str();
     }
     std::string handle(const std::string &request) {
+        if (request.starts_with("PROGRESS "))
+            return progress(request);
         if (request == "GET")
             return info();
         std::istringstream i(request);
@@ -139,6 +193,49 @@ class PilotBridge final : public ausdk::AUEffectBase {
     }
 
   public:
+    OSStatus GetPropertyInfo(AudioUnitPropertyID prop, AudioUnitScope scope, AudioUnitElement element,
+                             UInt32 &size, bool &writable) override {
+        if (scope == kAudioUnitScope_Global && element == 0 &&
+            (prop == kAudioUnitProperty_CocoaUI || prop == pilot::progressProperty)) {
+            size = prop == kAudioUnitProperty_CocoaUI ? sizeof(AudioUnitCocoaViewInfo)
+                                                      : sizeof(pilot::DisplayPacket);
+            writable = false;
+            return noErr;
+        }
+        return AUEffectBase::GetPropertyInfo(prop, scope, element, size, writable);
+    }
+    OSStatus GetProperty(AudioUnitPropertyID prop, AudioUnitScope scope, AudioUnitElement element,
+                         void *out) override {
+        if (scope == kAudioUnitScope_Global && element == 0 && out) {
+            if (prop == kAudioUnitProperty_CocoaUI)
+                return cocoa(out);
+            if (prop == pilot::progressProperty) {
+                pilot::DisplayPacket packet{};
+                {
+                    std::lock_guard guard(uiLock);
+                    packet.revision = displayRevision.load();
+                    std::memcpy(packet.message, display.data(), display.size());
+                }
+                packet.bypass = bypass.load();
+                pilot::Snapshot snapshot;
+                uint64_t time{}, seq{};
+                if (!packet.bypass && monitor.read(snapshot, time, seq)) {
+                    mach_timebase_info_data_t tb{};
+                    mach_timebase_info(&tb);
+                    if (double(mach_absolute_time() - time) * tb.numer / tb.denom < 300000000.0) {
+                        packet.channels = uint32_t(snapshot.v[pilot::Snapshot::channels]);
+                        packet.left = float(snapshot.v[pilot::Snapshot::outPeakL]);
+                        packet.right =
+                            packet.channels == 2 ? float(snapshot.v[pilot::Snapshot::outPeakR]) : packet.left;
+                    }
+                }
+                std::memcpy(out, &packet, sizeof(packet));
+                editorRead.store(packet.revision);
+                return noErr;
+            }
+        }
+        return AUEffectBase::GetProperty(prop, scope, element, out);
+    }
     explicit PilotBridge(AudioComponentInstance ci) : AUEffectBase(ci, true) {
         CreateElements();
         for (unsigned n = 0; n < std::size(params); ++n)

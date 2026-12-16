@@ -6,9 +6,18 @@ import Foundation
 /// It has no app UI, login item, network listener or periodic MIDI transmission.
 enum SurfaceService {
     static let endpoint = "surface"
-    static let build = "2.2.0"
+    static let build = "2.3.0"
     static func request(_ a: Obj, write: Bool = false) throws -> Obj {
         var args = a
+        if write, ProcessInfo.processInfo.environment["LOGIC_PILOT_COOPERATE"] == "1" {
+            let state = try request(["action": "status"])
+            guard state.flag("cooperation") else {
+                throw Problem(
+                    "surface_upgrade", "This port owner predates collaboration checks. Reconnect when safe.")
+            }
+            try ControlMode.checkCooperation()
+            args["cooperation"] = true
+        }
         args["protocolVersion"] = 2
         args["deadline"] = ProcessInfo.processInfo.systemUptime + 12
         let payload = try JSONSerialization.data(withJSONObject: args)
@@ -192,6 +201,7 @@ enum SurfaceService {
                         state["version"] = build
                         state["saveCheck"] = "sha256"
                         state["historyTickets"] = true
+                        state["cooperation"] = true
                         state["pid"] = getpid()
                         response = observed(state)
                     case "historyList", "undo", "redo":
@@ -235,6 +245,9 @@ enum SurfaceService {
         }
     }
     static func checkAlive(_ args: Obj, _ fd: Int32) throws {
+        if args.flag("cooperation"), Session.running.contains(where: { $0.isActive }) {
+            throw Problem("user_in_logic", "No controller message sent while Logic is in front.")
+        }
         var byte: UInt8 = 0
         let n = recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
         let left = (args.number("deadline") ?? 0) - ProcessInfo.processInfo.systemUptime

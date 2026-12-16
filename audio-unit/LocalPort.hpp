@@ -91,7 +91,11 @@ class LocalPort {
         timeval tv{0, 100000};
         ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+#if defined(LOGIC_PILOT_MIDI_FX)
         std::array<char, 256> payload{};
+#else
+        std::array<char, 8704> payload{};
+#endif
         size_t size = 0;
         auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(120);
         while (size < payload.size() && running.load() && std::chrono::steady_clock::now() < deadline) {

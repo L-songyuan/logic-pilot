@@ -41,11 +41,42 @@ enum PilotUnits {
                 let id = String(name.dropLast(5))
                 guard let d = try? read(id) else { return nil }
                 return compact([
-                    "instance": id, "outputConnected": d["outputConnected"], "pid": d["pid"],
+                    "instance": id, "progressUI": d["progressUI"], "progressRevision": d["progressRevision"],
+                    "editorReadRevision": d["editorReadRevision"], "outputConnected": d["outputConnected"],
+                    "pid": d["pid"],
                     "parameters": d["parameters"], "bypass": d["bypass"],
                     "freshRender": d["freshRender"], "ageMs": d["ageMs"], "sequence": d["sequence"],
                 ])
             }
+    }
+    static func display(_ args: Obj) throws -> Obj {
+        let id = try args.require("instance")
+        guard args.str("action") == "update", id.hasPrefix("au-"), let data = args["display"] as? Obj,
+            let job = UUID(uuidString: data.str("id"))?.uuidString.lowercased(),
+            (0...999).contains(args.int("expectedTag", -1))
+        else {
+            throw Problem("display_request", "Provide the current job and exact Pilot Bridge instance.")
+        }
+        let previous = try read(id)
+        let tag = args.int("expectedTag")
+        guard previous.flag("progressUI") else {
+            throw Problem(
+                "editor_version",
+                "This instance predates the native progress display. Use the updated Pilot Bridge when you next load the project."
+            )
+        }
+        guard (previous["parameters"] as? Obj)?.int("tag") == tag else {
+            throw Problem("au_tag_changed", "Bridge ID changed. Re-bind the intended instance.")
+        }
+        let encoded = try JSONSerialization.data(withJSONObject: data, options: .sortedKeys).base64EncodedString()
+        guard encoded.count <= 8188 else { throw Problem("progress_size", "Shorten the task label.") }
+        let wire = "PROGRESS \(id) \(tag) \(job) \(data.flag("finished") ? 1:0) \(encoded)"
+        let reply = try LocalChannel.request(id, line: Data(wire.utf8), timeoutMs: 750, write: true)
+        guard reply.str("status") == "verified" else { return reply }
+        guard reply.str("instance") == id, reply.int("revision") > previous.int("progressRevision") else {
+            throw Problem("progress_unverified", "Bridge did not acknowledge a newer progress frame.")
+        }
+        return verified(reply, "The selected AU received the task display. No parameter changed.")
     }
     static func registered(midi: Bool) -> Bool {
         var desc = AudioComponentDescription(
@@ -124,7 +155,7 @@ enum PilotUnits {
                 "registered": registered(midi: midi), "instances": list, "count": list.count,
                 "scope": midi
                     ? "Pilot MIDI processors in local audio hosts. Confirm instance and Bridge ID on the target MIDI FX strip. No event data or source MIDI clips are read."
-                    : "Initialized Pilot Bridge effects only. Insert in an audio FX slot and use a different Bridge ID per strip. A silent, bypassed or suspended instance may have no recent render."
+                    : "Initialized Pilot Bridge effects only. progressUI identifies instances that support the built-in progress editor. Insert in an audio FX slot and use a different Bridge ID per strip. A silent, bypassed or suspended instance may have no recent render."
                     ,
             ])
         }

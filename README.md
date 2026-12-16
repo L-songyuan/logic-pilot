@@ -2,7 +2,7 @@
 
 用 Codex 在 Mac 上控制 Logic Pro，支持编曲、混音和音色设计。
 
-默认后台运行。可检索 Alchemy、Retro Synth 和 Vital，安装 Vital AU 后可离线生成音色和试听。导入、另存和并轨仍需交互模式。
+默认后台运行。支持多轨时间线、Pilot Bridge 插件内进度和 Vital 离线试音。首次导入、另存和并轨仍需交互模式。
 
 ## 使用
 

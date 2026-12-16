@@ -4,9 +4,17 @@ import Foundation
 /// The bridge enforces this policy on every invocation. Even an older connected
 /// MCP client cannot activate Logic or post a global event with default settings.
 enum ControlMode {
+    static func checkCooperation() throws {
+        if ProcessInfo.processInfo.environment["LOGIC_PILOT_COOPERATE"] == "1",
+            NSWorkspace.shared.frontmostApplication?.bundleIdentifier == logicBundle
+        {
+            throw Problem("user_in_logic", "Logic is in use. Check the current state and resume explicitly.")
+        }
+    }
     static let interactive = ProcessInfo.processInfo.environment["LOGIC_PILOT_INTERACTIVE"] == "1"
     static let name = interactive ? "interactive" : "background"
     static let read: [String: Set<String>] = [
+        "sync": ["preview", "inspect", "verify"], "progress": ["status", "check"],
         "vital": ["render", "refine"],
         "synth": [
             "list", "parameters", "presets", "bindings", "inspectPreset", "comparePresets", "snapshot", "preview",
@@ -20,6 +28,8 @@ enum ControlMode {
         "bounce": ["inspect"],
     ]
     static let allowed: [String: Set<String>] = [
+        "sync": ["stage"],
+        "progress": ["bind", "unbind", "begin", "update", "pause", "resume", "finish", "show", "hide"],
         "vital": ["export"], "synth": ["apply"], "midi_fx": ["set"], "au": ["set"],
         "surface": [
             "start", "disconnect", "sync", "save", "play", "stop", "cycle", "metronome", "mute", "solo", "select",

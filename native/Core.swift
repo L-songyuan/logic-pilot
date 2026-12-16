@@ -237,6 +237,7 @@ struct Element {
     }
     func action(_ key: String = "AXPress") throws {
         try ControlMode.checkElement(self, action: key)
+        try ControlMode.checkCooperation()
         guard enabled, actions.contains(key) else {
             throw Problem(
                 "action_unavailable", "\(key) unavailable or disabled.",
@@ -253,6 +254,7 @@ struct Element {
         guard enabled, canSet(attr) else {
             throw Problem("not_writable", "\(attr) is not writable.", ["role": role, "label": label])
         }
+        try ControlMode.checkCooperation()
         Dispatch.mark("set \(attr)")
         let err = AXUIElementSetAttributeValue(ax, attr as CFString, val as CFTypeRef)
         guard err == .success else { throw Problem("ax_set", "\(attr) returned \(err.rawValue). Reread state.") }
