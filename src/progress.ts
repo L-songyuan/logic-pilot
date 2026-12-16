@@ -16,6 +16,8 @@ type Stamp = {
 };
 type Log = { at: string; action: string; result: string };
 const labels: Record<string, string> = {
+  edit: "工程编辑",
+  mapping: "控制器映射",
   synth: "合成器",
   curve: "节拍自动化",
   automation: "核对自动化",
@@ -100,10 +102,13 @@ export function stamp(s: Outcome, project: string): Stamp {
           : s.active !== false
             ? "user_in_logic"
             : undefined;
+  // Logic pulses the readout of other mute buttons during solo. The solo
+  // state and every other field remain part of the collaboration check.
+  const solo = rows?.some((t) => t.solo === true);
   const hash = sha(
     stable({
       project: s.project,
-      rows,
+      rows: solo ? rows?.map((row) => (row.solo === true ? row : { ...row, mute: "masked" })) : rows,
       regions,
       edited,
       tempo: t?.tempo,

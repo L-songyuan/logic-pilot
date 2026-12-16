@@ -276,6 +276,7 @@ extension Session {
     func trackCommand(_ args: Obj) throws -> Obj {
         let action = try args.require("action")
         if action == "list" { return try Arrangement(tracksWindow()).list(args) }
+        if !ControlMode.interactive && BackgroundSwitch.names.contains(action) { return try backgroundSwitch(args) }
         let w = try allowProjectWrite(args, stopRequired: true)
         let a = try Arrangement(w)
         if action == "create" {
@@ -305,6 +306,11 @@ extension Session {
             return sent(overview(), "Check the track creation dialog and refresh the list.")
         }
         let t = try a.target(args)
+        if !ControlMode.interactive && action == "mute"
+            && a.tracks.contains(where: { $0.controls["solo"]?.number == 1 })
+        {
+            throw Problem("solo_active", "Track mute indications may pulse during Solo. No toggle was sent.")
+        }
         let cs = t.controls.mapValues { w.element.at($0.route) ?? $0 }
         func validate() throws {
             try checkAccess()

@@ -1,6 +1,20 @@
 // Short, operator-facing examples. A row is a route, not a claim that every subcommand is validated.
 export const rows = [
   [
+    "edit",
+    "编曲",
+    "工程内编辑",
+    "原生检查、预览、执行和按凭据恢复。移动、裁剪和按设置建轨均需读取实际目标。",
+    "只预览把当前片段的右边界缩短到第 7 小节。",
+  ],
+  [
+    "mapping",
+    "编曲",
+    "控制器命令映射",
+    "查看 11 条固定 MIDI 命令。学习需要已选中的指定命令和明确授权，不自动操作设置界面。",
+    "列出后台重复片段所需的 MIDI 映射。不要发送控制消息。",
+  ],
+  [
     "sample",
     "混音",
     "插件取样",

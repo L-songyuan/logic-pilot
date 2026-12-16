@@ -68,6 +68,7 @@ private func testProtocol() throws {
     a["session"] = state.session
     state.last -= 100
     try refuses("surface_stale") { _ = try state.validatedFrames(a) }
+    try testMarkers()
     try testComparison()
     try testSavedContents()
     var codec = MCUCodec()
@@ -127,11 +128,33 @@ private func testSavedContents() throws {
     try refuses("save_unknown") { _ = try SurfaceProjectFile.digest(base) }
 }
 
+private func testMarkers() throws {
+    var x = MCUState()
+    x.responseAt = x.now
+    x.feedback = 3
+    x.last = x.now
+    var a: Obj = ["session": x.session, "bar": 4, "beat": 1, "confirm": true, "action": "previousMarker"]
+    try refuses("marker_guard") { _ = try x.validatedFrames(a) }
+    _ = x.receive([0x90, 0x54, 0])
+    _ = x.receive([0x90, 0x55, 0])
+    for (action, key) in MCUState.markerKeys {
+        a["action"] = action
+        let frames = try x.validatedFrames(a)
+        try check(
+            frames == [[0x90, 0x54, 127], [0x90, key, 127], [0x90, key, 0], [0x90, 0x54, 0]],
+            "temporary marker mode " + action)
+        try check(
+            MCUState.emergencyReleases(Array(frames.prefix(2))) == [[0x90, key, 0], [0x90, 0x54, 0]],
+            "release marker chord")
+    }
+    _ = x.receive([0x90, 0x55, 127])
+    try refuses("marker_guard") { _ = try x.validatedFrames(a) }
+}
 private func testComparison() throws {
     var x = MCUState()
     let q = x.receive(x.syx(0))
     try check(q.first?[4] == 0x10, "Logic Control identity")
-    try check(x.receive(x.syx(0x13, [0])) == [x.syx(0x14, Array("2.5.0".utf8))], "Firmware reply")
+    try check(x.receive(x.syx(0x13, [0])) == [x.syx(0x14, Array("2.6.0".utf8))], "Firmware reply")
     x.receive([0xf0, 0x7e, 127, 6, 1, 247])
     try check(x.malformed == 0, "Universal query ignored")
     _ = x.receive(x.syx(2, MCUState.serial + [4, 3, 2, 1]))
@@ -228,6 +251,11 @@ private func testIO() throws {
         "Desk receive")
     defer { MIDIEndpointDispose(desk) }
     MIDIObjectSetIntegerProperty(desk, kMIDIPropertyPrivate, 1)
+    for command in EditBinding.all {
+        try command.transmit(to: host)
+        let received = try a.take()
+        try check(received == command.message, "isolated command mapping " + command.operation)
+    }
     func exchange(_ bytes: [UInt8], toDesk: Bool) throws -> [UInt8] {
         try surfaceSend(bytes, port: tx, to: toDesk ? desk : host)
         let reply = try (toDesk ? b : a).take()

@@ -59,6 +59,8 @@ try {
     "logic_listen",
     "logic_reference",
     "logic_mix",
+    "logic_edit",
+    "logic_mapping",
   ])
     assert.ok(inventory.find((t) => t.name === name));
   assert.ok(inventory.find((t) => t.name === "logic_sync"));

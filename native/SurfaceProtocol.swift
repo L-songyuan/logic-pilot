@@ -86,6 +86,7 @@ struct MCUCodec {
 struct MCUState {
     static let serial = Array("LP2MC01".utf8)
     static let names: [String: UInt8] = [
+        "marker": 0x54, "nudge": 0x55,
         "save": 0x50, "cycle": 0x56, "metronome": 0x59, "stop": 0x5d, "play": 0x5e, "record": 0x5f, "flip": 0x32,
         "undo": 0x51, "instrumentMode": 0x2d, "bankLeft": 0x2e, "bankRight": 0x2f, "panMode": 0x2a,
         "pluginMode": 0x2b, "eqMode": 0x2c,

@@ -9,6 +9,7 @@ struct LogicBridge {
         try ControlMode.policy(operation, a)
         try ControlMode.checkCooperation()
         if operation == "mode" { return ControlMode.status() }
+        if operation == "mapping" && a.str("action") == "catalog" { return EditBinding.catalog(a) }
         if operation == "progress" { return try PilotUnits.display(a) }
         if operation == "doctor" { return Session.doctor() }
         if operation == "commands" && a.str("action") == "cached" { return try CommandCatalog.cached(a) }
@@ -68,6 +69,8 @@ struct LogicBridge {
         defer { lock.release() }
         let s = try Session()
         switch operation {
+        case "edit": return try s.edit(a)
+        case "mapping": return try s.mapping(a)
         case "sync": return try s.importTimeline(a)
         case "snapshot": return try s.snapshot(a)
         case "dialog": return try s.alerts(a)
@@ -77,7 +80,11 @@ struct LogicBridge {
             return observed(data)
         case "transport": return try s.transport(a)
         case "batch": return try s.plan(a)
-        case "history": return try ControlMode.interactive ? s.history(a) : s.backgroundHistory(a)
+        case "history":
+            if ControlMode.interactive && (a["expectedLayout"] != nil || a["resultLayout"] != nil) {
+                throw Problem("history_mode", "Use background mode for layout-guarded history.")
+            }
+            return try ControlMode.interactive ? s.history(a) : s.backgroundHistory(a)
         case "tracks": return try s.trackCommand(a)
         case "regions": return try s.regionCommand(a)
         case "events": return try s.eventCommand(a)
@@ -126,7 +133,7 @@ struct LogicBridge {
             if !ControlMode.interactive
                 && [
                     "transport", "tracks", "regions", "batch", "mixer", "events", "ui", "project", "plugins",
-                    "live_midi", "surface", "au", "curve", "midi_fx", "synth", "history",
+                    "edit", "mapping", "live_midi", "surface", "au", "curve", "midi_fx", "synth", "history",
                 ].contains(o.str("op"))
             {
                 let args = o["args"] as? Obj ?? [:]

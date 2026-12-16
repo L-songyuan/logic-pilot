@@ -71,7 +71,7 @@ func wholeBar(_ value: Obj?) -> Int? {
     else { return nil }
     return v.int("bar")
 }
-private func setTimelinePoint(_ el: Element, _ x: Double, kind: String) throws {
+func setTimelinePoint(_ el: Element, _ x: Double, kind: String) throws {
     guard ["AXLayoutItem", "AXHandle"].contains(el.role), el.canSet("AXPosition"),
         let f = el.frame, x.isFinite, abs(x) < 1_000_000
     else { throw Problem("not_positionable", "The intended object does not expose an editable timeline position.") }
@@ -80,6 +80,7 @@ private func setTimelinePoint(_ el: Element, _ x: Double, kind: String) throws {
     guard let v = AXValueCreate(.cgPoint, &p) else {
         throw Problem("bad_geometry", "No usable timeline coordinates.")
     }
+    try ControlMode.checkCooperation()
     Dispatch.mark("AXPosition " + kind)
     let rc = AXUIElementSetAttributeValue(el.ax, "AXPosition" as CFString, v)
     guard rc == .success else {

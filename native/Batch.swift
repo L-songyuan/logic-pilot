@@ -38,6 +38,12 @@ extension Session {
         guard let entries = args["changes"] as? [Obj], !entries.isEmpty, entries.count <= 32 else {
             throw Problem("changes", "A batch accepts 1–32 track changes.")
         }
+        if !ControlMode.interactive && entries.contains(where: { $0.str("field") == "mute" })
+            && (entries.contains(where: { $0.str("field") == "solo" })
+                || arrangement.tracks.contains(where: { $0.controls["solo"]?.number == 1 }))
+        {
+            throw Problem("solo_active", "Avoid combining Solo with mute changes. Mute indications may pulse.")
+        }
         var moves = [MixMove]()
         var keys = Set<String>()
         for entry in entries {

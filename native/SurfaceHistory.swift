@@ -81,7 +81,38 @@ extension Session {
                 "history_unavailable",
                 "The connected port owner does not support guarded history or its feedback is stale.")
         }
-        return try SurfaceService.request(args, write: true)
+        if args["expectedLayout"] == nil && args["resultLayout"] == nil {
+            return try SurfaceService.request(args, write: true)
+        }
+        let start = try args.require("expectedLayout")
+        let end = try args.require("resultLayout")
+        let scene = try EditScene(self, args)
+        try scene.guardWrite(self, args)
+        guard scene.layout.key == start, start != end, end.hasPrefix("layout_") else {
+            throw Problem("history_layout", "The visible arrangement no longer matches this edit's receipt.")
+        }
+        var out = try SurfaceService.request(args, write: true)
+        guard ["verified", "unverified"].contains(out.str("status")) else { return out }
+        out["expectedLayout"] = start
+        out["resultLayout"] = end
+        let result = waitFor(1.4, step: 110) { () -> String? in
+            guard let next = try? EditScene(self, args), self.modalWindow == nil, self.windowsAccessible,
+                !self.app.isActive, next.layout.key == end
+            else { return nil }
+            return next.layout.key
+        }
+        out["layoutVerified"] = result != nil
+        out["retryWithoutInspection"] = false
+        if result != nil {
+            return verified(
+                out,
+                "The visible arrangement after one hardware history operation matches the requested layout. Check hidden and note-level edits separately."
+            )
+        }
+        return sent(
+            out,
+            "The history operation was dispatched once. Required layout was not confirmed. Inspect without repeating."
+        )
     }
 }
 

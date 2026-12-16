@@ -14,6 +14,7 @@ enum ControlMode {
     static let interactive = ProcessInfo.processInfo.environment["LOGIC_PILOT_INTERACTIVE"] == "1"
     static let name = interactive ? "interactive" : "background"
     static let read: [String: Set<String>] = [
+        "edit": ["inspect", "preview"], "mapping": ["catalog"],
         "mix": ["preview"], "reference": ["inspect", "compare"], "listen": ["preview", "blind", "reveal"],
         "sample": ["status"],
         "curve": ["read", "preview"], "automation": ["inspect", "compare"], "arrange": ["inspect", "preview"],
@@ -32,17 +33,20 @@ enum ControlMode {
         "bounce": ["inspect"],
     ]
     static let allowed: [String: Set<String>] = [
+        "edit": ["apply", "restore"], "mapping": ["learn", "attest"],
         "mix": ["render"], "listen": ["export"], "sample": ["sample"],
         "curve": ["apply"], "arrange": ["commit"], "sync": ["stage"],
         "progress": ["bind", "unbind", "begin", "update", "pause", "resume", "finish", "show", "hide"],
         "vital": ["export"], "synth": ["apply"], "midi_fx": ["set"], "au": ["set"],
         "surface": [
             "start", "disconnect", "sync", "save", "play", "stop", "cycle", "metronome", "mute", "solo", "select",
-            "fader", "bank", "panStep", "instrumentStep",
+            "fader", "bank", "panStep", "instrumentStep", "createMarker", "previousMarker", "nextMarker",
         ],
         "midi": ["compose", "transform"], "notes": ["rebuild"], "project": ["checkpoint", "hide", "save"],
         "history": ["undo", "redo"],
-        "tracks": ["volume", "pan", "mute", "solo", "select", "stack"],
+        "tracks": [
+            "volume", "pan", "mute", "solo", "select", "stack", "protect", "power", "freeze", "arm", "monitor",
+        ],
         "regions": ["select", "move"], "batch": ["apply"],
         "transport": [
             "stop", "play", "tempo", "seek", "cycle", "countIn", "metronome", "panel", "range", "locators",
@@ -123,22 +127,59 @@ enum ControlMode {
 }
 
 /// Sample only Logic's own state. Do not inspect other apps' windows or users' input.
-struct VisibilitySample {
+final class VisibilitySample {
     let pid: pid_t, active: Bool, hidden: Bool
+    private var tokens = [NSObjectProtocol]()
+    private var activated = 0, unhidden = 0
+    private let lock = NSLock()
+    private func got(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+            app.processIdentifier == pid
+        else { return }
+        lock.lock()
+        if notification.name == NSWorkspace.didActivateApplicationNotification { activated += 1 }
+        if notification.name == NSWorkspace.didUnhideApplicationNotification { unhidden += 1 }
+        lock.unlock()
+    }
     init?() {
         guard let app = Session.running.first else { return nil }
         pid = app.processIdentifier
         active = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
         hidden = app.isHidden
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
+            tokens.append(
+                NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: nil) {
+                    [weak self] event in self?.got(event)
+                })
+        }
+    }
+    deinit { for token in tokens { NSWorkspace.shared.notificationCenter.removeObserver(token) } }
+    static func changed(
+        initialActive: Bool, afterActive: Bool, initialHidden: Bool, afterHidden: Bool, activations: Int, unhides: Int
+    ) -> Bool {
+        (!initialActive && (afterActive || activations > 0)) || (initialHidden && (!afterHidden || unhides > 0))
     }
     func annotate(_ result: inout Obj) {
-        guard let after = VisibilitySample(), after.pid == pid else { return }
+        // Native operations are short lived. Drain pending notifications before
+        // the bridge exits, without retaining information about any other app.
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.014))
+        guard let after = Session.running.first, after.processIdentifier == pid else { return }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+        lock.lock()
+        let count = activated
+        let shows = unhidden
+        lock.unlock()
         result["interaction"] =
             [
-                "mode": ControlMode.name, "frontBefore": active, "frontAfter": after.active,
-                "hiddenBefore": hidden, "hiddenAfter": after.hidden,
+                "mode": ControlMode.name, "frontBefore": active, "frontAfter": front,
+                "activations": count, "unhiddenEvents": shows,
+                "hiddenBefore": hidden, "hiddenAfter": after.isHidden,
             ] as Obj
-        if !ControlMode.interactive && ((!active && after.active) || (hidden && !after.hidden)) {
+        if !ControlMode.interactive
+            && Self.changed(
+                initialActive: active, afterActive: front, initialHidden: hidden, afterHidden: after.isHidden,
+                activations: count, unhides: shows)
+        {
             result["priorStatus"] = result["status"]
             result["status"] = "uncertain"
             result["code"] = "visibility_changed"

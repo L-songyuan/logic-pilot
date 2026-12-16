@@ -145,6 +145,8 @@ try {
       "logic_listen",
       "logic_reference",
       "logic_mix",
+      "logic_edit",
+      "logic_mapping",
     ])
       if (!tools.some((t) => t.name === key)) throw Error("Missing tool " + key);
     renameSync(building, out);

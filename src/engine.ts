@@ -1,3 +1,4 @@
+import { EditReceipts } from "./edits.ts";
 import { mix } from "./mix.ts";
 import { ListeningRoom } from "./listening.ts";
 import { Progress } from "./progress.ts";
@@ -12,6 +13,7 @@ export { native, failed, problem, type Outcome } from "./bridge.ts";
 
 export class Engine {
   readonly progress = new Progress();
+  private readonly edits = new EditReceipts();
   private readonly listening = new ListeningRoom();
   private queue = Promise.resolve();
   private waiting = 0;
@@ -49,6 +51,7 @@ export class Engine {
   }
   private async execute(name: string, a: Args, signal?: AbortSignal, guard = false): Promise<Outcome> {
     const op = name.slice(6);
+    if (op === "edit") return this.edits.run(a, signal, guard);
     if (op === "mix") return mix(a, signal);
     if (op === "listen") return this.listening.call(a, signal);
     if (op === "arrange") return arrange(a, signal);

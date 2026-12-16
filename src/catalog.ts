@@ -186,12 +186,15 @@ add(
 );
 add(
   "tracks",
-  "List rendered Logic track headers, create a track by kind, or target one track token. Volume value is dB. Pan is -64..63. Switches need enabled. Refresh tokens after structure/name changes. Stop before edits.",
+  "List rendered Logic track headers, create a track by kind, or target one track token. Volume value is dB. Pan is -64..63. Switches need enabled. Background protect, power, freeze, arm and monitor need expectedEnabled, expectedName, project, track and confirm, plus allowInput and allowSound to enable arm or monitor. Use logic_edit duplicateTrack to create from existing settings. Refresh tokens after structure/name changes. Stop before edits.",
   {
     project,
     track: str(64),
     expectedName: str(240),
     kind: choice("audio", "instrument", "midi", "dialog", "sessionPlayer"),
+    expectedEnabled: bool,
+    allowInput: bool,
+    allowSound: bool,
     name: str(120),
     value: num(-96, 63),
     enabled: bool,
@@ -238,8 +241,17 @@ add(
 );
 add(
   "history",
-  "Read the current undo/redo titles. In background require backgroundReady, session, a single-use 30 s ticket from list, expectedTitle, project, confirm and confirmLast for generic titles. Never auto-retry. Verify the affected property independently.",
-  { project, confirm, expectedTitle: str(512), session: str(80), ticket: str(72), confirmLast: bool },
+  "Read the current undo/redo titles. In background require backgroundReady, session, a single-use 30 s ticket from list, expectedTitle, project, confirm and confirmLast for generic titles. For native layout edits pass both expectedLayout and resultLayout from the edit receipt, swapped for redo. Never auto-retry. Verify the affected property independently.",
+  {
+    project,
+    confirm,
+    expectedTitle: str(512),
+    session: str(80),
+    ticket: str(72),
+    confirmLast: bool,
+    expectedLayout: str(80),
+    resultLayout: str(80),
+  },
   [],
   ["list", "undo", "redo"],
   ["list"],
@@ -645,7 +657,7 @@ add(
 );
 add(
   "surface",
-  "Optional two-way Mackie Control over dedicated CoreMIDI ports. Start only with consent, then pair both ports once in Logic. status reads the current session, strip bank and LEDs. compare checks these against exposed Logic controls and reports read-only savePreflight blockers. A selection hint never identifies a write target. sync sends only a connection query. First discovery may show Logic’s setup window. Writes require confirm, fresh session and active project token. Save requires a verified checkpoint and a named, modified project. Channels require unique full track and LCD labels, strip 1–8 and bank. panStep and instrumentStep rotate one already assigned encoder by signed 1–4 steps. Supply both LCD rows and expectedValue (signed pan or raw editor value). Instrument mode requires a verified editor slider. Never guess a bank or retry a sent command.",
+  "Optional two-way Mackie Control over dedicated CoreMIDI ports. Start only with consent, then pair both ports once in Logic. status reads the current session, strip bank and LEDs. compare checks these against exposed Logic controls and reports read-only savePreflight blockers. A selection hint never identifies a write target. sync sends only a connection query. First discovery may show Logic’s setup window. Writes require confirm, fresh session and active project token. Save requires a verified checkpoint and a named, modified project. Channels require unique full track and LCD labels, strip 1–8 and bank. panStep and instrumentStep rotate one already assigned encoder by signed 1–4 steps. Supply both LCD rows and expectedValue (signed pan or raw editor value). Instrument mode requires a verified editor slider. Use current bar and beat for createMarker, previousMarker or nextMarker. These require both Marker and Nudge modes off. Never guess a bank or retry a sent command.",
   {
     project,
     confirm,
@@ -653,6 +665,8 @@ add(
     bank: str(64),
     direction: choice("left", "right"),
     track: str(64),
+    bar: int(1, 9999),
+    beat: int(1, 64),
     expectedLabel: str(7),
     expectedDisplay: str(7),
     steps: int(-4, 4),
@@ -686,6 +700,9 @@ add(
     "fader",
     "panStep",
     "instrumentStep",
+    "previousMarker",
+    "nextMarker",
+    "createMarker",
     "bank",
   ],
   ["status", "compare"],
@@ -876,6 +893,57 @@ add(
   [],
   ["begin", "bind", "unbind", "update", "status", "check", "pause", "resume", "show", "hide", "finish"],
   ["status", "check"],
+);
+const editOperations = [
+  "split",
+  "duplicate",
+  "moveToPlayhead",
+  "trimStart",
+  "trimEnd",
+  "duplicateTrack",
+  "duplicateContents",
+  "nameFromTrack",
+  "captureMIDI",
+  "newInstrument",
+  "newAudio",
+];
+const routeIdentity = {
+  project,
+  operation: choice(...editOperations),
+  destination: str(80),
+  expectedTitle: str(230),
+  learned: bool,
+  confirm,
+};
+add(
+  "mapping",
+  "Named Logic controller assignments over the one Logic virtual input, channel 15 CC 102–112. catalog returns fixed routes. learn sends ONE pulse only to an explicitly prepared Key Command Assignments Learn row. No UI is opened. After the user verifies the assignment and exits Learn, use attest with learned, expectedTitle, project, destination, operation and confirm to bind the route for this project. It is user-declared, never inferred from a key binding.",
+  { ...routeIdentity, learning: bool },
+  [],
+  ["catalog", "learn", "attest"],
+  ["catalog"],
+);
+add(
+  "edit",
+  "Guarded, background-only native Tracks edits in one named, stopped, inactive Logic project. inspect checks exposed controls. Select the exact track and (for clip edits) the sole target region first. preview then apply with the same inputs, plan and confirm. Direct split requires the toolbar. moveToPlayhead, moveToBar, trimStart and trimEnd use the visible bar grid. Supply bar for absolute moves and trims. duplicateTrack creates a new empty track with copied settings. captureMIDI commits the existing Flashback buffer only with explicit captureExisting consent. A mapped route requires the matching user-declared assignment. For direct moves and edge trims, use restore with the project, receipt and confirm on the same connection. Avoid global undo for geometry. Re-read after one operation. Do not retry an unverified change.",
+  {
+    ...routeIdentity,
+    operation: choice(...editOperations, "moveToBar"),
+    receipt: str(80),
+    track: str(64),
+    expectedName: str(240),
+    region: str(64),
+    route: choice("direct", "assignment"),
+    binding: str(64),
+    plan: str(80),
+    bar: int(1, 9999),
+    allowSplit: bool,
+    captureExisting: bool,
+    instrumentConfirmed: bool,
+  },
+  ["project"],
+  ["inspect", "preview", "apply", "restore"],
+  ["inspect", "preview"],
 );
 const processing = {
   gainDb: num(-60, 18),
@@ -1113,6 +1181,79 @@ export function validate(name: string, a: Args): string | undefined {
       " " +
       JSON.stringify(fn.errors?.[0]?.params ?? {})
     );
+  if (name === "logic_mapping" && a.action !== "catalog") {
+    if (!a.project || !a.destination || !a.operation || !a.expectedTitle || !a.confirm)
+      return "Confirm an exact project, virtual input and command name.";
+    if (a.action === "learn" ? !a.learning : !a.learned)
+      return "Manually verify the Learn state or the resulting assignment before continuing.";
+  }
+  if (name === "logic_edit" && a.action === "restore") {
+    if (
+      !a.confirm ||
+      !a.receipt ||
+      Object.keys(a).some((k) => !["action", "receipt", "project", "confirm"].includes(k))
+    )
+      return "Use only the exact project, receipt and confirm.";
+  } else if (name === "logic_edit" && a.action !== "inspect") {
+    if (!a.project || !a.operation || !a.track || !a.expectedName)
+      return "Provide the exact project, selected track, expectedName and operation.";
+    const clip = [
+      "split",
+      "duplicate",
+      "moveToBar",
+      "moveToPlayhead",
+      "trimStart",
+      "trimEnd",
+      "nameFromTrack",
+    ].includes(String(a.operation));
+    if (clip !== !!a.region) return "Supply the selected region only for a clip operation.";
+    const cc = a.route === "assignment";
+    if (cc && (!a.learned || !a.binding || !a.destination || !a.expectedTitle))
+      return "Attest and identify this controller mapping before use.";
+    if (!cc && (a.binding || a.destination || a.learned || a.expectedTitle))
+      return "Specify route=assignment when providing a controller binding.";
+    if (
+      !cc &&
+      ["duplicate", "duplicateContents", "nameFromTrack", "newInstrument", "newAudio"].includes(
+        String(a.operation),
+      )
+    )
+      return "This operation needs a named Logic controller assignment.";
+    if (a.operation === "moveToBar" && cc) return "Absolute positions use only the direct route.";
+    if ((!cc && ["moveToBar", "trimStart", "trimEnd"].includes(String(a.operation))) !== (a.bar !== undefined))
+      return "Only moveToBar and direct trims require an absolute new bar.";
+    if (a.operation === "captureMIDI" && !a.captureExisting)
+      return "Confirm the intended existing Flashback performance first.";
+    if (a.action === "apply" && (!a.plan || !a.confirm || (a.operation === "split" && !a.allowSplit)))
+      return "Preview before applying the exact edit. Split needs allowSplit=true.";
+  }
+  if (name === "logic_history" && (a.expectedLayout !== undefined || a.resultLayout !== undefined)) {
+    if (
+      ![a.expectedLayout, a.resultLayout].every(
+        (v) => typeof v === "string" && /^layout_[a-f0-9]{32}$/.test(v),
+      ) ||
+      a.expectedLayout === a.resultLayout ||
+      a.action === "list"
+    )
+      return "Pass two distinct complete layout keys, for guarded background undo/redo only.";
+  }
+  if (
+    name === "logic_tracks" &&
+    process.env.LOGIC_PILOT_INTERACTIVE !== "1" &&
+    ["power", "protect", "freeze", "arm", "monitor"].includes(String(a.action))
+  ) {
+    if (
+      !a.project ||
+      !a.track ||
+      !a.expectedName ||
+      a.expectedEnabled === undefined ||
+      a.enabled === undefined ||
+      !a.confirm
+    )
+      return "Choose a switch and supply its exact observed state, identity and target.";
+    if (a.enabled && ["arm", "monitor"].includes(String(a.action)) && (!a.allowInput || !a.allowSound))
+      return "Explicit input and sound consent is required to enable record readiness or monitoring.";
+  }
   if (name === "logic_progress") {
     if (
       a.action === "bind" &&
@@ -1282,6 +1423,8 @@ export function validate(name: string, a: Args): string | undefined {
       return "A relative step requires both display rows and the expected current value.";
     if (a.action === "instrumentStep" && (!a.ref || !a.window || !a.plugin || !a.stripName))
       return "Identify the current instrument editor and the exposed slider.";
+    if (["previousMarker", "nextMarker", "createMarker"].includes(String(a.action)) && (!a.bar || !a.beat))
+      return "Choose the current bar and beat for marker actions.";
     if (a.action === "bank" && (!a.bank || !a.direction))
       return "Choose left or right and use the latest bank token.";
     if (a.action === "fader" && (a.raw === undefined || a.expectedRaw === undefined))

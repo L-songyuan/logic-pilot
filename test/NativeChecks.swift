@@ -28,7 +28,121 @@ struct NativeChecks {
             exit(1)
         }
     }
+    static func edits() throws {
+        typealias Clip = EditLayout.Clip
+        typealias Lane = EditLayout.Lane
+        func c(_ start: Int, _ end: Int, _ name: String = "Test") -> Clip {
+            .init(name: name, kind: "midi", start: start, end: end, bounds: "\(start),\(end)")
+        }
+        func scene(_ entries: [Clip]) -> EditLayout {
+            EditLayout(
+                lanes: [Lane(name: "Bass", clips: entries), Lane(name: "Second", clips: [c(0, 2, "Other")])], meter: 4
+            )
+        }
+        let main = scene([c(0, 8), c(18, 20)])
+        try check("whole-beat units", EditLayout.unit(["bar": 3, "beat": 2], meter: 4) == 9)
+        try check("tick is never rounded", EditLayout.unit(["bar": 9, "beat": 1, "tick": 35], meter: 4) == nil)
+        try check(
+            "reject inconsistent division", EditLayout.unit(["bar": 2, "beat": 1, "division": 3], meter: 4) == nil)
+        try check("no invented timebase", EditLayout.beats("6/8") == 0)
+        try check("meter identity", EditLayout.beats("3/4") == 3)
+        try check("session layout fingerprint repeatable", main.key == scene([c(0, 8), c(18, 20)]).key)
+        for (op, expected) in [
+            ("split", [c(0, 4), c(4, 8)]), ("trimStart", [c(4, 8)]),
+            ("trimEnd", [c(0, 4)]), ("duplicate", [c(0, 8), c(8, 16)]), ("moveToPlayhead", [c(4, 12)]),
+            ("nameFromTrack", [c(0, 8, "Bass")]),
+        ] {
+            let wanted = try main.predict(op, lane: 0, index: 0, at: 4)
+            let final = scene(expected + [c(18, 20)])
+            try check(
+                "exclusive layout proof " + op,
+                main.proof(final, op: op, lane: 0, index: 0, expected: wanted, selectedLane: 0) != nil)
+            try check(
+                "reject unchanged " + op,
+                main.proof(main, op: op, lane: 0, index: 0, expected: wanted, selectedLane: 0) == nil)
+            var other = final
+            other.lanes[1].clips = []
+            try check(
+                "surprise change outside target " + op,
+                main.proof(other, op: op, lane: 0, index: 0, expected: wanted, selectedLane: 0) == nil)
+            var extra = final
+            extra.lanes[0].clips.append(c(24, 26))
+            try check(
+                "surprise change within lane " + op,
+                main.proof(extra, op: op, lane: 0, index: 0, expected: wanted, selectedLane: 0) == nil)
+        }
+        var captured = main
+        captured.lanes[0].clips.append(c(33, 35))
+        try check(
+            "flashback creates a MIDI region",
+            main.proof(captured, op: "captureMIDI", lane: 0, index: -1, expected: [], selectedLane: 0)?.flag(
+                "notesVerified") == false)
+        captured.lanes[0].clips.append(c(36, 40))
+        try check(
+            "flashback refuses extra takes",
+            main.proof(captured, op: "captureMIDI", lane: 0, index: -1, expected: [], selectedLane: 0) == nil)
+        var duplicate = main
+        duplicate.lanes.insert(.init(name: "Bass", clips: []), at: 1)
+        try check(
+            "one copied track",
+            main.proof(duplicate, op: "duplicateTrack", lane: 0, index: -1, expected: [], selectedLane: 1) != nil)
+        try check(
+            "no assumed choice",
+            main.proof(duplicate, op: "duplicateTrack", lane: 0, index: -1, expected: [], selectedLane: 0) == nil)
+        try check(
+            "no assumed content",
+            main.proof(duplicate, op: "duplicateContents", lane: 0, index: -1, expected: [], selectedLane: 1) == nil)
+        try fails("edit_overlap") { _ = try main.predict("moveToPlayhead", lane: 0, index: 0, at: 14) }
+        try fails("edit_overlap") {
+            _ = try scene([c(0, 8), c(12, 20)]).predict("duplicate", lane: 0, index: 0, at: 4)
+        }
+        try fails("edit_position") { _ = try main.predict("moveToPlayhead", lane: 0, index: 0, at: 0) }
+        for cut in [-1, 0, 8, 23] {
+            try fails("edit_boundary") { _ = try main.predict("split", lane: 0, index: 0, at: cut) }
+        }
+        let assigned = EditBinding.all
+        try check("unique assignments", Set(assigned.map(\.cc)).count == assigned.count)
+        try check("unique operations", Set(assigned.map(\.operation)).count == assigned.count)
+        for cmd in assigned {
+            try check(
+                "fixed CC " + cmd.operation, cmd.message == [0xbe, cmd.cc, 127] && (102...112).contains(cmd.cc))
+            try check("no fuzzy action " + cmd.operation, cmd.recognizes(cmd.zh) && !cmd.recognizes(cmd.zh + "?"))
+        }
+        try fails("edit_operation") { _ = try EditBinding.find("open") }
+        for key in BackgroundSwitch.names {
+            var request: Obj = [
+                "project": "p", "track": "t", "expectedName": "X", "enabled": true, "expectedEnabled": false,
+                "action": key,
+            ]
+            try fails("switch_intent") { _ = try BackgroundSwitch.validate(request) }
+            request["confirm"] = true
+            if key == "monitor" || key == "arm" {
+                try fails("switch_input") { _ = try BackgroundSwitch.validate(request) }
+                request["allowInput"] = true
+                try fails("switch_input") { _ = try BackgroundSwitch.validate(request) }
+                request["allowSound"] = true
+            }
+            let value = try BackgroundSwitch.validate(request)
+            try check("armed switch review " + key, value == key)
+        }
+    }
     static func run() throws {
+        try edits()
+        try check(
+            "transient foreground change",
+            VisibilitySample.changed(
+                initialActive: false, afterActive: false, initialHidden: false, afterHidden: false, activations: 1,
+                unhides: 0))
+        try check(
+            "transient unhide",
+            VisibilitySample.changed(
+                initialActive: false, afterActive: false, initialHidden: true, afterHidden: true, activations: 0,
+                unhides: 1))
+        try check(
+            "idle application",
+            !VisibilitySample.changed(
+                initialActive: false, afterActive: false, initialHidden: false, afterHidden: false, activations: 0,
+                unhides: 0))
         try check("localized track status does not change identity", trackIdentity("轨道 3“贝斯”，静音") == "轨道 3“贝斯”")
         try check(
             "quoted inner punctuation is preserved", trackIdentity("Track 20 “A, B”, solo") == "Track 20 “A, B”")

@@ -86,6 +86,8 @@ try {
     "logic_listen",
     "logic_reference",
     "logic_mix",
+    "logic_edit",
+    "logic_mapping",
   ]) {
     assert.ok(names.includes(required), "Missing tool " + required);
   }

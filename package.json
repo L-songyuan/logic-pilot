@@ -1,6 +1,6 @@
 {
   "name": "logic-pilot-mcp",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "Local MCP control for Logic Pro",
   "type": "module",
   "private": true,

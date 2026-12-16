@@ -20,6 +20,12 @@ description: 需要在这台 Mac 上实际读取或控制 Logic Pro 时使用。
 - 离线改编用 `logic_arrange inspect` 检查源版本、固定 BPM 和片段 ID，preview 后在新目录 commit。Parts.mid 按音符和宏曲线重建。用 `logic_automation inspect/compare` 比较文件的音量、声像关键帧。不得声称已改写 Logic 自动化。
 - `logic_curve` 仅在已识别且支持 curveAPI 的 Pilot Bridge 上使用。先 read，再按用户意图用准确原值、Bridge ID 和 revision 预览并应用。临时曲线可用空数组预览并清除，不能当作持久轨道自动化。后台不自动播放验证。旋钮微调仅限明确的 PN、IN 层且两行显示与控件对应。映射过渡 targetRamp 要求已学习的独立目标和发声授权。发出后先核对，不自动重试。
 
+## 原生工程编辑
+
+- 在不激活 Logic 的前提下用 `logic_edit inspect` 查看可用性。确认选中轨道和片段后预览，携带 plan 只执行一次。移动和左右裁剪优先用位置或边界，恢复用原连接的 receipt。不要假设几何变化对应一次全局撤销。结构编辑需要撤销时先核对 `logic_history list` 和 historyGuard，不确定就停止。
+- 按现有设置建空轨用 duplicateTrack。可见按钮不保证响应，拆分优先走已确认映射。仅在明确授权且学习窗口已准备好时用 `logic_mapping learn`，确认实际分配后才 attest。不得猜测 MIDI 映射。闪回采集可能包含其他演奏，需用户明确指定，不自动发音、取样或录音。
+- 先核对轨道开关的原值。录音准备或监听需要明确授权。独奏时静音灯会闪动，避免切换静音。检查返回的 interaction 是否观察到前台或隐藏状态改变，出现异常暂停。
+
 ## 识别与保护
 
 - 根据用户要求选择只读或编辑。离线 MIDI、音频和音色搜索无需启动 Logic。实时检查从 `logic_doctor` 和 `logic_state` 开始。只读要求下不激活、切换窗口、打开面板或刷新命令目录。
