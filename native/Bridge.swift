@@ -8,6 +8,7 @@ struct LogicBridge {
         let a = input["args"] as? Obj ?? [:]
         try ControlMode.policy(operation, a)
         try ControlMode.checkCooperation()
+        if operation == "template" { return try TemplatePackage.handle(a) }
         if operation == "mode" { return ControlMode.status() }
         if operation == "mapping" && a.str("action") == "catalog" { return EditBinding.catalog(a) }
         if operation == "progress" { return try PilotUnits.display(a) }
@@ -69,6 +70,7 @@ struct LogicBridge {
         defer { lock.release() }
         let s = try Session()
         switch operation {
+        case "notes": return try s.syncNotes(a)
         case "edit": return try s.edit(a)
         case "mapping": return try s.mapping(a)
         case "sync": return try s.importTimeline(a)
@@ -133,7 +135,7 @@ struct LogicBridge {
             if !ControlMode.interactive
                 && [
                     "transport", "tracks", "regions", "batch", "mixer", "events", "ui", "project", "plugins",
-                    "edit", "mapping", "live_midi", "surface", "au", "curve", "midi_fx", "synth", "history",
+                    "notes", "edit", "mapping", "live_midi", "surface", "au", "curve", "midi_fx", "synth", "history",
                 ].contains(o.str("op"))
             {
                 let args = o["args"] as? Obj ?? [:]

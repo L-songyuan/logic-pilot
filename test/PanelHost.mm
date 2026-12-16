@@ -129,12 +129,12 @@ int main(int argc, char **argv) {
         if (remote)
             component = AudioComponentFindNext(nullptr, &desc);
         else {
-            void *lib =
-                dlopen("dist/Logic Pilot Bridge.component/Contents/MacOS/PilotBridge", RTLD_NOW | RTLD_LOCAL);
+            void *lib = dlopen("dist/Logic Pilot Bridge.component/Contents/MacOS/PilotBridge",
+                               RTLD_NOW | RTLD_LOCAL);
             require(lib != nullptr, "load local AU");
             auto entry = (AudioComponentFactoryFunction)dlsym(lib, "PilotBridgeFactory");
             require(entry, "AU factory");
-            component = AudioComponentRegister(&desc, CFSTR("Logic Pilot: Pilot Bridge"), 0x20500, entry);
+            component = AudioComponentRegister(&desc, CFSTR("Logic Pilot: Pilot Bridge"), 0x20700, entry);
         }
         require(component, "component");
         AVAudioUnit *node = remote ? remoteUnit(desc) : nil;
@@ -223,15 +223,26 @@ int main(int argc, char **argv) {
                     require(view.frame.size.width == 590 && view.frame.size.height == 344,
                             "Remote view size");
                 } else {
-                    require(view != nil && view.subviews.count == 4 && view.frame.size.width == 590,
-                            "four controls");
-                    for (NSView *child in view.subviews)
-                        require([child isKindOfClass:NSSlider.class], "native AU control");
-                    if (!strncmp(line, "draw", 4)) {
+                    require(view != nil && view.subviews.count == 5 && view.frame.size.width == 590,
+                            "native controls");
+                    NSSegmentedControl *tabs = nil;
+                    int sliders = 0;
+                    for (NSView *child in view.subviews) {
+                        if ([child isKindOfClass:NSSlider.class])
+                            sliders++;
+                        if ([child isKindOfClass:NSSegmentedControl.class])
+                            tabs = (NSSegmentedControl *)child;
+                    }
+                    require(sliders == 4 && tabs.segmentCount == 2, "four sliders and activity page");
+                    const bool activity = !strncmp(line, "history", 7);
+                    if (!strncmp(line, "draw", 4) || activity) {
+                        tabs.selectedSegment = activity ? 1 : 0;
+                        [tabs sendAction:tabs.action to:tabs.target];
                         NSBitmapImageRep *bmp = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
                         [view cacheDisplayInRect:view.bounds toBitmapImageRep:bmp];
                         NSData *png = [bmp representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-                        require([png writeToFile:@".build/editor.png" atomically:YES], "offscreen image");
+                        NSString *name = activity ? @".build/editor-activity.png" : @".build/editor.png";
+                        require([png writeToFile:name atomically:YES], "offscreen image");
                     }
                 }
                 NSData *payload = [[NSData alloc] initWithBase64EncodedString:@(a.message) options:0];

@@ -152,7 +152,7 @@ class PilotBridge final : public ausdk::AUEffectBase {
           << "\",\"pid\":" << getpid();
         o << ",\"sampleAPI\":1,\"sampling\":" << (audition.active() ? "true" : "false");
         o << ",\"curveAPI\":1,\"curveMask\":" << moving.load();
-        o << ",\"progressUI\":true,\"progressRevision\":" << displayRevision.load()
+        o << ",\"progressUI\":true,\"activityUI\":true,\"progressRevision\":" << displayRevision.load()
           << ",\"editorReadRevision\":" << editorRead.load();
         o << ",\"bypass\":" << (bypass.load() ? "true" : "false") << ",\"parameters\":{";
         for (unsigned i = 0; i < std::size(params); ++i) {

@@ -107,7 +107,7 @@ struct Engine {
                     reinterpret_cast<AudioComponentFactoryFunction>(dlsym(module, "PilotBridgeFactory"));
                 require(factory != nullptr, "Built AU entry");
                 AudioComponentDescription d{'aufx', 'Plb2', 'LPil', 0, 0};
-                return AudioComponentRegister(&d, CFSTR("Logic Pilot: Pilot Bridge"), 0x20500, factory);
+                return AudioComponentRegister(&d, CFSTR("Logic Pilot: Pilot Bridge"), 0x20700, factory);
             }();
             component = local;
         }

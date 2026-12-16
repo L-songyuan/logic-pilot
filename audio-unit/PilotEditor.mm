@@ -52,6 +52,7 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
 @implementation LPPilotChannelView {
     AudioUnit _unit;
     NSSlider *_controls[4];
+    NSSegmentedControl *_tabs;
     NSTimer *_clock;
     uint32_t _revision;
     NSDictionary *_task;
@@ -67,6 +68,16 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     _task = @{};
     _revision = UINT32_MAX;
     self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    _tabs = [NSSegmentedControl segmentedControlWithLabels:@[ @"进度", @"记录" ]
+                                              trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                    target:self
+                                                    action:@selector(togglePage:)];
+    _tabs.frame = NSMakeRect(174, 11, 114, 24);
+    _tabs.segmentStyle = NSSegmentStyleRounded;
+    _tabs.controlSize = NSControlSizeSmall;
+    _tabs.selectedSegment = 0;
+    _tabs.accessibilityLabel = @"任务显示";
+    [self addSubview:_tabs];
     NSArray *keys = @[ @"Trim", @"Balance", @"Stereo Width", @"Bridge ID" ];
     for (int i = 0; i < 4; i++) {
         NSSlider *control = [NSSlider sliderWithValue:i == 2 ? 100 : 0
@@ -129,7 +140,8 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     if (ok && _revision != frame.revision) {
         _revision = frame.revision;
         const size_t n = strnlen(frame.message, sizeof(frame.message));
-        NSData *body = [[NSData alloc] initWithBase64EncodedData:[NSData dataWithBytes:frame.message length:n]
+        NSData *body = [[NSData alloc] initWithBase64EncodedData:[NSData dataWithBytes:frame.message
+                                                                                length:n]
                                                          options:0];
         id parsed = body.length ? [NSJSONSerialization JSONObjectWithData:body options:0 error:nil] : nil;
         _task = [parsed isKindOfClass:[NSDictionary class]] ? parsed : @{};
@@ -153,6 +165,49 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     }
     self.needsDisplay = YES;
 }
+- (void)togglePage:(NSSegmentedControl *)sender {
+    (void)sender;
+    self.needsDisplay = YES;
+}
+- (void)drawActivity {
+    id raw = _task[@"recent"];
+    NSArray *events = [raw isKindOfClass:NSArray.class] ? raw : @[];
+    if (!events.count) {
+        label(@"暂无操作记录", NSMakeRect(35, 92, 415, 24), 15, fg, NSFontWeightMedium);
+        label(@"绑定任务后，这里显示最近的操作和核对结果。", NSMakeRect(35, 119, 503, 20), 12, sub);
+        return;
+    }
+    NSISO8601DateFormatter *iso = [NSISO8601DateFormatter new];
+    iso.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
+    NSDateFormatter *fmt = [NSDateFormatter new];
+    fmt.dateFormat = @"HH:mm:ss";
+    for (NSUInteger i = 0; i < std::min<NSUInteger>(events.count, 4); ++i) {
+        NSDictionary *item = events[events.count - i - 1];
+        if (![item isKindOfClass:NSDictionary.class])
+            continue;
+        NSString *status = text(item, @"result");
+        bool verified = [status isEqualToString:@"verified"],
+             observed = [status isEqualToString:@"observed"];
+        bool milestone = [status isEqualToString:@"milestone"],
+             refused = [status isEqualToString:@"refused"];
+        const unsigned color = verified ? green : observed ? blue : milestone ? 0xb8c6d9 : amber;
+        NSString *name = verified    ? @"已核对"
+                         : observed  ? @"已读取"
+                         : milestone ? @"进度"
+                         : refused   ? @"未执行"
+                                     : @"待复查";
+        NSDate *time = [iso dateFromString:text(item, @"at")];
+        const int y = 70 + 24 * int(i);
+        if (i)
+            box(NSMakeRect(34, y - 3, 520, 1), 0, 0x30353a);
+        box(NSMakeRect(35, y + 5, 6, 6), 3, color);
+        label(name, NSMakeRect(50, y, 55, 18), 11, color, NSFontWeightMedium);
+        label(text(item, @"action"), NSMakeRect(114, y, 350, 19), 12, fg, NSFontWeightMedium);
+        if (time)
+            label([fmt stringFromDate:time], NSMakeRect(465, y, 88, 18), 11, sub, NSFontWeightRegular, true,
+                  true);
+    }
+}
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
     box(self.bounds, 0, 0x202228);
@@ -171,12 +226,12 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     }
     label(@"Pilot Bridge", NSMakeRect(58, 12, 182, 26), 17, fg, NSFontWeightSemibold);
     label([NSString stringWithFormat:@"ID   %03d", int(std::round(_controls[3].floatValue))],
-          NSMakeRect(270, 15, 84, 19), 12, sub, NSFontWeightMedium, false, true);
+          NSMakeRect(301, 15, 62, 19), 12, sub, NSFontWeightMedium, false, true);
     if (_audition) {
         box(NSMakeRect(362, 11, 111, 24), 12, 0x492d2d);
         box(NSMakeRect(373, 20, 6, 6), 3, 0xff8880);
-        label([NSString stringWithFormat:@"试听取样  %u%%", _audition-1],
-              NSMakeRect(385, 15, 88, 19), 11, 0xffb4af, NSFontWeightMedium, false, true);
+        label([NSString stringWithFormat:@"试听取样  %u%%", _audition - 1], NSMakeRect(385, 15, 88, 19), 11,
+              0xffb4af, NSFontWeightMedium, false, true);
     }
     NSString *status = !has      ? @"等待连接"
                        : paused  ? @"写入暂停"
@@ -188,40 +243,45 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     label(status, NSMakeRect(505, 15, 61, 19), 11, has ? accent : sub, NSFontWeightMedium);
     box(NSMakeRect(18, 62, 554, 108), 7, 0x121519);
     box(NSMakeRect(19, 63, 552, 106), 6, 0x191e24);
-    label(has ? text(_task, @"title") : @"制作进度", NSMakeRect(34, 75, 400, 26), 18, fg,
-          NSFontWeightSemibold);
-    label(has ? [NSString stringWithFormat:@"%d  /  %d", count, total] : @"—", NSMakeRect(431, 75, 122, 24),
-          17, accent, NSFontWeightMedium, true, true);
-    box(NSMakeRect(35, 107, 518, 7), 3, 0x090d11);
-    if (count)
-        box(NSMakeRect(35, 107, 518. * count / total, 7), 3, accent);
-    NSString *msg = working ? text(_task, @"running") : text(_task, @"note");
-    if (!has)
-        msg = @"在 Logic Pilot 中选择此实例，连接进度显示。";
-    else if (paused)
-        msg = @"已暂停写入，请先核对工程状态。";
-    else if (!msg.length)
-        msg = done ? @"本次任务已结束。" : @"等待下一步";
-    label(msg, NSMakeRect(35, 124, 510, 20), 13, fg, NSFontWeightMedium);
-    NSDictionary *states = @{
-        @"staged" : @"分轨已就绪 · 待导入",
-        @"visible" : @"已核对工程中的轨道和片段",
-        @"offline" : @"离线制作 · 未导入工程",
-        @"pending" : @"等待核对工程"
-    };
-    NSString *state = has ? (states[text(_task, @"evidence")] ?: @"") : @"未绑定任务";
-    label(state, NSMakeRect(35, 144, 356, 17), 11, sub);
-    NSDate *date = nil;
-    if (has) {
-        NSISO8601DateFormatter *f = [NSISO8601DateFormatter new];
-        f.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
-        date = [f dateFromString:text(_task, @"updated")];
-    }
-    if (date) {
-        NSDateFormatter *fmt = [NSDateFormatter new];
-        fmt.dateFormat = @"HH:mm:ss";
-        label([fmt stringFromDate:date], NSMakeRect(437, 144, 116, 17), 11, sub, NSFontWeightRegular, true,
-              true);
+    if (_tabs.selectedSegment == 1) {
+        [self drawActivity];
+    } else {
+        label(has ? text(_task, @"title") : @"制作进度", NSMakeRect(34, 75, 400, 26), 18, fg,
+              NSFontWeightSemibold);
+        label(has ? [NSString stringWithFormat:@"%d  /  %d", count, total] : @"—",
+              NSMakeRect(431, 75, 122, 24), 17, accent, NSFontWeightMedium, true, true);
+        box(NSMakeRect(35, 107, 518, 7), 3, 0x090d11);
+        if (count)
+            box(NSMakeRect(35, 107, 518. * count / total, 7), 3, accent);
+        NSString *msg = working ? text(_task, @"running") : text(_task, @"note");
+        if (!has)
+            msg = @"在 Logic Pilot 中选择此实例，连接进度显示。";
+        else if (paused)
+            msg = @"已暂停写入，请先核对工程状态。";
+        else if (!msg.length)
+            msg = done ? @"本次任务已结束。" : @"等待下一步";
+        label(msg, NSMakeRect(35, 124, 510, 20), 13, fg, NSFontWeightMedium);
+        NSDictionary *states = @{
+            @"staged" : @"分轨已就绪 · 待导入",
+            @"visible" : @"已核对工程中的轨道和片段",
+            @"offline" : @"离线制作 · 未导入工程",
+            @"pending" : @"等待核对工程"
+        };
+        NSString *state = has ? (states[text(_task, @"evidence")] ?: @"") : @"未绑定任务";
+        label(state, NSMakeRect(35, 144, 356, 17), 11, sub);
+        NSDate *date = nil;
+        if (has) {
+            NSISO8601DateFormatter *f = [NSISO8601DateFormatter new];
+            f.formatOptions =
+                NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
+            date = [f dateFromString:text(_task, @"updated")];
+        }
+        if (date) {
+            NSDateFormatter *fmt = [NSDateFormatter new];
+            fmt.dateFormat = @"HH:mm:ss";
+            label([fmt stringFromDate:date], NSMakeRect(437, 144, 116, 17), 11, sub, NSFontWeightRegular,
+                  true, true);
+        }
     }
     label(@"输出电平", NSMakeRect(21, 186, 86, 19), 12, fg, NSFontWeightMedium);
     label(_bypassed     ? @"旁通"
@@ -257,8 +317,8 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
         NSString *s = i == 0   ? [NSString stringWithFormat:@"%+.1f dB", v]
                       : i == 3 ? [NSString stringWithFormat:@"%03d", int(std::round(v))]
                                : [NSString stringWithFormat:@"%.0f %%", v];
-        label(s, NSMakeRect(x, 273, 126, 21), 15, follows ? amber : (i == 3 ? fg : blue), NSFontWeightMedium,
-              false, true);
+        label(s, NSMakeRect(x, 273, 126, 21), 15, follows ? amber : (i == 3 ? fg : blue),
+              NSFontWeightMedium, false, true);
         if (i < 3)
             box(NSMakeRect(x + 130, 255, 1, 63), 0, 0x404148);
     }

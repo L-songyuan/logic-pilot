@@ -128,6 +128,29 @@ struct NativeChecks {
     }
     static func run() throws {
         try edits()
+        let row: Obj = [
+            "event": "e1", "Status": "Note", "pitch": 60, "velocity": 93, "Position": [1, 1, 1, 1],
+            "Length": [0, 1, 0, 0], "ChRaw": 1,
+        ]
+        let change = try NoteRevision.Edit(["row": 1, "field": "velocity", "expected": 93, "value": 102])
+        var next = row
+        next["velocity"] = 102
+        next["event"] = "e2"
+        try NoteRevision.verify([row], [next], edit: change)
+        try check("single field note delta", change.row == 0 && change.value == 102)
+        try fails("revision_event") {
+            _ = try NoteRevision.Edit(["row": 1, "field": "pitch", "expected": 60, "value": 60])
+        }
+        try fails("revision_event") {
+            _ = try NoteRevision.Edit(["row": 1, "field": "velocity", "expected": 68, "value": 0])
+        }
+        try fails("revision_value") { try NoteRevision.verify([row], [row], edit: change) }
+        try fails("revision_changed") { try NoteRevision.verify([row, row], [next, next], edit: change) }
+        for field in ["Length", "Position", "ChRaw", "pitch", "Status"] {
+            var drift = next
+            drift[field] = nil
+            try fails("revision_identity") { try NoteRevision.verify([row], [drift], edit: change) }
+        }
         try check(
             "transient foreground change",
             VisibilitySample.changed(

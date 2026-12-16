@@ -30,10 +30,13 @@ try {
   );
   assert.equal(live.length, 2);
   const main = live.find((x) => x.parameters.tag === 917);
-  assert.ok(main.progressUI);
+  assert.ok(main.progressUI && main.activityUI);
   assert.ok(remote ? main.pid !== host.pid : main.pid === host.pid);
   const call = (action, rest = {}) => first.call("progress", { action, ...rest });
-  await call("begin", { title: "玻璃海 · 五轨编曲", total: 5, note: "准备分轨" });
+  await call("begin", { title: "工程同步 · 校验版本", total: 5, note: "准备核对" });
+  await call("update", { done: 1, note: "核对工程与轨道身份" });
+  await first.call("mapping", { action: "catalog" });
+  await call("update", { done: 2, note: "核对目标片段范围" });
   const bind = { instance: main.instance, expectedTag: 917, confirm: true };
   const bad = await call("bind", { ...bind, expectedTag: 918 });
   assert.equal(bad.code, "au_tag_changed");
@@ -60,16 +63,22 @@ try {
   await second.call("progress", { action: "begin", total: 1, title: "Other job" });
   const busy = await second.call("progress", { action: "bind", ...bind });
   assert.equal(busy.code, "progress_busy");
-  const changed = await call("update", { done: 3, note: "已整理合成贝斯，正在核对拨弦与主音" });
+  const changed = await call("update", { done: 3, note: "已完成声像核对，保留手动调整" });
   assert.equal(changed.displayResult.status, "verified");
   const data = await editor("draw", 2);
   const status = await call("status");
   assert.equal(status.editor.upToDate, true);
+  assert.equal(status.editor.activityUI, true);
   if (!remote) {
     assert.ok(data.left > 0.34 && data.right < 0.24 && data.other === 0);
     assert.equal(data.progress.done, 3);
     assert.equal(data.progress.total, 5);
-    assert.equal(data.progress.title, "玻璃海 · 五轨编曲");
+    assert.equal(data.progress.title, "工程同步 · 校验版本");
+    assert.equal(data.progress.recent.length, 4);
+    assert.equal(data.progress.recent[1].result, "observed");
+    assert.equal(data.progress.recent[1].action, "控制器映射 · 读取命令目录");
+    assert.equal(data.progress.recent[3].result, "milestone");
+    await editor("history", 2);
     assert.equal(data.revision, 2);
     assert.equal(data.progress.project, undefined);
   }

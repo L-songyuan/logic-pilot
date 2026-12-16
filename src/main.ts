@@ -26,6 +26,7 @@ const instructions = [
   "Use logic_surface status or compare before MCU writes. Start ports only with consent. Never target by position alone or auto-save. logic_au and logic_midi_fx only address loaded Pilot Bridge and Pilot MIDI instances across local hosts. Confirm intended instance before writing.",
   "Prefer direct semantic operations. Menus, gestures and dialogs can be interactive-only. Read effects back. verified is limited to the evidence stated. observed is a read. unverified or uncertain means stop and inspect, never blindly retry. Ask before recording or destructive operations unless authorized.",
   "Use logic_progress begin on a persistent session to cooperate. Never resume a paused job without checking human edits and intent. Prefer an explicitly selected Pilot Bridge instance for progress. Show the separate panel only when requested. logic_sync staging does not import into the DAW. Verify visible region matches after import.",
+  "Use logic_workspace status and check before resuming work in an existing project. Never replay a pending write. Require a fresh plan and review any manual conflicts or selection changes. Only link exact targets. logic_template preserves a supplied, saved project's setup. A profile alone does not load instruments or effects.",
   "For native edits use logic_edit inspect then preview one selected target. Confirm and read the exact result. Direct moves/trims can be restored by a same-connection receipt. Do not assume that a global undo corresponds to the last geometry change. Never guess an assignment or capture unrequested buffered MIDI.",
   "Use logic_reference for file measurements and logic_mix for offline timeline renders. Return media only for authorized excerpts. logic_listen sends separate ordered audio blocks when requested. If audio is unavailable, say so. Do not substitute meters for listening, or describe an offline render as a project change.",
   "Only use logic_sample sample for a particular excerpt the user specifically wants returned to the model. Check the selected host, ID and routing. Never start playback, take another excerpt or sample other channels without that intent.",
@@ -58,6 +59,10 @@ const prompts: Record<string, [string, string]> = {
   inspect_session: [
     "只读检查当前工程",
     "只读检查 Logic 健康状态、工程路径、临时工程标志、走带、轨道、片段、已打开的混音器和插件。不要激活应用或做任何写入。用中文按观察值和未知项分别总结。",
+  ],
+  resume_project: [
+    "接续 Logic 工程",
+    "先只读检查 Logic 和指定工作目录，用 logic_workspace status、check 核对工程身份、进度、人工修改和中断。说明哪些步骤需要复核，不自动接管或重放操作，不激活 Logic。",
   ],
   blind_listen: [
     "等响度盲听并核对两个混音版本",

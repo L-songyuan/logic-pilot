@@ -2,7 +2,7 @@ import type { Args } from "./catalog.ts";
 import { native, problem, type Outcome } from "./bridge.ts";
 import { midi, readSource, summarize } from "./midi.ts";
 
-type EventData = {
+export type EventData = {
   Status: string;
   Position: number[];
   Length: number[] | string;
@@ -13,7 +13,7 @@ type EventData = {
   velocity?: number;
   row: number;
 };
-type LiveNote = { pitch: number; velocity: number; channel: number; start: number; duration: number };
+export type LiveNote = { pitch: number; velocity: number; channel: number; start: number; duration: number };
 type LiveCC = { controller: number; channel: number; value: number; beat: number };
 type Program = { channel: number; value: number; beat: number };
 export type Context = { originBar: number; meter: string; division: number; bpm: number };

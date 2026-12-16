@@ -20,6 +20,13 @@ description: 需要在这台 Mac 上实际读取或控制 Logic Pro 时使用。
 - 离线改编用 `logic_arrange inspect` 检查源版本、固定 BPM 和片段 ID，preview 后在新目录 commit。Parts.mid 按音符和宏曲线重建。用 `logic_automation inspect/compare` 比较文件的音量、声像关键帧。不得声称已改写 Logic 自动化。
 - `logic_curve` 仅在已识别且支持 curveAPI 的 Pilot Bridge 上使用。先 read，再按用户意图用准确原值、Bridge ID 和 revision 预览并应用。临时曲线可用空数组预览并清除，不能当作持久轨道自动化。后台不自动播放验证。旋钮微调仅限明确的 PN、IN 层且两行显示与控件对应。映射过渡 targetRamp 要求已学习的独立目标和发声授权。发出后先核对，不自动重试。
 
+## 跨会话工作
+
+- 复用已保存的配置优先用 `logic_template`。blueprint 只是配置建议。capture 与 instantiate 都要先预览，在独立目录核验。副本不会自动打开。未核实时不得推断载入音源、发送或授权成功。
+- 使用 `logic_workspace` 管理已有工程。先 status、check。新目录从当前轨道与片段引用建立 links，若有已导入的音频时间线，suggest 仅提供候选关联。跨会话用 attach 恢复进度，重新核对实例再绑定插件。update 只记录实际完成的里程碑。工作目录、插件显示、Logic 内存和磁盘保存分别报告。
+- 增量编辑必须预览实际差异。遇到人工修改默认保留，核实后才可 keepManual 跳过冲突。只有获准改变选区时才可 selectTargets。确认后 apply，恢复前 previewRestore。重命名后先 previewLinks，再用 relink 替换完整关联。中断后检查 recovery 并核对现场，未获得确认不得直接重放或接纳未知状态。
+- MIDI 版本同步用 `logic_notes previewSync`。仅对已明确对应且 MIDI 输出已关闭的事件列表，确认基准、目标、轨道、片段和时间网格后，才可 applySync。不可补开编辑器或自动改写其他音符。出现 partial 或未验证时停止，报告已完成的字段和未核对项。
+
 ## 原生工程编辑
 
 - 在不激活 Logic 的前提下用 `logic_edit inspect` 查看可用性。确认选中轨道和片段后预览，携带 plan 只执行一次。移动和左右裁剪优先用位置或边界，恢复用原连接的 receipt。不要假设几何变化对应一次全局撤销。结构编辑需要撤销时先核对 `logic_history list` 和 historyGuard，不确定就停止。

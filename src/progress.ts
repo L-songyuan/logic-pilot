@@ -16,6 +16,8 @@ type Stamp = {
 };
 type Log = { at: string; action: string; result: string };
 const labels: Record<string, string> = {
+  workspace: "工程同步",
+  template: "工程模板",
   edit: "工程编辑",
   mapping: "控制器映射",
   synth: "合成器",
@@ -40,7 +42,7 @@ const labels: Record<string, string> = {
   surface: "控制台",
   bounce: "并轨",
   transfer: "导入导出",
-  notes: "音符重建",
+  notes: "MIDI 音符",
   audio: "音频分析",
   sample: "插件输出",
   listen: "音频对比",
@@ -48,11 +50,53 @@ const labels: Record<string, string> = {
   reference: "参考分析",
 };
 const ops: Record<string, string> = {
+  catalog: "读取命令目录",
+  learn: "发送学习信号",
+  attest: "确认绑定",
+  check: "检查状态",
+  history: "历史记录",
+  create: "创建",
+  status: "读取状态",
+  update: "更新进度",
+  blueprint: "配置建议",
+  capture: "采集",
+  suggest: "建议关联",
+  previewLinks: "核对关联",
+  relink: "重新关联",
+  previewInstance: "预检副本",
+  instantiate: "创建副本",
+  trimStart: "裁剪左边界",
+  trimEnd: "裁剪右边界",
+  moveToBar: "移动到小节",
+  moveToPlayhead: "移到播放头",
+  duplicateTrack: "复制轨道设置",
+  duplicateContents: "复制轨道和片段",
+  duplicate: "重复片段",
+  split: "拆分",
+  newInstrument: "新建乐器轨",
+  newAudio: "新建音频轨",
+  nameFromTrack: "按轨道命名",
+  captureMIDI: "闪回采集",
+  nextMarker: "下一个标记",
+  previousMarker: "上一个标记",
+  createMarker: "创建标记",
+  read: "读取",
+  arm: "录音准备",
+  monitor: "输入监听",
+  freeze: "冻结",
+  protect: "保护",
+  power: "电源",
   preview: "预检",
   stage: "整理分轨",
+  previewSync: "核对音符差异",
+  applySync: "同步音高与力度",
   commit: "生成新版本",
   inspect: "检查",
   verify: "核对",
+  accept: "接纳当前状态",
+  restore: "恢复",
+  attach: "恢复进度",
+  previewRestore: "核对恢复范围",
   import: "导入",
   render: "渲染",
   refine: "优化",
@@ -133,8 +177,10 @@ export function stamp(s: Outcome, project: string): Stamp {
 }
 export function liveCommand(op: string, action: string) {
   if ((op === "transport" && action === "stop") || (op === "live_midi" && action === "release")) return false;
+  if (op === "notes" && action === "applySync") return true;
+  if (op === "workspace") return action === "apply" || action === "restore";
   if (op === "sync") return action === "import";
-  if (op === "arrange" || op === "sample") return false;
+  if (op === "arrange" || op === "sample" || op === "template") return false;
   if (
     ["vital", "midi", "audio", "notes", "library", "package", "find", "listen", "reference", "mix"].includes(op)
   )
@@ -165,7 +211,7 @@ export class Progress {
     this.read = read;
   }
   private async probe() {
-    const s = await this.read("snapshot", { project: this.project, regions: true, mixer: false, limit: 100 });
+    const s = await this.read("snapshot", { project: this.project, regions: true, mixer: false, limit: 512 });
     return stamp(s, this.project);
   }
   private packet() {
@@ -186,6 +232,12 @@ export class Progress {
       finished: this.finished,
     };
   }
+  // Only internal, verified workspace records can restore history. Never
+  // accept progress status tags from a public tool argument.
+  restoreActivity(rows: Log[]) {
+    if (!this.id || this.finished || this.bridge) return;
+    this.activity = rows.slice(-10).map((r) => ({ at: r.at, action: r.action, result: r.result }));
+  }
   private async notify(release = false) {
     this.lastTime = timestamp();
     const packet = this.packet();
@@ -195,7 +247,16 @@ export class Progress {
       const receipt = await this.read("progress", {
         action: "update",
         ...this.bridge,
-        display: { ...info, finished: release || packet.finished },
+        display: {
+          ...info,
+          finished: release || packet.finished,
+          recent: recent.slice(-4).map((t) => ({
+            ...t,
+            action: Array.from(t.action.replace(/[\x00-\x1f]/g, " "))
+              .slice(0, 68)
+              .join(""),
+          })),
+        },
       });
       this.displayResult = receipt;
       if (release || packet.finished || receipt.status !== "verified") this.bridge = undefined;
@@ -261,6 +322,7 @@ export class Progress {
         result.editor = {
           available: observed.status === "observed" && observed.progressUI === true,
           sameTarget,
+          activityUI: observed.activityUI === true,
           received: observed.progressRevision,
           read: observed.editorReadRevision,
           upToDate:
@@ -334,6 +396,14 @@ export class Progress {
     } else if (action === "update") {
       if (a.done !== undefined && (Number(a.done) < this.done || Number(a.done) > this.total))
         return problem("progress_range", "Milestones must move forward, within the total.");
+      if (a.done !== undefined && Number(a.done) > this.done && !a.restoring) {
+        this.activity.push({
+          at: timestamp(),
+          action: String(a.done) + "/" + this.total + " · " + String(a.note || "更新进度"),
+          result: "milestone",
+        });
+        this.activity = this.activity.slice(-10);
+      }
       if (a.done !== undefined) this.done = Number(a.done);
       if (a.note !== undefined) this.note = String(a.note);
     } else if (action === "pause") this.paused = "manual";
@@ -388,13 +458,17 @@ export class Progress {
       }
     }
     if (!labels[op] || (op === "au" && ["read", "list"].includes(action))) return execute(isLive);
-    const title = labels[op] + (action === "call" ? "" : " · " + (ops[action] ?? action));
+    const detail = op === "edit" && typeof a.operation === "string" ? ops[a.operation] : undefined;
+    const title =
+      labels[op] + (action === "call" ? "" : " · " + (ops[action] ?? "处理")) + (detail ? " · " + detail : "");
     this.running = title;
     this.runningSince = timestamp();
     await this.notify();
     let outcome: Outcome = { status: "uncertain" };
     try {
       outcome = await execute(isLive);
+      if (op === "workspace" && isLive && outcome.status === "verified" && Number(outcome.steps) > 0)
+        this.evidence = "visible";
       if (op === "arrange" && action === "commit" && outcome.status === "verified") this.evidence = "staged";
       if (op === "sync") {
         if (action === "stage" && outcome.status === "verified") this.evidence = "staged";
@@ -410,7 +484,9 @@ export class Progress {
       return outcome;
     } finally {
       if (isLive && outcome.status !== "verified" && !this.paused) this.paused = "readback_needed";
-      this.activity.push({ at: timestamp(), action: title, result: outcome.status });
+      const suffix =
+        op === "workspace" && typeof outcome.steps === "number" ? " · " + outcome.steps + " 项" : "";
+      this.activity.push({ at: timestamp(), action: title + suffix, result: outcome.status });
       this.activity = this.activity.slice(-10);
       this.running = "";
       this.runningSince = "";

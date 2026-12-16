@@ -7,7 +7,7 @@ extension Session {
         let initial = w.projectRef
         if args["project"] != nil { _ = try checkProject(args) }
         let toolbar = try Toolbar(w)
-        let n = max(1, min(100, args.int("limit", 30)))
+        let n = max(1, min(512, args.int("limit", 30)))
         let a = try Arrangement(w)
         let start = toolbar.snapshot()
         var data = overview()

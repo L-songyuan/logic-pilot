@@ -189,6 +189,9 @@ extension Session {
         guard selection.isEmpty || (selection.count == 1 && selection[0].same(table.rows[index])) else {
             throw Problem("multi_selection", "Deselect other Event List rows before editing one note.")
         }
+        if args.flag("silentOnly") && (audition != 0 || !selection.isEmpty || app.isActive || app.isHidden) {
+            throw Problem("note_output", "MIDI Out, selection or foreground changed.")
+        }
         if audition != 0 {
             try out.action()
             ms(80)

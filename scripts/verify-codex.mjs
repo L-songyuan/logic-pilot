@@ -88,6 +88,8 @@ try {
     "logic_mix",
     "logic_edit",
     "logic_mapping",
+    "logic_template",
+    "logic_workspace",
   ]) {
     assert.ok(names.includes(required), "Missing tool " + required);
   }
@@ -112,6 +114,9 @@ try {
       assert.ok(data.readActions.reference.includes("compare"));
       assert.deepEqual(data.readActions.sample, ["status"]);
       assert.ok(data.backgroundActions.mix.includes("render"));
+      assert.ok(data.backgroundActions.workspace.includes("restore"));
+      assert.ok(data.readActions.template.includes("inspect"));
+      assert.ok(data.backgroundActions.notes.includes("applySync"));
     }
   }
   const resource = await send("mcpServer/resource/read", { server: "logic-pilot", uri: "logicpilot://health" });

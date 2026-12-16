@@ -1,8 +1,11 @@
+import { Workspace } from "./workspace.ts";
+import { template } from "./template.ts";
 import { EditReceipts } from "./edits.ts";
 import { mix } from "./mix.ts";
 import { ListeningRoom } from "./listening.ts";
 import { Progress } from "./progress.ts";
 import { sync, arrange } from "./sync.ts";
+import { syncNotes } from "./note-sync.ts";
 import { noteCapture } from "./notes.ts";
 import { discover } from "./explore.ts";
 import { midi, readSource, vitalPhrase } from "./midi.ts";
@@ -14,6 +17,7 @@ export { native, failed, problem, type Outcome } from "./bridge.ts";
 export class Engine {
   readonly progress = new Progress();
   private readonly edits = new EditReceipts();
+  private readonly workspace = new Workspace(native, this.progress);
   private readonly listening = new ListeningRoom();
   private queue = Promise.resolve();
   private waiting = 0;
@@ -52,6 +56,8 @@ export class Engine {
   private async execute(name: string, a: Args, signal?: AbortSignal, guard = false): Promise<Outcome> {
     const op = name.slice(6);
     if (op === "edit") return this.edits.run(a, signal, guard);
+    if (op === "workspace") return this.workspace.call(a, signal);
+    if (op === "template") return template(a, signal);
     if (op === "mix") return mix(a, signal);
     if (op === "listen") return this.listening.call(a, signal);
     if (op === "arrange") return arrange(a, signal);
@@ -64,6 +70,7 @@ export class Engine {
       return sync(a, signal);
     }
     if (op === "find") return discover(a, signal);
+    if (op === "notes" && ["previewSync", "applySync"].includes(String(a.action))) return syncNotes(a, signal);
     if (op === "notes") return noteCapture(a, signal);
     if (op === "midi") return midi(a);
     if (op === "vital" && typeof a.midiPath === "string") {

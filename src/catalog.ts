@@ -308,10 +308,16 @@ add(
 );
 add(
   "notes",
-  "Capture, compare, or rebuild the displayed Event List as MIDI. Requires its exact regionName and window. Supply a constant meter like 4/4, Logic display division (16 for /16), originBar and bpm. For compare supply file path and SMF trackIndex. Rebuild writes a new file, then compares every note.",
+  "Capture, compare, or rebuild the displayed Event List as MIDI. Requires its exact regionName and window. Supply a constant meter like 4/4, Logic display division (16 for /16), originBar and bpm. For compare supply file path and SMF trackIndex. Rebuild writes a new file, then compares every note. For an already exposed Event List, previewSync compares a base path and revised targetPath for the same trackIndex and applies at most 12 pitch/velocity field changes via applySync. Require the exact region and track, MIDI Out off, no selected event rows, unchanged note timing, plan and confirm. keepManual preserves conflicting notes.",
   {
     ...common,
     regionName: str(256),
+    region: str(64),
+    track: str(64),
+    targetPath: file,
+    keepManual: bool,
+    plan: str(80),
+    confirm,
     originBar: int(1, 9999),
     division: { type: "integer", enum: [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128] },
     meter: str(16),
@@ -323,8 +329,8 @@ add(
     ...page,
   },
   ["project", "window", "regionName", "originBar", "division", "meter", "bpm"],
-  ["capture", "compare", "rebuild"],
-  ["capture", "compare"],
+  ["capture", "compare", "rebuild", "previewSync", "applySync"],
+  ["capture", "compare", "previewSync"],
 );
 add(
   "mixer",
@@ -894,6 +900,96 @@ add(
   ["begin", "bind", "unbind", "update", "status", "check", "pause", "resume", "show", "hide", "finish"],
   ["status", "check"],
 );
+const bindingID = str(32, "A persistent user-selected ID for this visible target.");
+add(
+  "workspace",
+  "Durable project links and guarded incremental sync. suggest proposes links from a source folder. previewLinks/relink replace the complete set after manual renames or imports. create in a new directory with a project and links (id, current track, optional unique region, optional sourceClip from a logic_sync source) or a template profile. status and history are offline. check compares hand edits and interruptions. accept uses a fresh review and confirms the observed baseline without sending edits. update or attach progress with the exact head. preview changes, a direct child timeline target, or useProfile. By default stop on conflicts. keepManual preserves contested fields. selectTargets opts in to temporary exact selection and restoration. Confirm the same request and plan for apply. previewRestore then restore for the most recent verified operation. No playback, file import, plug-in insertion or save.",
+  {
+    directory: file,
+    project,
+    source: file,
+    template: file,
+    target: file,
+    head: str(64),
+    title: str(80),
+    total: int(1, 999),
+    done: int(0, 999),
+    note: str(240),
+    plan: str(80),
+    review: str(80),
+    confirm,
+    links: array(
+      obj({ id: bindingID, track: str(64), region: str(64), sourceClip: str(24) }, ["id", "track"]),
+      48,
+      1,
+    ),
+    changes: array(
+      obj(
+        {
+          id: bindingID,
+          field: choice("volumeDb", "pan", "move", "trimStart", "trimEnd"),
+          value: num(-96, 9999),
+        },
+        ["id", "field", "value"],
+      ),
+      40,
+      1,
+    ),
+    useProfile: bool,
+    selectTargets: bool,
+    keepManual: bool,
+    ...page,
+  },
+  [],
+  [
+    "suggest",
+    "previewLinks",
+    "relink",
+    "create",
+    "status",
+    "history",
+    "check",
+    "accept",
+    "update",
+    "attach",
+    "preview",
+    "apply",
+    "previewRestore",
+    "restore",
+  ],
+  ["status", "history", "check", "preview", "previewRestore", "suggest", "previewLinks"],
+);
+const templateProfile = obj(
+  {
+    id: str(32),
+    name: str(160),
+    instrument: choice("alchemy", "retro", "vital"),
+    inserts: array(str(160), 32),
+    sends: array(str(160), 32),
+    output: str(160),
+    bridgeID: int(1, 999),
+    midiID: int(1, 999),
+    volumeDb: num(-96, 6),
+    pan: int(-64, 63),
+  },
+  ["id", "name"],
+);
+add(
+  "template",
+  "Reuse an intact, saved .logicx project as an offline template. blueprint suggests three synth channels only. For capture use preview with source=.logicx, name, new directory and optional profile. For a new independent project use previewInstance with source=template folder. Repeat with capture/instantiate, plan, confirm. inspect rechecks the sealed folder. compare reads visible channel labels against an existing project. Preserves preconfigured inserts and buses, never installs or opens anything. External assets may be needed.",
+  {
+    project,
+    name: str(80),
+    source: file,
+    directory: file,
+    profile: array(templateProfile, 48),
+    plan: str(80),
+    confirm,
+  },
+  [],
+  ["blueprint", "preview", "capture", "inspect", "previewInstance", "instantiate", "compare"],
+  ["blueprint", "preview", "inspect", "previewInstance", "compare"],
+);
 const editOperations = [
   "split",
   "duplicate",
@@ -1181,6 +1277,56 @@ export function validate(name: string, a: Args): string | undefined {
       " " +
       JSON.stringify(fn.errors?.[0]?.params ?? {})
     );
+  if (name === "logic_notes" && ["previewSync", "applySync"].includes(String(a.action))) {
+    if (!a.path || !a.targetPath || !a.trackIndex || !a.track || !a.region || a.output)
+      return "Provide both MIDI paths, the exact track and region and matching SMF trackIndex.";
+    if (a.action === "applySync" && (!a.confirm || !a.plan)) return "Confirm the exact note revision plan.";
+  }
+  if (name === "logic_workspace") {
+    const op = String(a.action);
+    if (!["status", "history", "update"].includes(op) && !a.project)
+      return "Use the fresh project token for this live operation.";
+    if (op === "suggest" ? !a.source : !a.directory)
+      return "Supply a source for suggestions, or a workspace directory.";
+    if (["previewLinks", "relink"].includes(op) && (!a.links || (op === "relink" && !a.plan)))
+      return "Provide the full new set of links and preview before relinking.";
+    if (
+      !["status", "history", "check", "preview", "previewRestore", "suggest", "previewLinks"].includes(op) &&
+      !a.confirm
+    )
+      return "Confirm this workspace operation.";
+    if (op === "create" && !a.links && !a.template)
+      return "Choose explicit target links or a template profile.";
+    if (op === "accept" && !a.review) return "Use a fresh workspace check.";
+    if (["update", "attach"].includes(op) && !a.head) return "Supply the latest workspace head.";
+    if (op === "update" && a.note === undefined && a.done === undefined) return "Supply a milestone or a note.";
+    if (
+      ["preview", "apply"].includes(op) &&
+      [!!a.changes, !!a.target, a.useProfile === true].filter(Boolean).length !== 1
+    )
+      return "Choose changes, target or useProfile.";
+    if (["apply", "restore"].includes(op) && !a.plan) return "Preview the current state first.";
+    if (["previewRestore", "restore"].includes(op) && (a.changes || a.target || a.useProfile || a.keepManual))
+      return "Restoration uses only the previous verified change.";
+    if (
+      (!["suggest", "create", "previewLinks", "relink"].includes(op) && (a.links || a.source)) ||
+      (op !== "create" && (a.template || a.total || a.title))
+    )
+      return "Identity and sources are bound only during creation.";
+  }
+  if (name === "logic_template") {
+    if (a.action !== "blueprint" && !a.source) return "Choose a saved .logicx or a template folder.";
+    if (
+      ["preview", "capture", "previewInstance", "instantiate"].includes(String(a.action)) &&
+      (!a.directory || !a.name)
+    )
+      return "Use a unique new directory and name.";
+    if (a.action === "compare" && !a.project) return "Identify one project for the read-only comparison.";
+    if (a.profile !== undefined && !["preview", "capture"].includes(String(a.action)))
+      return "Specify profile requirements when capturing a template.";
+    if (["capture", "instantiate"].includes(String(a.action)) && (!a.plan || !a.confirm))
+      return "Confirm the unchanged preview.";
+  }
   if (name === "logic_mapping" && a.action !== "catalog") {
     if (!a.project || !a.destination || !a.operation || !a.expectedTitle || !a.confirm)
       return "Confirm an exact project, virtual input and command name.";

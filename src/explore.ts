@@ -14,6 +14,9 @@ export async function discover(args: Args, signal?: AbortSignal): Promise<Outcom
   const normalized = query.normalize("NFKC").toLowerCase();
   const compact = normalized.replace(/[\s_\-]+/g, "");
   const specialized: [RegExp, string][] = [
+    [/(工作目录|接续工程|恢复进度|跨会话|跨对话|增量同步|重绑|手动冲突)/, "workspace"],
+    [/(工程模板|复制模板|模板配置|模板复用|工程蓝图)/, "template"],
+    [/(音符同步|力度同步|同步音高|同步音符)/, "notes"],
     [/(具名映射|控制器命令|命令映射|midi映射|学习分配)/, "mapping"],
     [
       /(后台拆分|原生片段|复制轨道|复制设置|裁剪片段|裁切片段|移动片段|片段边界|工程内编辑|闪回采集|恢复片段)/,

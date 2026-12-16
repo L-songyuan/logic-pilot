@@ -14,6 +14,8 @@ enum ControlMode {
     static let interactive = ProcessInfo.processInfo.environment["LOGIC_PILOT_INTERACTIVE"] == "1"
     static let name = interactive ? "interactive" : "background"
     static let read: [String: Set<String>] = [
+        "workspace": ["suggest", "previewLinks", "status", "history", "check", "preview", "previewRestore"],
+        "template": ["inspect", "blueprint", "preview", "previewInstance", "compare"],
         "edit": ["inspect", "preview"], "mapping": ["catalog"],
         "mix": ["preview"], "reference": ["inspect", "compare"], "listen": ["preview", "blind", "reveal"],
         "sample": ["status"],
@@ -25,7 +27,7 @@ enum ControlMode {
         ],
         "midi_fx": ["list", "read", "wait"], "au": ["list", "read", "wait", "meter"],
         "surface": ["status", "compare"],
-        "midi": ["read"], "notes": ["capture", "compare"], "transport": ["get"], "tracks": ["list"],
+        "midi": ["read"], "notes": ["capture", "compare", "previewSync"], "transport": ["get"], "tracks": ["list"],
         "regions": ["list"], "mixer": ["list"],
         "plugins": ["windows", "parameters", "snapshot", "preview"], "menu": ["list"],
         "commands": ["search", "cached"],
@@ -33,6 +35,8 @@ enum ControlMode {
         "bounce": ["inspect"],
     ]
     static let allowed: [String: Set<String>] = [
+        "workspace": ["relink", "create", "update", "attach", "apply", "restore", "accept"],
+        "template": ["capture", "instantiate"],
         "edit": ["apply", "restore"], "mapping": ["learn", "attest"],
         "mix": ["render"], "listen": ["export"], "sample": ["sample"],
         "curve": ["apply"], "arrange": ["commit"], "sync": ["stage"],
@@ -42,7 +46,8 @@ enum ControlMode {
             "start", "disconnect", "sync", "save", "play", "stop", "cycle", "metronome", "mute", "solo", "select",
             "fader", "bank", "panStep", "instrumentStep", "createMarker", "previousMarker", "nextMarker",
         ],
-        "midi": ["compose", "transform"], "notes": ["rebuild"], "project": ["checkpoint", "hide", "save"],
+        "midi": ["compose", "transform"], "notes": ["rebuild", "applySync"],
+        "project": ["checkpoint", "hide", "save"],
         "history": ["undo", "redo"],
         "tracks": [
             "volume", "pan", "mute", "solo", "select", "stack", "protect", "power", "freeze", "arm", "monitor",
@@ -97,7 +102,8 @@ enum ControlMode {
                 "backgroundActions": allowed.mapValues { $0.sorted() },
                 "readActions": read.mapValues { $0.sorted() },
                 "offline": [
-                    "audio", "mix", "listen", "reference", "package", "library", "midi", "automation", "arrange",
+                    "audio", "template", "mix", "listen", "reference", "package", "library", "midi", "automation",
+                    "arrange",
                     "commands.cached",
                     "live_midi.ports", "synth.list",
                     "synth.parameters", "synth.presets", "synth.bindings", "synth.inspectPreset",
