@@ -308,7 +308,7 @@ add(
 );
 add(
   "notes",
-  "Capture, compare, or rebuild the displayed Event List as MIDI. Requires its exact regionName and window. Supply a constant meter like 4/4, Logic display division (16 for /16), originBar and bpm. For compare supply file path and SMF trackIndex. Rebuild writes a new file, then compares every note. For an already exposed Event List, previewSync compares a base path and revised targetPath for the same trackIndex and applies at most 12 pitch/velocity field changes via applySync. Require the exact region and track, MIDI Out off, no selected event rows, unchanged note timing, plan and confirm. keepManual preserves conflicting notes.",
+  "Capture, compare, or rebuild the displayed Event List as MIDI. Requires its exact regionName and window. Supply a constant meter like 4/4, Logic display division (16 for /16), originBar and bpm. For compare supply file path and SMF trackIndex. Rebuild writes a new file, then compares every note. For an already exposed Event List, previewSync compares a base path and revised targetPath for the same trackIndex and applies at most 12 pitch/velocity field changes via applySync. Require the exact region and track, MIDI Out off, no selected event rows, plan and confirm. Optional allowTiming changes only start or duration on ordered, non-overlapping single lines with fixed pitch and channel. keepManual preserves conflicting notes.",
   {
     ...common,
     regionName: str(256),
@@ -326,6 +326,7 @@ add(
     path: file,
     trackIndex: int(1, 512),
     noteOnly: bool,
+    allowTiming: bool,
     ...page,
   },
   ["project", "window", "regionName", "originBar", "division", "meter", "bpm"],
@@ -663,7 +664,7 @@ add(
 );
 add(
   "surface",
-  "Optional two-way Mackie Control over dedicated CoreMIDI ports. Start only with consent, then pair both ports once in Logic. status reads the current session, strip bank and LEDs. compare checks these against exposed Logic controls and reports read-only savePreflight blockers. A selection hint never identifies a write target. sync sends only a connection query. First discovery may show Logic’s setup window. Writes require confirm, fresh session and active project token. Save requires a verified checkpoint and a named, modified project. Channels require unique full track and LCD labels, strip 1–8 and bank. panStep and instrumentStep rotate one already assigned encoder by signed 1–4 steps. Supply both LCD rows and expectedValue (signed pan or raw editor value). Instrument mode requires a verified editor slider. Use current bar and beat for createMarker, previousMarker or nextMarker. These require both Marker and Nudge modes off. Never guess a bank or retry a sent command.",
+  "Optional two-way Mackie Control over dedicated CoreMIDI ports. Start only with consent, then pair both ports once in Logic. status reads the current session, strip bank and LEDs. compare checks these against exposed Logic controls and reports read-only savePreflight blockers. A selection hint never identifies a write target. sync sends only a connection query. First discovery may show Logic’s setup window. Writes require confirm, fresh session and active project token. Save requires a verified checkpoint and a named, modified project. Channels require unique full track and LCD labels, strip 1–8 and bank. panStep and instrumentStep rotate one already assigned encoder by signed 1–4 steps. Supply both LCD rows and expectedValue (signed pan or raw editor value). instrumentStep requires a verified editor. On an existing IN name display only, instrumentPage checks track, stripName, plugin, bank and header before toggling NAME/VALUE. pageStep needs the returned ticket, exact labels, bank and steps. Use the latest ticket with endPage to return to the name display. Use current bar and beat for createMarker, previousMarker or nextMarker. These require both Marker and Nudge modes off. Never guess a bank or retry a sent command.",
   {
     project,
     confirm,
@@ -675,6 +676,7 @@ add(
     beat: int(1, 64),
     expectedLabel: str(7),
     expectedDisplay: str(7),
+    ticket: str(70),
     steps: int(-4, 4),
     expectedValue: num(-1e12, 1e12),
     plugin: str(260),
@@ -706,6 +708,9 @@ add(
     "fader",
     "panStep",
     "instrumentStep",
+    "instrumentPage",
+    "pageStep",
+    "endPage",
     "previousMarker",
     "nextMarker",
     "createMarker",
@@ -781,6 +786,23 @@ add(
   ],
   ["list", "parameters", "presets", "bindings", "inspectPreset", "comparePresets", "snapshot", "preview"],
 );
+add(
+  "patch",
+  "Read the supported raw fields of a local Alchemy or Vital preset by logic_synth preset token. Preview 1–32 changes, then export with plan and confirm into an entirely new folder. The filename changes. Preset authorship and assets remain in the copy. Never loads the source into a host.",
+  {
+    instrument: choice("alchemy", "vital"),
+    preset: str(48),
+    name: str(80),
+    directory: file,
+    plan: str(80),
+    ...search,
+    confirm,
+    changes: array(obj({ field: str(100), expected: num(), raw: num() }, ["field", "expected", "raw"]), 32, 1),
+  },
+  ["instrument", "preset"],
+  ["fields", "preview", "export"],
+  ["fields", "preview"],
+);
 const vitalDesign = obj({
   attackMs: num(0.2, 8000),
   decayMs: num(1, 8000),
@@ -802,34 +824,168 @@ const vitalDesign = obj({
   contour: num(0, 0.45),
   levelDb: num(-36, 0),
 });
+const matrix = obj({
+  oscillators: array(
+    obj(
+      {
+        index: int(1, 3),
+        level: num(0, 1),
+        frame: num(0, 255),
+        pan: num(-1, 1),
+        semitones: int(-36, 36),
+        cents: num(-100, 100),
+        detunePct: num(0, 45),
+        voices: int(1, 8),
+        spread: num(0, 1),
+        frames: array(
+          obj({ position: int(0, 255), harmonics: array(num(-1, 1), 32, 1) }, ["position", "harmonics"]),
+          8,
+          1,
+        ),
+      },
+      ["index"],
+    ),
+    3,
+    1,
+  ),
+  lfos: array(
+    obj(
+      {
+        index: int(1, 4),
+        rateHz: num(0.03125, 16),
+        phase: num(0, 1),
+        smooth: bool,
+        points: array(obj({ x: num(0, 1), value: num(0, 1), power: num(-5, 5) }, ["x", "value"]), 24, 2),
+      },
+      ["index"],
+    ),
+    4,
+    1,
+  ),
+  envelopes: array(
+    obj(
+      {
+        index: int(1, 4),
+        attackMs: num(0.2, 8000),
+        holdMs: num(0, 8000),
+        delayMs: num(0, 8000),
+        decayMs: num(1, 8000),
+        sustain: num(0, 1),
+        releaseMs: num(5, 8000),
+      },
+      ["index"],
+    ),
+    4,
+    1,
+  ),
+  macros: array(num(0, 1), 4, 4),
+  polyphony: int(1, 16),
+  glideMs: num(1, 2000),
+  legato: bool,
+  filterBlend: num(0, 2),
+  driveDb: num(0, 18),
+  replaceRoutes: bool,
+  routes: array(
+    obj(
+      {
+        source: choice(
+          "env_1",
+          "env_2",
+          "env_3",
+          "env_4",
+          "lfo_1",
+          "lfo_2",
+          "lfo_3",
+          "lfo_4",
+          "macro_control_1",
+          "macro_control_2",
+          "macro_control_3",
+          "macro_control_4",
+          "velocity",
+          "mod_wheel",
+        ),
+        destination: choice(
+          "filter_1_cutoff",
+          "filter_1_resonance",
+          "filter_1_drive",
+          "filter_1_blend",
+          "osc_1_level",
+          "osc_2_level",
+          "osc_3_level",
+          "osc_1_pan",
+          "osc_2_pan",
+          "osc_3_pan",
+          "osc_1_wave_frame",
+          "osc_2_wave_frame",
+          "osc_3_wave_frame",
+          "osc_1_tune",
+          "osc_2_tune",
+          "osc_3_tune",
+          "osc_1_unison_detune",
+          "osc_1_stereo_spread",
+          "reverb_dry_wet",
+          "delay_dry_wet",
+          "chorus_dry_wet",
+        ),
+        amount: num(-1, 1),
+        bipolar: bool,
+        power: num(-5, 5),
+      },
+      ["source", "destination", "amount"],
+    ),
+    16,
+  ),
+});
+const recipeFields = {
+  matrix,
+  style: choice("pad", "bass", "keys", "pluck", "lead"),
+  wave: choice("sine", "triangle", "saw", "pulse", "glass", "velvet"),
+  name: str(80),
+  controls: vitalDesign,
+  changes: array(
+    obj({ name: str(200), raw: num(-1e8, 1e8), expected: num(-1e8, 1e8) }, ["name", "raw"]),
+    96,
+    0,
+  ),
+  notes: array(
+    obj({ pitch: int(0, 127), startMs: int(0, 11998), durationMs: int(1, 11999), velocity: int(1, 127) }, [
+      "pitch",
+      "startMs",
+      "durationMs",
+    ]),
+    128,
+    1,
+  ),
+  tailMs: int(1, 6000),
+};
+add(
+  "rack",
+  "Inspect optional Pilot Rack instruments (rk-…), or load a measured logic_vital recipe into one already inserted Rack. Never targets ordinary Vital instances. Preview using recipe, snapshot, instance, expectedPID, expectedTag and revision. Confirm apply using the fresh plan. Use previewRestore/restore to switch back. No transport, notes, editor or project save.",
+  {
+    instance: str(32),
+    expectedPID: int(1, 2147483647),
+    expectedTag: int(1, 999),
+    revision: str(100),
+    snapshot: str(64),
+    recipe: obj(recipeFields, ["name", "wave", "style", "controls", "changes", "notes", "tailMs"]),
+    plan: str(80),
+    confirm,
+    ...search,
+  },
+  [],
+  ["list", "read", "preview", "apply", "previewRestore", "restore"],
+  ["list", "read", "preview", "previewRestore"],
+);
 add(
   "vital",
-  "Design a new Vital patch using an isolated local AU with no speaker or Logic project. render measures a built-in phrase, explicit notes or one local MIDI track (midiPath and trackIndex, optional fromBeat/toBeat and midiChannel), and returns a reusable recipe and snapshot. refine uses new renders to approach a peak or spectral centroid target. Inspect withinTolerance. Set includeAudio only for a requested WAV preview. export requires the returned recipe fields at top level, snapshot and confirm, and creates a new directory containing .vital, .wav, .mid and recipe.json. Never installs presets automatically. Raw overrides use distinct exact names and raw AU units from logic_synth parameters.",
+  "Design a new Vital patch using an isolated local AU with no speaker or Logic project. render measures a built-in phrase, explicit notes or one local MIDI track (midiPath and trackIndex, optional fromBeat/toBeat and midiChannel), and returns a reusable recipe and snapshot. refine uses new renders to approach a peak or spectral centroid target. Inspect withinTolerance. Set includeAudio only for a requested WAV preview. export requires the returned recipe fields at top level, snapshot and confirm, and creates a new directory containing .vital, .wav, .mid and recipe.json. Use matrix for three additive oscillators, envelopes, LFO breakpoints and modulation routes. replaceRoutes defaults false. Pass the returned recipe to logic_rack for a separate live switch. Raw overrides use distinct exact names and raw AU units from logic_synth parameters.",
   {
     midiPath: file,
     trackIndex: int(1, 512),
     fromBeat: beat,
     toBeat: beat,
     midiChannel: channel,
-    style: choice("pad", "bass", "keys", "pluck", "lead"),
-    wave: choice("sine", "triangle", "saw", "pulse", "glass", "velvet"),
-    name: str(80),
-    controls: vitalDesign,
-    changes: array(
-      obj({ name: str(200), raw: num(-1e8, 1e8), expected: num(-1e8, 1e8) }, ["name", "raw"]),
-      96,
-      0,
-    ),
-    notes: array(
-      obj({ pitch: int(0, 127), startMs: int(0, 11998), durationMs: int(1, 11999), velocity: int(1, 127) }, [
-        "pitch",
-        "startMs",
-        "durationMs",
-      ]),
-      128,
-      1,
-    ),
-    tailMs: int(1, 6000),
+    ...recipeFields,
     targetPeakDbFS: num(-30, -3),
     targetCentroidHz: num(40, 8000),
     includeAudio: bool,
@@ -903,13 +1059,26 @@ add(
 const bindingID = str(32, "A persistent user-selected ID for this visible target.");
 add(
   "workspace",
-  "Durable project links and guarded incremental sync. suggest proposes links from a source folder. previewLinks/relink replace the complete set after manual renames or imports. create in a new directory with a project and links (id, current track, optional unique region, optional sourceClip from a logic_sync source) or a template profile. status and history are offline. check compares hand edits and interruptions. accept uses a fresh review and confirms the observed baseline without sending edits. update or attach progress with the exact head. preview changes, a direct child timeline target, or useProfile. By default stop on conflicts. keepManual preserves contested fields. selectTargets opts in to temporary exact selection and restoration. Confirm the same request and plan for apply. previewRestore then restore for the most recent verified operation. No playback, file import, plug-in insertion or save.",
+  "Durable project links and guarded incremental sync. suggest proposes links from a source folder. previewLinks/relink replace the complete set after manual renames or imports. create in a new directory with a project and links (id, current track, optional unique region, optional sourceClip from a logic_sync source) or a template profile. status and history are offline. check compares hand edits and interruptions. accept uses a fresh review and confirms the observed baseline without sending edits. update or attach progress with the exact head. preview changes, a direct child timeline target, or useProfile. By default stop on conflicts. keepManual preserves contested fields. selectTargets opts in to temporary exact selection and restoration. Confirm the same request and plan for apply. previewRestore then restore for the most recent verified operation. Use structure only for one adjacent duplicate or split with a learned assignment on an exact selection. Resulting intervals are pinned. No playback, file import, plug-in insertion or save.",
   {
     directory: file,
     project,
     source: file,
     template: file,
     target: file,
+    structure: obj(
+      {
+        operation: choice("split", "duplicate"),
+        id: bindingID,
+        newId: bindingID,
+        destination: str(80),
+        expectedTitle: str(230),
+        binding: str(64),
+        learned: bool,
+        allowSplit: bool,
+      },
+      ["operation", "id", "newId", "destination", "expectedTitle", "binding", "learned"],
+    ),
     head: str(64),
     title: str(80),
     total: int(1, 999),
@@ -919,7 +1088,10 @@ add(
     review: str(80),
     confirm,
     links: array(
-      obj({ id: bindingID, track: str(64), region: str(64), sourceClip: str(24) }, ["id", "track"]),
+      obj({ id: bindingID, track: str(64), region: str(64), sourceClip: str(24), pinBounds: bool }, [
+        "id",
+        "track",
+      ]),
       48,
       1,
     ),
@@ -969,6 +1141,7 @@ const templateProfile = obj(
     output: str(160),
     bridgeID: int(1, 999),
     midiID: int(1, 999),
+    rackID: int(1, 999),
     volumeDb: num(-96, 6),
     pan: int(-64, 63),
   },
@@ -976,13 +1149,14 @@ const templateProfile = obj(
 );
 add(
   "template",
-  "Reuse an intact, saved .logicx project as an offline template. blueprint suggests three synth channels only. For capture use preview with source=.logicx, name, new directory and optional profile. For a new independent project use previewInstance with source=template folder. Repeat with capture/instantiate, plan, confirm. inspect rechecks the sealed folder. compare reads visible channel labels against an existing project. Preserves preconfigured inserts and buses, never installs or opens anything. External assets may be needed.",
+  "Reuse an intact, saved .logicx project as an offline template. blueprint suggests a trio or layout=studio for six channels, Rack IDs, effects and return buses. For capture use preview with source=.logicx, name, new directory and optional profile. For a new independent project use previewInstance with source=template folder. Repeat with capture/instantiate, plan, confirm. inspect rechecks the sealed folder. compare reads visible channel labels against an existing project. Preserves preconfigured inserts and buses, never installs or opens anything. External assets may be needed.",
   {
     project,
     name: str(80),
     source: file,
     directory: file,
     profile: array(templateProfile, 48),
+    layout: choice("trio", "studio"),
     plan: str(80),
     confirm,
   },
@@ -1286,6 +1460,21 @@ export function validate(name: string, a: Args): string | undefined {
     const op = String(a.action);
     if (!["status", "history", "update"].includes(op) && !a.project)
       return "Use the fresh project token for this live operation.";
+    if (a.structure !== undefined) {
+      const t = a.structure as Args;
+      if (
+        !["preview", "apply"].includes(op) ||
+        !a.target ||
+        !t.destination ||
+        !t.binding ||
+        !t.expectedTitle ||
+        !t.learned ||
+        (t.operation === "split" && !t.allowSplit) ||
+        a.keepManual ||
+        a.selectTargets
+      )
+        return "Confirm one mapped split or immediate repeat on a selected linked region.";
+    }
     if (op === "suggest" ? !a.source : !a.directory)
       return "Supply a source for suggestions, or a workspace directory.";
     if (["previewLinks", "relink"].includes(op) && (!a.links || (op === "relink" && !a.plan)))
@@ -1315,6 +1504,8 @@ export function validate(name: string, a: Args): string | undefined {
       return "Identity and sources are bound only during creation.";
   }
   if (name === "logic_template") {
+    if (a.layout && a.action !== "blueprint")
+      return "Use layout only in blueprint. Confirm its exact profile before capture.";
     if (a.action !== "blueprint" && !a.source) return "Choose a saved .logicx or a template folder.";
     if (
       ["preview", "capture", "previewInstance", "instantiate"].includes(String(a.action)) &&
@@ -1510,6 +1701,27 @@ export function validate(name: string, a: Args): string | undefined {
     if (a.action === "apply" && (!a.confirm || !a.plan))
       return "Explicit confirmation and preview plan are required.";
   }
+  if (name === "logic_patch") {
+    if (a.action !== "fields" && (!a.changes || !a.name || !a.directory))
+      return "Preview explicit changes into a new preset folder.";
+    if (a.action === "export" && (!a.plan || !a.confirm))
+      return "Preview the original and confirm the target file.";
+  }
+  if (name === "logic_rack") {
+    const action = String(a.action);
+    if (action !== "list" && !/^rk-[0-9a-f]{16}$/.test(String(a.instance)))
+      return "Choose a freshly identified Rack instance.";
+    if (!["list", "read"].includes(action) && (!a.expectedPID || !a.expectedTag || !a.revision))
+      return "Exact PID, nonzero tag and revision are required.";
+    if (
+      ["preview", "apply"].includes(action)
+        ? !a.recipe || !a.snapshot
+        : a.recipe !== undefined || a.snapshot !== undefined
+    )
+      return "Only patch preview and apply require logic_vital recipe and snapshot.";
+    if (["apply", "restore"].includes(action) && (!a.plan || !a.confirm))
+      return "Preview the current Rack first, then confirm.";
+  }
   if (name === "logic_vital") {
     if (a.midiPath !== undefined && (!a.midiPath || !a.trackIndex || a.notes !== undefined))
       return "Choose midiPath plus trackIndex or notes, never both.";
@@ -1567,6 +1779,18 @@ export function validate(name: string, a: Args): string | undefined {
       (!a.steps || !a.expectedDisplay || a.expectedValue === undefined)
     )
       return "A relative step requires both display rows and the expected current value.";
+    if (["instrumentPage", "pageStep", "endPage"].includes(String(a.action))) {
+      if (
+        !a.track ||
+        !a.bank ||
+        !a.stripName ||
+        !["Retro Synth", "Alchemy", "Vital"].includes(String(a.plugin))
+      )
+        return "Supply the selected track and exact strip, instrument and bank.";
+      if (a.action !== "instrumentPage" && !a.ticket) return "Supply the current instrument page ticket.";
+      if (a.action === "pageStep" && (!a.strip || !a.expectedLabel || !a.expectedDisplay || !a.steps))
+        return "Provide the strip, exact LCD rows and a signed step.";
+    }
     if (a.action === "instrumentStep" && (!a.ref || !a.window || !a.plugin || !a.stripName))
       return "Identify the current instrument editor and the exposed slider.";
     if (["previousMarker", "nextMarker", "createMarker"].includes(String(a.action)) && (!a.bar || !a.beat))

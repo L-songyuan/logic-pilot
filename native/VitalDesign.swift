@@ -21,6 +21,7 @@ struct VitalDesign {
     let name: String, style: String, wave: String
     var controls: [String: Double]
     let changes: [Obj]
+    let matrix: Obj
     init(_ args: Obj) throws {
         let style = args.str("style").isEmpty ? "pad" : args.str("style")
         let initial: [Double]
@@ -28,31 +29,31 @@ struct VitalDesign {
         let shape: String
         switch style {
         case "pad":
-            baseName = "Drift Glass"
+            baseName = "柔光弦乐铺底"
             shape = "velvet"
             initial = [
                 680, 1550, 0.76, 2350, 1850, 0.19, 5, 3.4, 0.92, 0.46, 0.31, 12, 0.23, 0.29, 0.06, 0.091, 0.067, 0.04,
                 -13,
             ]
         case "bass":
-            baseName = "Copper Floor"
+            baseName = "低音合成贝斯"
             shape = "saw"
             initial = [5, 285, 0.54, 165, 430, 0.24, 1, 0, 0, 0.63, 0.47, -12, 0, 0, 0, 0.4, 0, 0.22, -10]
         case "pluck":
-            baseName = "Paper Lantern"
+            baseName = "清亮拨弦琴"
             shape = "triangle"
             initial = [
                 3, 270, 0.09, 430, 1700, 0.26, 3, 1.4, 0.64, 0.5, 0.26, 12, 0.08, 0.14, 0.125, 0.15, 0.022, 0.25, -10,
             ]
         case "keys":
-            baseName = "Opal Keys"
+            baseName = "玻璃电钢琴"
             shape = "glass"
             initial = [
                 12, 970, 0.38, 1100, 4100, 0.11, 2, 0.8, 0.65, 0.28, 0.2, 12, 0.13, 0.19, 0.05, 0.18, 0.024, 0.09,
                 -11,
             ]
         case "lead":
-            baseName = "Heat Line"
+            baseName = "脉冲主奏合成器"
             shape = "pulse"
             initial = [
                 48, 465, 0.7, 420, 2750, 0.18, 3, 2.8, 0.62, 0.64, 0.28, 0, 0.12, 0.115, 0.09, 0.33, 0.038, 0.075,
@@ -80,10 +81,16 @@ struct VitalDesign {
             params[key] = num.doubleValue
         }
         controls = params
+        matrix = args["matrix"] as? Obj ?? [:]
         changes = args["changes"] as? [Obj] ?? []
     }
 
-    var recipe: Obj { ["style": style, "wave": wave, "name": name, "controls": controls, "changes": changes] }
+    var recipe: Obj {
+        compact([
+            "style": style, "wave": wave, "name": name, "controls": controls, "changes": changes,
+            "matrix": matrix.isEmpty ? nil : matrix,
+        ])
+    }
 
     static func waveData(_ wave: String, _ brightness: Double) -> String {
         // A periodic single-cycle table generated from a short additive series.
@@ -139,7 +146,7 @@ struct VitalDesign {
             components[0]["keyframes"] = frames
             groups[0]["components"] = components
             tables[i]["groups"] = groups
-            tables[i]["name"] = "Pilot " + shape.capitalized
+            tables[i]["name"] = shape.capitalized
             tables[i]["author"] = "Logic Pilot"
         }
         s["wavetables"] = tables
@@ -155,7 +162,7 @@ struct VitalDesign {
                 seed ^= seed << 5
                 values.append((Int16(truncatingIfNeeded: seed) / 2).littleEndian)
             }
-            sample["name"] = "Pilot Hiss"
+            sample["name"] = "Soft White Noise"
             sample["samples"] = values.withUnsafeBytes { Data($0).base64EncodedString() }
             s["sample"] = sample
         }
@@ -220,6 +227,7 @@ struct VitalDesign {
         }
         s["modulations"] = routes
         for (i, label) in ["Light", "Shape", "Room", "Narrow"].enumerated() { state["macro\(i+1)"] = label }
+        try VitalMatrix.apply(matrix, &s)
         state["settings"] = s
         return state
     }

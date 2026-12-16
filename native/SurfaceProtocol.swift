@@ -110,6 +110,7 @@ struct MCUState {
     var levelAt = [Int: Double]()
     var lcd = [UInt8](repeating: 32, count: 112)
     var hasLCD = false
+    var lcdGeneration: UInt64 = 0
     var digits = [Int: UInt8]()
     var revision: UInt64 = 0
     var session = UUID().uuidString
@@ -204,7 +205,14 @@ struct MCUState {
                     malformed += 1
                     return []
                 }
-                for (i, c) in payload.dropFirst().enumerated() { lcd[Int(pos) + i] = (32...126).contains(c) ? c : 32 }
+                for (i, c) in payload.dropFirst().enumerated() {
+                    let j = Int(pos) + i
+                    let value: UInt8 = (32...126).contains(c) ? c : 32
+                    if lcd[j] != value {
+                        lcdGeneration &+= 1
+                        lcd[j] = value
+                    }
+                }
                 hasLCD = true
             default: return []
             }
@@ -261,7 +269,8 @@ struct MCUState {
             "phase": phase, "paired": paired, "session": session, "bank": bank,
             "device": Int(model), "received": received, "feedback": feedback, "revision": revision,
             "invalidFrames": malformed, "feedbackAgeMs": last == 0 ? nil : Int(1000 * (now - last)),
-            "lcdPresent": hasLCD, "display": display(0...9), "assignment": display(10...11),
+            "lcdPresent": hasLCD, "header": fullHeader, "lcdGeneration": lcdGeneration, "display": display(0...9),
+            "assignment": display(10...11),
             "lights": Self.names.compactMapValues { lamp($0) }, "strips": (0..<8).map { strip($0) },
             "masterFader14": faders[8],
             "scope":

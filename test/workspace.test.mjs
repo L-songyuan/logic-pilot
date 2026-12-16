@@ -472,3 +472,115 @@ test("a source revision cannot silently move an independently trimmed region", a
   assert.equal(diff.deferred[0].reason, "baseline_differs_from_source_relink");
   assert.deepEqual(diff.changes, []);
 });
+test(
+  "Mapped structure revisions require an exact native preview and only relink after both intervals verify",
+  mac,
+  async () => {
+    const c = await connect();
+    try {
+      for (const op of ["split", "duplicate", "interrupt"]) {
+        const f = simulated(),
+          split = op !== "duplicate";
+        const source = await stage(
+          c,
+          f.folder,
+          [{ name: "Pad", path: wave(f.folder, "empty", 8, () => 0) }],
+          "First",
+        );
+        const spec = {
+          directory: join(f.folder, "Second"),
+          source,
+          bpm: 120,
+          edits: [{ op: split ? "split" : "duplicate", clip: "c1", newId: "tail", atBeat: split ? 8 : 16 }],
+        };
+        const preview = await c.call("arrange", { action: "preview", ...spec });
+        assert.ok(preview.plan, JSON.stringify(preview));
+        const child = await c.call("arrange", { ...spec, action: "commit", confirm: true, plan: preview.plan });
+        const suggestion = await f.call("suggest", { source });
+        await f.create({ source, links: suggestion.links });
+        let writes = 0,
+          positionOK = false;
+        const run = async (name, a, signal, guard) => {
+          if (name !== "edit") return f.run(name, a, signal, guard);
+          assert.equal(guard, true);
+          assert.equal(a.route, "assignment");
+          assert.equal(a.operation, split ? "split" : "duplicate");
+          if (a.action === "preview") {
+            const at = positionOK ? (split ? 8 : 16) : 4;
+            return {
+              status: "observed",
+              plan: "p",
+              expected: [
+                { name: "Pad", kind: "audio", from: 0, to: at },
+                { name: "Pad", kind: "audio", from: at, to: split ? 16 : 32 },
+              ],
+            };
+          }
+          writes++;
+          assert.equal(a.action, "apply");
+          assert.equal(a.plan, "p");
+          assert.equal(a.confirm, true);
+          if (op === "interrupt") return { status: "unverified" };
+          const first = f.regions[0];
+          first.end.bar = split ? 3 : 5;
+          f.regions.push({
+            ...first,
+            region: "r4",
+            start: { bar: first.end.bar },
+            end: { bar: split ? 5 : 9 },
+            selected: false,
+          });
+          return {
+            status: "verified",
+            changed: true,
+            historyGuard: { expectedLayout: "b", resultLayout: "a" },
+          };
+        };
+        const args = {
+          project: f.project,
+          directory: f.directory,
+          target: child.directory,
+          structure: {
+            id: suggestion.links[0].id,
+            newId: "second",
+            operation: split ? "split" : "duplicate",
+            binding: "b",
+            destination: "d",
+            learned: true,
+            expectedTitle: "confirmed",
+            allowSplit: split,
+          },
+        };
+        const session = new Workspace(run);
+        const call = (action, extra = {}) => session.call({ action, ...args, ...extra });
+        assert.equal((await call("preview")).status, "refused");
+        positionOK = true;
+        const p = await call("preview");
+        assert.ok(p.plan, p.message);
+        assert.equal((await call("apply", { plan: "old", confirm: true })).status, "refused");
+        assert.equal(writes, 0);
+        const result = await call("apply", { plan: p.plan, confirm: true });
+        assert.equal(writes, 1);
+        if (op === "interrupt") {
+          assert.equal(result.status, "partial");
+          assert.ok((await f.call("check")).recovery.requiresRelink);
+          assert.equal((await call("apply", { plan: p.plan, confirm: true })).status, "refused");
+          assert.equal(writes, 1);
+          continue;
+        }
+        assert.equal(result.status, "verified", JSON.stringify(result));
+        assert.equal(result.links[1].sourceClip, "tail");
+        assert.deepEqual(
+          result.links.map((x) => x.bounds),
+          p.intervals,
+        );
+        assert.deepEqual((await f.call("check")).manualChanges, []);
+        assert.equal((await f.call("preview", { changes: [move("second", 11)] })).status, "refused");
+        assert.equal((await call("apply", { plan: p.plan, confirm: true })).status, "refused");
+        assert.equal(writes, 1);
+      }
+    } finally {
+      await c.close();
+    }
+  },
+);

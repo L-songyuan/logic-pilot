@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+ <key>CFBundleIdentifier</key><string>local.logicpilot.PilotRack</string>
+ <key>CFBundleExecutable</key><string>PilotRack</string>
+ <key>CFBundleName</key><string>Logic Pilot Rack</string>
+ <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+ <key>CFBundleShortVersionString</key><string>2.8.0</string>
+ <key>CFBundleVersion</key><string>2.8.0</string>
+ <key>CFBundlePackageType</key><string>BNDL</string>
+ <key>LSMinimumSystemVersion</key><string>14.0</string>
+ <key>AudioComponents</key>
+ <array>
+  <dict>
+   <key>type</key><string>aumu</string>
+   <key>subtype</key><string>PlRk</string>
+   <key>manufacturer</key><string>LPil</string>
+   <key>description</key><string>Programmable host for a locally installed Vital Audio instrument</string>
+   <key>name</key><string>Logic Pilot: Pilot Rack</string>
+   <key>factoryFunction</key><string>PilotRackFactory</string>
+   <key>version</key><integer>133120</integer>
+   <key>sandboxSafe</key><false/>
+  </dict>
+ </array>
+</dict>
+</plist>

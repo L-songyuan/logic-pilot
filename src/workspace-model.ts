@@ -6,7 +6,14 @@ import { fold, livePath, type SlotProfile } from "./template.ts";
 import { baseLayout, type Clip } from "./layout.ts";
 import type { Project } from "./sync.ts";
 
-export type Link = { id: string; name: string; label?: string; kind?: string; sourceClip?: string };
+export type Link = {
+  id: string;
+  name: string;
+  label?: string;
+  kind?: string;
+  sourceClip?: string;
+  bounds?: { from: number; to: number };
+};
 export type Values = { id: string; volumeDb?: number; pan?: number; from?: number; to?: number };
 export type Field = "volumeDb" | "pan" | "move" | "trimStart" | "trimEnd";
 export type Change = { id: string; field: Field; value: number };
@@ -37,7 +44,7 @@ export const clean = (v: unknown) =>
     .normalize("NFC")
     .replace(/(?:，已静音|, muted)$/i, "")
     .trim();
-function bar(p: unknown) {
+export function bar(p: unknown) {
   const x = p as Args | undefined;
   if (
     !x ||
@@ -114,7 +121,11 @@ export function byLink(s: Live, link: Link): Ref {
   if (typeof track.pan === "number") values.pan = track.pan;
   if (!link.label) return { track, values };
   const hit = s.regions.filter(
-    (r) => r.track === track.track && r.kind === link.kind && clean(r.name) === link.label,
+    (r) =>
+      r.track === track.track &&
+      r.kind === link.kind &&
+      clean(r.name) === link.label &&
+      (!link.bounds || (bar(r.start) === link.bounds.from && bar(r.end) === link.bounds.to)),
   );
   insist(hit.length === 1, "Region absent or ambiguous for " + link.id + ". Refresh this link before writing.");
   const region = hit[0];
@@ -155,6 +166,12 @@ export function bindings(s: Live, rows: Args[], profile: SlotProfile[] = []): Li
       );
       out.label = clean(r.name);
       out.kind = String(r.kind);
+      if (q.pinBounds === true) {
+        const from = bar(r.start),
+          to = bar(r.end);
+        insist(from && to && to > from, "Pin only an observed whole-bar interval.");
+        out.bounds = { from, to };
+      }
     }
     if (q.sourceClip !== undefined) {
       insist(
@@ -216,6 +233,7 @@ export function goals(links: Link[], base: Values[], live: Live, changes: Change
     } else {
       insist(
         shape &&
+          !link.bounds &&
           link.label &&
           Number.isInteger(value) &&
           value >= 1 &&
@@ -223,7 +241,7 @@ export function goals(links: Link[], base: Values[], live: Live, changes: Change
           old.from &&
           old.to &&
           old.to > old.from,
-        "Use an original whole-bar interval and a whole bar target.",
+        "Use a unique unpinned label and a whole-bar interval. Rename and relink pinned parts before moving them.",
       );
       if (field === "move") {
         target.from = value;
@@ -264,7 +282,7 @@ export function fromProfile(profile: SlotProfile[], links: Link[]): Change[] {
   insist(changes.length > 0, "No volume or pan requirements in this template.");
   return changes;
 }
-function grid(c: Clip, p: Project, bpm: number) {
+export function grid(c: Clip, p: Project, bpm: number) {
   function bars(frames: number) {
     const exact = (frames * bpm) / (240 * p.rate),
       value = Math.round(exact);

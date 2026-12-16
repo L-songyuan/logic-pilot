@@ -68,6 +68,7 @@ private func testProtocol() throws {
     a["session"] = state.session
     state.last -= 100
     try refuses("surface_stale") { _ = try state.validatedFrames(a) }
+    try testInstruments()
     try testMarkers()
     try testComparison()
     try testSavedContents()
@@ -128,6 +129,67 @@ private func testSavedContents() throws {
     try refuses("save_unknown") { _ = try SurfaceProjectFile.digest(base) }
 }
 
+private func testInstruments() throws {
+    var x = MCUState()
+    x.responseAt = x.now
+    x.feedback = 10
+    x.last = x.now
+    x.receive([0x90, 0x32, 0])
+    x.receive([0x90, 0x2d, 127])
+    x.digits[10] = 14
+    x.digits[11] = 9
+    x.receive(x.syx(0x12, [0] + Array("Keys     Retro Synth     1 / 13".utf8)))
+    x.receive(x.syx(0x12, [56] + Array("Cutoff Res    ".utf8)))
+    var a: Obj = [
+        "strip": 1, "session": x.session, "bank": x.bank, "project": "p", "track": "t", "stripName": "Keys",
+        "plugin": "Retro Synth", "confirm": true, "action": "instrumentPage", "lcdGuard": x.lcdGeneration,
+    ]
+    let frames = try x.validatedFrames(a)
+    try check(frames == MCUState.press(0x34), "Only NAME/VALUE to expose the page")
+    for key in ["plugin", "stripName", "bank"] {
+        var b = a
+        b[key] = "Key"
+        try refuses(key == "bank" ? "page_state" : "page_header") { _ = try x.validatedFrames(b) }
+    }
+    let name = x
+    x.receive(
+        x.syx(
+            0x12,
+            [0] + Array("Cutoff Res    ".utf8) + [UInt8](repeating: 32, count: 42) + Array("1.2kHz 15 %   ".utf8)))
+    let lease = try InstrumentPage(a, name: name, value: x)
+    a["bank"] = x.bank
+    a["action"] = "pageStep"
+    a["ticket"] = lease.token
+    a["steps"] = 2
+    a["expectedLabel"] = "Cutoff"
+    a["expectedDisplay"] = "1.2kHz"
+    a["lcdGuard"] = x.lcdGeneration
+    try check(lease.permits(a, on: x), "Valid two-screen lease")
+    let turn = try x.validatedFrames(a)
+    try check(turn == [[0xb0, 0x10, 2]], "Only the selected encoder")
+    var y = x
+    y.receive(y.syx(0x12, [56] + Array("1300Hz ".utf8)))
+    let next = try lease.advanced(a, from: name, to: y)
+    try check(next.token != lease.token && !lease.permits(a, on: y), "Value change consumes page")
+    try refuses("page_state") { _ = try y.validatedFrames(a) }
+    y.receive(y.syx(0x12, [63] + Array("20 %   ".utf8)))
+    try refuses("page_value") { _ = try lease.advanced(a, from: name, to: y) }
+    y = x
+    y.receive(y.syx(0x12, [56] + Array("1.1kHz ".utf8)))
+    try refuses("page_value") { _ = try lease.advanced(a, from: name, to: y) }
+    y.receive(y.syx(0x12, [56] + Array("1.2kHz ".utf8)))
+    try check(y.lcd == x.lcd && !lease.permits(a, on: y), "Changed away and back invalidates the lease")
+    y = x
+    y.receive(y.syx(0x12, [7] + Array("Cutoff ".utf8)))
+    a["bank"] = y.bank
+    a["lcdGuard"] = y.lcdGeneration
+    try refuses("page_target") { _ = try y.validatedFrames(a) }
+    a["action"] = "endPage"
+    a["bank"] = x.bank
+    a["lcdGuard"] = x.lcdGeneration
+    let back = try x.validatedFrames(a)
+    try check(back == frames && lease.permits(a, on: x), "Return to name display")
+}
 private func testMarkers() throws {
     var x = MCUState()
     x.responseAt = x.now
@@ -154,7 +216,7 @@ private func testComparison() throws {
     var x = MCUState()
     let q = x.receive(x.syx(0))
     try check(q.first?[4] == 0x10, "Logic Control identity")
-    try check(x.receive(x.syx(0x13, [0])) == [x.syx(0x14, Array("2.7.0".utf8))], "Firmware reply")
+    try check(x.receive(x.syx(0x13, [0])) == [x.syx(0x14, Array("2.8.0".utf8))], "Firmware reply")
     x.receive([0xf0, 0x7e, 127, 6, 1, 247])
     try check(x.malformed == 0, "Universal query ignored")
     _ = x.receive(x.syx(2, MCUState.serial + [4, 3, 2, 1]))

@@ -48,6 +48,7 @@ const base = [
 ];
 const components = [
   { folder: "dist/Logic Pilot Bridge.component", unit: "PilotBridge", type: "aufx", subtype: "Plb2" },
+  { folder: "dist/Logic Pilot Rack.component", unit: "PilotRack", type: "aumu", subtype: "PlRk" },
   { folder: "dist/Logic Pilot MIDI.component", unit: "PilotMIDI", type: "aumi", subtype: "Plm2" },
 ];
 const binaries = new Set(["dist/logic-bridge"]);
@@ -136,6 +137,8 @@ try {
       "logic_midi_fx",
       "logic_synth",
       "logic_vital",
+      "logic_patch",
+      "logic_rack",
       "logic_sync",
       "logic_progress",
       "logic_arrange",

@@ -32,6 +32,8 @@ export async function discover(args: Args, signal?: AbortSignal): Promise<Outcom
     [/(编排|时间线剪辑|片段拆分|声像曲线|音量曲线|分轨自动化)/, "arrange"],
     [/(进度|协作|接手|暂停写入|任务面板)/, "progress"],
     [/(工程同步|分轨导入|多轨时间线|fcpxml|分轨整理)/, "sync"],
+    [/(pilot(rack|机架)|音色机架|工程内vital|载入合成音色|恢复音色)/, "rack"],
+    [/(预设变体|修改预设|编辑预设|预设副本|音色副本)/, "patch"],
     [/(vital.*(设计|调音|渲染|生成|优化|试听)|离线音色|音色设计|合成器试听)/, "vital"],
     [/(合成器|alchemy|retrosynth|vital|截止频率|滤波器|音色快照|包络)/, "synth"],
     [/另存|saveas|保存副本|备份|检查点|checkpoint/, "project"],

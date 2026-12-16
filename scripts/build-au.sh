@@ -32,10 +32,15 @@ if [[ ! -f "$build/libAU.a" ]] || [[ "${REBUILD_SDK:-0}" == 1 ]]; then
 fi
 tmp="$base/au-$$"
 trap 'rm -rf "$tmp"' EXIT
-for unit in PilotBridge PilotMIDI; do
+for unit in PilotBridge PilotMIDI PilotRack; do
+  file="$unit.cpp"
   if [[ "$unit" == PilotBridge ]]; then
     name="Logic Pilot Bridge.component"
     extra=()
+  elif [[ "$unit" == PilotRack ]]; then
+    name="Logic Pilot Rack.component"
+    file="$unit.mm"
+    extra=(-fobjc-arc -framework Foundation -framework CoreMIDI)
   else
     name="Logic Pilot MIDI.component"
     extra=(-framework CoreMIDI)
@@ -47,7 +52,7 @@ for unit in PilotBridge PilotMIDI; do
   printf '%s\n' "Apple AudioUnitSDK 1.4.0 ($sdkRev), Copyright Apple Inc., Apache 2.0" "https://github.com/apple/AudioUnitSDK" >"$out/Contents/Resources/NOTICE.txt"
   plutil -lint "$out/Contents/Info.plist"
   xcrun clang++ -std=c++23 -mmacosx-version-min=14.0 -I"$sdk/include" -O2 -fvisibility=hidden -Wall -Wextra \
-    "audio-unit/$unit.cpp" "$build/libAU.a" -bundle -framework CoreAudio -framework CoreFoundation \
+    "audio-unit/$file" "$build/libAU.a" -bundle -framework CoreAudio -framework CoreFoundation \
     -framework AudioToolbox -framework AudioUnit -framework CoreServices ${extra[@]+"${extra[@]}"} -o "$out/Contents/MacOS/$unit"
   if [[ "$unit" == PilotBridge ]]; then
     ui="$out/Contents/Resources/PilotEditor.bundle"

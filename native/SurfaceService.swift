@@ -6,7 +6,7 @@ import Foundation
 /// It has no app UI, login item, network listener or periodic MIDI transmission.
 enum SurfaceService {
     static let endpoint = "surface"
-    static let build = "2.7.0"
+    static let build = "2.8.0"
     static func request(_ a: Obj, write: Bool = false) throws -> Obj {
         var args = a
         if write, ProcessInfo.processInfo.environment["LOGIC_PILOT_COOPERATE"] == "1" {
@@ -74,6 +74,11 @@ enum SurfaceService {
         }
         if action == "disconnect", !args.flag("confirm") {
             throw Problem("confirmation_required", "Stopping the MCU port owner requires confirm=true.")
+        }
+        if ["instrumentPage", "pageStep", "endPage"].contains(action) {
+            guard try handle(["action": "status"]).flag("instrumentPages") else {
+                throw Problem("surface_upgrade", "A 2.8 controller is required. Do not reconnect automatically.")
+            }
         }
         if MCUState.markerKeys[action] != nil {
             let state = try handle(["action": "status"])
@@ -171,6 +176,7 @@ enum SurfaceService {
         defer { surface.shutdown() }
         try surface.start()
         var historyTicket: SurfaceHistoryTicket?
+        var instrumentPage: InstrumentLease?
         var finished = false
         var ownerPID = Session.running.first?.processIdentifier
         let created = ProcessInfo.processInfo.systemUptime
@@ -217,12 +223,15 @@ enum SurfaceService {
                         state["saveCheck"] = "sha256"
                         state["historyTickets"] = true
                         state["encoderSteps"] = true
+                        state["instrumentPages"] = true
                         state["markerNavigation"] = true
                         state["cooperation"] = true
                         state["pid"] = getpid()
                         response = observed(state)
                     case "previousMarker", "nextMarker", "createMarker":
                         response = try surface.marker(a, client: client)
+                    case "instrumentPage", "pageStep", "endPage":
+                        response = try surface.instrument(a, client: client, lease: &instrumentPage)
                     case "panStep", "instrumentStep": response = try surface.step(a, client: client)
                     case "historyList", "undo", "redo":
                         response = try surface.performHistory(a, client: client, ticket: &historyTicket)

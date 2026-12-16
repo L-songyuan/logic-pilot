@@ -24,10 +24,84 @@ export type SlotProfile = {
   output?: string;
   bridgeID?: number;
   midiID?: number;
+  rackID?: number;
   volumeDb?: number;
   pan?: number;
 };
 const instruments = { alchemy: "Alchemy", retro: "Retro Synth", vital: "Vital" } as const;
+const studio: SlotProfile[] = [
+  {
+    id: "drums",
+    name: "电子鼓组",
+    volumeDb: -8,
+    pan: 0,
+    bridgeID: 11,
+    inserts: ["Channel EQ", "Compressor", "Pilot Bridge"],
+    sends: ["Bus 1"],
+    output: "Stereo Out",
+  },
+  {
+    id: "bass",
+    name: "模拟合成贝斯",
+    instrument: "retro",
+    volumeDb: -11,
+    pan: 0,
+    bridgeID: 12,
+    midiID: 12,
+    inserts: ["Channel EQ", "Compressor", "Pilot Bridge"],
+    output: "Stereo Out",
+  },
+  {
+    id: "pad",
+    name: "合成弦乐铺底",
+    instrument: "alchemy",
+    volumeDb: -15,
+    pan: -10,
+    bridgeID: 13,
+    midiID: 13,
+    inserts: ["Channel EQ", "Pilot Bridge"],
+    sends: ["Bus 1"],
+    output: "Stereo Out",
+  },
+  {
+    id: "lead",
+    name: "波表主奏合成器",
+    instrument: "vital",
+    rackID: 14,
+    volumeDb: -12,
+    pan: 0,
+    bridgeID: 14,
+    midiID: 14,
+    inserts: ["Channel EQ", "Compressor", "Pilot Bridge"],
+    sends: ["Bus 1", "Bus 2"],
+    output: "Stereo Out",
+  },
+  {
+    id: "keys",
+    name: "复古电钢琴",
+    instrument: "alchemy",
+    volumeDb: -14,
+    pan: 10,
+    bridgeID: 15,
+    midiID: 15,
+    inserts: ["Channel EQ", "Pilot Bridge"],
+    sends: ["Bus 1"],
+    output: "Stereo Out",
+  },
+  {
+    id: "pluck",
+    name: "拨弦合成器",
+    instrument: "vital",
+    rackID: 16,
+    volumeDb: -16,
+    pan: 12,
+    bridgeID: 16,
+    midiID: 16,
+    inserts: ["Channel EQ", "Pilot Bridge"],
+    sends: ["Bus 2"],
+    output: "Stereo Out",
+  },
+];
 const trio: SlotProfile[] = [
   {
     id: "pad",
@@ -102,10 +176,11 @@ export function profiles(raw: unknown): SlotProfile[] {
       }
     }
     if (t.output !== undefined) profile.output = title(t.output);
-    for (const key of ["bridgeID", "midiID", "volumeDb", "pan"] as const) {
+    for (const key of ["bridgeID", "midiID", "rackID", "volumeDb", "pan"] as const) {
       const v = t[key];
       if (v === undefined) continue;
-      if (key === "bridgeID" || key === "midiID") {
+      if (key === "bridgeID" || key === "midiID" || key === "rackID") {
+        if (key === "rackID") insist(t.instrument === "vital", "Use Pilot Rack only on a Vital channel.");
         insist(Number.isInteger(v) && v >= 1 && v <= 999, "Use a nonzero plug-in tag.");
         unique(key + "/" + v);
       } else if (key === "pan") insist(Number.isInteger(v) && v >= -64 && v <= 63, "Pan must be −64 to +63.");
@@ -186,7 +261,13 @@ export async function readTemplate(location: unknown, signal?: AbortSignal, run:
   insist(stable(proof) === stable(manifest.package), "The template project has changed since capture.");
   return { root, manifest, checksum, source };
 }
-export function compareProfile(list: SlotProfile[], s: Outcome, units: Args[] = [], midi: Args[] = []) {
+export function compareProfile(
+  list: SlotProfile[],
+  s: Outcome,
+  units: Args[] = [],
+  midi: Args[] = [],
+  racks: Args[] = [],
+) {
   const tracks = (s.tracks as Args[]) ?? [],
     strips = (s.mixer as Args[]) ?? [];
   const rows = list.map((channel) => {
@@ -222,7 +303,8 @@ export function compareProfile(list: SlotProfile[], s: Outcome, units: Args[] = 
         else missing.push(label);
       }
     };
-    if (channel.instrument) lookup("instrument", [instruments[channel.instrument]]);
+    if (channel.instrument)
+      lookup("instrument", [channel.rackID ? "Pilot Rack" : instruments[channel.instrument]]);
     lookup("insert", channel.inserts ?? []);
     lookup("send", channel.sends ?? []);
     if (channel.output) lookup("output", [channel.output]);
@@ -250,6 +332,7 @@ export function compareProfile(list: SlotProfile[], s: Outcome, units: Args[] = 
       unknown,
       bridgeTagMatches: matches(units, channel.bridgeID),
       midiTagMatches: matches(midi, channel.midiID),
+      rackTagMatches: channel.rackID ? racks.filter((t) => t.tag === channel.rackID).length : undefined,
     };
   });
   return {
@@ -274,7 +357,29 @@ export async function template(a: Args, signal?: AbortSignal, run: Driver = nati
       }));
       return {
         status: "observed",
-        profile: profiles(trio),
+        profile: profiles(a.layout === "studio" ? studio : trio),
+        ...(a.layout === "studio"
+          ? {
+              returns: [
+                {
+                  input: "Bus 1",
+                  name: "空间混响",
+                  inserts: ["ChromaVerb"],
+                  wetPct: 100,
+                  output: "Stereo Out",
+                },
+                {
+                  input: "Bus 2",
+                  name: "节拍延迟",
+                  inserts: ["Stereo Delay"],
+                  wetPct: 100,
+                  output: "Stereo Out",
+                },
+              ],
+              sidechain: { source: "drums", target: "bass", processor: "Compressor", optional: true },
+              monitoring: { strip: "Stereo Out", insert: "Pilot Bridge", bridgeID: 20 },
+            }
+          : {}),
         buses: [
           { bus: "Bus 1", role: "混响返回" },
           { bus: "Bus 2", role: "延迟返回" },
@@ -296,7 +401,10 @@ export async function template(a: Args, signal?: AbortSignal, run: Driver = nati
       );
       const path = await livePath(s);
       const audio = await run("au", { action: "list" }, signal),
-        midi = await run("midi_fx", { action: "list" }, signal);
+        midi = await run("midi_fx", { action: "list" }, signal),
+        racks = parent.manifest.profile.some((t) => t.rackID)
+          ? await run("rack", { action: "list" }, signal)
+          : undefined;
       return {
         status: "observed",
         project: a.project,
@@ -307,6 +415,7 @@ export async function template(a: Args, signal?: AbortSignal, run: Driver = nati
           s,
           (audio.instances as Args[]) ?? [],
           (midi.instances as Args[]) ?? [],
+          (racks?.instances as Args[]) ?? [],
         ),
       };
     }

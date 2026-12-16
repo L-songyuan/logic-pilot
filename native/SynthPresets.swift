@@ -8,6 +8,7 @@ struct SynthPresetInspection {
     let preset: String
     let fileName: String
     let digest: String
+    let contents: Data
     var version = ""
     var macros = [Obj]()
     var values = [String: Double]()
@@ -41,6 +42,7 @@ struct SynthPresetInspection {
         guard let bytes = try file.read(upToCount: size + 1), bytes.count == size else {
             throw Problem("preset_changed", "This preset changed during inspection.")
         }
+        contents = bytes
         digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
         switch profile {
         case .alchemy: try parseAlchemy(bytes)

@@ -1,6 +1,6 @@
 {
   "name": "logic-pilot-mcp",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "description": "Local MCP control for Logic Pro",
   "type": "module",
   "private": true,
@@ -17,6 +17,8 @@
     "doctor": "node dist/main.mjs doctor",
     "start": "node dist/main.mjs",
     "test:surface": "bash scripts/test-surface.sh",
+    "test:variants":"node test/variants.integration.mjs",
+    "test:rack": "bash scripts/test-rack.sh",
     "test:vital": "node test/vital.integration.mjs",
     "test:install": "node test/installer.integration.mjs",
     "test:midi-fx": "bash scripts/test-midi-fx.sh",

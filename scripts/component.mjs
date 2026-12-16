@@ -8,10 +8,15 @@ import { existsSync, lstatSync, mkdirSync, renameSync, rmSync, cpSync, readFileS
 import { createHash, randomUUID } from "node:crypto";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const midi = process.argv.includes("--midi");
-const executable = midi ? "PilotMIDI" : "PilotBridge";
-const subtype = midi ? "Plm2" : "Plb2",
-  type = midi ? "aumi" : "aufx";
-const name = midi ? "Logic Pilot MIDI.component" : "Logic Pilot Bridge.component",
+const rack = process.argv.includes("--rack");
+const executable = rack ? "PilotRack" : midi ? "PilotMIDI" : "PilotBridge";
+const subtype = rack ? "PlRk" : midi ? "Plm2" : "Plb2",
+  type = rack ? "aumu" : midi ? "aumi" : "aufx";
+const name = rack
+    ? "Logic Pilot Rack.component"
+    : midi
+      ? "Logic Pilot MIDI.component"
+      : "Logic Pilot Bridge.component",
   source = join(root, "dist", name);
 const parent = join(homedir(), "Library/Audio/Plug-Ins/Components"),
   dest = join(parent, name);
@@ -90,8 +95,11 @@ function validate() {
   throw Error("AU validation failed. " + report.slice(-450));
 }
 function main() {
+  check(!(midi && rack), "Choose one component at a time.");
   check(
-    process.argv.slice(3).every((k) => ["--dry-run", "--skip-validation", "--midi", "--verbose"].includes(k)),
+    process.argv
+      .slice(3)
+      .every((k) => ["--dry-run", "--skip-validation", "--midi", "--rack", "--verbose"].includes(k)),
     "Unexpected component option.",
   );
   check(

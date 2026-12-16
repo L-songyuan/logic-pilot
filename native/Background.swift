@@ -21,6 +21,7 @@ enum ControlMode {
         "sample": ["status"],
         "curve": ["read", "preview"], "automation": ["inspect", "compare"], "arrange": ["inspect", "preview"],
         "sync": ["preview", "inspect", "verify"], "progress": ["status", "check"],
+        "patch": ["fields", "preview"], "rack": ["list", "read", "preview", "previewRestore"],
         "vital": ["render", "refine"],
         "synth": [
             "list", "parameters", "presets", "bindings", "inspectPreset", "comparePresets", "snapshot", "preview",
@@ -41,10 +42,12 @@ enum ControlMode {
         "mix": ["render"], "listen": ["export"], "sample": ["sample"],
         "curve": ["apply"], "arrange": ["commit"], "sync": ["stage"],
         "progress": ["bind", "unbind", "begin", "update", "pause", "resume", "finish", "show", "hide"],
-        "vital": ["export"], "synth": ["apply"], "midi_fx": ["set"], "au": ["set"],
+        "patch": ["export"], "rack": ["apply", "restore"], "vital": ["export"], "synth": ["apply"],
+        "midi_fx": ["set"], "au": ["set"],
         "surface": [
             "start", "disconnect", "sync", "save", "play", "stop", "cycle", "metronome", "mute", "solo", "select",
-            "fader", "bank", "panStep", "instrumentStep", "createMarker", "previousMarker", "nextMarker",
+            "fader", "bank", "panStep", "instrumentStep", "instrumentPage", "pageStep", "endPage", "createMarker",
+            "previousMarker", "nextMarker",
         ],
         "midi": ["compose", "transform"], "notes": ["rebuild", "applySync"],
         "project": ["checkpoint", "hide", "save"],
@@ -102,7 +105,8 @@ enum ControlMode {
                 "backgroundActions": allowed.mapValues { $0.sorted() },
                 "readActions": read.mapValues { $0.sorted() },
                 "offline": [
-                    "audio", "template", "mix", "listen", "reference", "package", "library", "midi", "automation",
+                    "audio", "patch", "template", "mix", "listen", "reference", "package", "library", "midi",
+                    "automation",
                     "arrange",
                     "commands.cached",
                     "live_midi.ports", "synth.list",

@@ -161,15 +161,20 @@ extension Session {
             "pitch": "Num", "velocity": "Val", "channel": "Ch", "lengthDivisions": "Length", "lengthTicks": "Length",
             "lengthBeats": "Length",
         ]
-        guard let id = address[column], let source = try table.fields(index)[id] else {
+        let timing = args.flag("timing") && args.flag("silentOnly")
+        let sourceName =
+            timing && NoteRevision.Edit.fields[column] != nil
+            ? (column.hasPrefix("position") ? "Position" : "Length") : address[column]
+        guard let id = sourceName, let source = try table.fields(index)[id] else {
             throw Problem("event_field", "Missing note column.")
         }
-        let components = ["lengthBeats": 1, "lengthDivisions": 2, "lengthTicks": 3]
+        let components =
+            timing ? NoteRevision.Edit.fields : ["lengthBeats": 1, "lengthDivisions": 2, "lengthTicks": 3]
         let control: Element
         if let n = components[column] {
             let cells = source.children
-            guard cells.count == 4, cells[n].role == "AXSlider", let units = entry["Length"] as? [Int],
-                value >= 0, value <= 960,
+            guard cells.count == 4, cells[n].role == "AXSlider", let units = entry[id] as? [Int], units.count == 4,
+                value >= (id == "Position" ? 1 : 0), value <= (n == 0 ? 9999 : 960),
                 units.enumerated().contains(where: { $0.offset == n ? value > 0 : $0.element > 0 })
             else {
                 throw Problem("length_invalid", "Check length component and ensure duration remains positive.")
@@ -207,7 +212,11 @@ extension Session {
             while now != value && steps < 255 {
                 if steps % 6 == 0 {
                     try checkAccess()
-                    guard w.element.title == w.title, main.projectRef == args.str("project") else {
+                    guard w.element.title == w.title, main.projectRef == args.str("project"),
+                        !args.flag("silentOnly")
+                            || (!app.isActive && !app.isHidden && out.number == 0
+                                && table.table.elements("AXSelectedRows").isEmpty)
+                    else {
                         throw Problem("editor_changed", "The event context changed.")
                     }
                 }
@@ -249,7 +258,7 @@ extension Session {
         }
         let after = try final.item(index)
         var actual: Double?
-        if let n = components[column], let parts = after["Length"] as? [Int], parts.indices.contains(n) {
+        if let n = components[column], let parts = after[id] as? [Int], parts.indices.contains(n) {
             actual = Double(parts[n])
         } else if column == "channel" {
             actual = decimal(after["ChRaw"])
@@ -260,8 +269,12 @@ extension Session {
             "before": entry, "after": after, "steps": steps, "target": value, "actual": actual,
             "auditionRestored": out.number == audition,
         ])
+        var expectedPosition = entry["Position"] as? [Int]
+        if id == "Position", let n = components[column], expectedPosition?.count == 4 {
+            expectedPosition?[n] = Int(value)
+        }
         let intact =
-            (entry["Position"] as? [Int]) == (after["Position"] as? [Int])
+            expectedPosition == (after["Position"] as? [Int])
             && entry.str("Status") == after.str("Status")
         return actual == value && intact
             ? verified(data, "Event List row, position and target value read back.")

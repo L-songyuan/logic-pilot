@@ -138,6 +138,41 @@ struct NativeChecks {
         next["event"] = "e2"
         try NoteRevision.verify([row], [next], edit: change)
         try check("single field note delta", change.row == 0 && change.value == 102)
+        for (field, index) in NoteRevision.Edit.fields {
+            let column = field.hasPrefix("length") ? "Length" : "Position"
+            var fields = row[column] as! [Int]
+            let movement = try NoteRevision.Edit([
+                "row": 1, "field": field, "expected": fields[index], "value": fields[index] + 1,
+            ])
+            fields[index] += 1
+            var changed = row
+            changed[column] = fields
+            try NoteRevision.verify([row], [changed], edit: movement)
+            changed["velocity"] = 32
+            try fails("revision_identity") { try NoteRevision.verify([row], [changed], edit: movement) }
+        }
+        try fails("revision_event") {
+            _ = try NoteRevision.Edit(["row": 1, "field": "positionTicks", "expected": 1, "value": 0])
+        }
+        let spectrum = try VitalMatrix.wave([1, 0.2, -0.1])
+        try check("2048 float wavetable", Data(base64Encoded: spectrum)?.count == 8192)
+        try fails("vital_harmonics") { _ = try VitalMatrix.wave([0, 0]) }
+        try fails("vital_harmonics") { _ = try VitalMatrix.wave([1.01]) }
+        let patch = Data("<alchemypreset>\r\nVersion = 166\r\n<filters>\r\nF1Cut = 0.5400 0.12 3\r\n".utf8)
+        let changedPatch = try PresetVariant.alchemy(patch, changes: ["filters.1.F1Cut": 0.61])
+        try check(
+            "preserve modulation and line endings",
+            String(decoding: changedPatch, as: UTF8.self)
+                == String(decoding: patch, as: UTF8.self).replacingOccurrences(of: "0.5400", with: "0.6100"))
+        try fails("variant_identity") {
+            _ = try PresetVariant.alchemy(patch + Data("F1Cut = 0.2500\r\n".utf8), changes: ["filters.1.F1Cut": 0.12])
+        }
+        let vital = Data(#"{"settings":{"osc_1_tune":-2.5e-2,"test":0.3333333333333333333}}"#.utf8)
+        let changedVital = try PresetVariant.vital(vital, changes: ["osc_1_tune": 0.32])
+        try check(
+            "unrelated Vital digits remain byte-identical",
+            String(decoding: changedVital, as: UTF8.self)
+                == String(decoding: vital, as: UTF8.self).replacingOccurrences(of: "-2.5e-2", with: "0.32"))
         try fails("revision_event") {
             _ = try NoteRevision.Edit(["row": 1, "field": "pitch", "expected": 60, "value": 60])
         }

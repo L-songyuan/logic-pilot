@@ -46,7 +46,9 @@ class LocalPort {
             return false;
         char nonce[17] = {};
         std::snprintf(nonce, sizeof(nonce), "%08x%08x", arc4random(), arc4random());
-        #if defined(LOGIC_PILOT_MIDI_FX)
+#if defined(LOGIC_PILOT_RACK)
+        id = std::string("rk-") + nonce;
+#elif defined(LOGIC_PILOT_MIDI_FX)
         id = std::string("mf-") + nonce;
 #else
         id = std::string("au-") + nonce;

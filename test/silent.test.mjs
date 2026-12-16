@@ -149,6 +149,7 @@ test("read-only mode covers every optional hardware and audio mutation", async (
               action,
               project: "p_stale",
               session: "stale",
+              ticket: "p_expired",
               bank: "b_old",
               strip: 1,
               bar: 1,

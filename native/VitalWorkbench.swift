@@ -195,6 +195,18 @@ enum VitalWorkbench {
             let tables = new["wavetables"] as? [Obj], let originals = old["wavetables"] as? [Obj], tables.count == 3,
             originals.count == tables.count
         else { throw Problem("vital_structure", "Preset label, macros or modulation routes did not round-trip.") }
+        guard let lfos = old["lfos"] as? [Obj], let back = new["lfos"] as? [Obj], lfos.count == back.count else {
+            throw Problem("vital_lfo", "Missing LFO shapes.")
+        }
+        for (l, r) in zip(lfos, back) {
+            for key in ["points", "powers"] {
+                guard let p = l[key] as? [Double], let q = r[key] as? [Double], p.count == q.count,
+                    l.flag("smooth") == r.flag("smooth"), zip(p, q).allSatisfy({ abs($0 - $1) < 0.00002 })
+                else {
+                    throw Problem("vital_lfo", "LFO shape changed on readback.")
+                }
+            }
+        }
         func frames(_ table: Obj) -> [Obj] {
             let groups = table["groups"] as? [Obj]
             let chain = groups?.first?["components"] as? [Obj]

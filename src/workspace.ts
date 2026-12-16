@@ -1,3 +1,4 @@
+import { structurePlan } from "./workspace-structure.ts";
 import { randomUUID } from "node:crypto";
 import type { Args } from "./catalog.ts";
 import { native, problem, type Outcome } from "./bridge.ts";
@@ -28,7 +29,7 @@ import {
 import { inverseMoves, selectionPlan, WorkspaceSteps, covers, type Inverse } from "./workspace-steps.ts";
 import type { Progress } from "./progress.ts";
 
-type Todo = { operation: string; owner: number; steps: Move[]; error?: string };
+type Todo = { structure?: Args; operation: string; owner: number; steps: Move[]; error?: string };
 type Action = { sequence: number; steps: Inverse[]; source?: Target };
 type State = {
   format: "logic-pilot-workspace/1";
@@ -115,6 +116,7 @@ function info(row: Head) {
     source: s.source,
     templateHash: s.templateHash,
     interrupted: s.pending?.operation,
+    pendingStructure: s.pending?.structure,
     issue: s.pending?.error,
     scope:
       "Last durable record. Check against the current project before editing. No live MIDI, audio or window handles are replayed.",
@@ -123,6 +125,7 @@ function info(row: Head) {
 function pendingStatus(row: Head, current: Values[]) {
   const p = row.data.pending;
   if (!p) return;
+  if (p.structure) return { structure: p.structure, requiresRelink: true, retryWithoutInspection: false };
   const items = p.steps.map((step) => {
     const v = current.find((x) => x.id === step.id);
     const state = !v
@@ -525,7 +528,11 @@ export class Workspace {
         };
       if (op === "accept") {
         insist(
-          a.confirm === true && a.review === reviewKey && !live.blocked.length && !busy(row),
+          a.confirm === true &&
+            a.review === reviewKey &&
+            !live.blocked.length &&
+            !busy(row) &&
+            !s.pending?.structure,
           "Review current visible changes first. A writer may still be active.",
         );
         const changedSession = s.project !== project;
@@ -598,6 +605,91 @@ export class Workspace {
         };
       }
       insist(["preview", "apply", "previewRestore", "restore"].includes(op), "Unknown workspace action.");
+      if (a.structure !== undefined) {
+        insist(
+          ["apply", "preview"].includes(op) &&
+            a.target &&
+            s.source &&
+            !s.pending &&
+            s.project === project &&
+            s.tempo === live.tempo &&
+            s.meter === live.meter &&
+            !live.blocked.length &&
+            !drift.length &&
+            !a.keepManual &&
+            !a.selectTargets &&
+            !a.changes &&
+            !a.useProfile,
+          "Structural revisions require a settled, unchanged linked project and exact selection.",
+        );
+        const base = await sourceTarget(s.source.path, signal),
+          target = await sourceTarget(a.target, signal);
+        insist(base.anchor.plan === s.source.plan, "The linked source changed.");
+        const part = await structurePlan(
+          a.structure as Args,
+          s.links,
+          base.p,
+          base.anchor.plan,
+          target.p,
+          target.anchor.plan,
+          live,
+          row.key,
+          this.run,
+          signal,
+        );
+        if (op === "preview") return { status: "observed", ...part.report };
+        insist(
+          a.confirm === true && a.plan === part.report.plan && row.sequence + 2 <= limit,
+          "Structural preview expired or changed.",
+        );
+        insist(
+          (await observe(project, this.run, signal)).stamp === live.stamp,
+          "Live project changed during structural preflight.",
+        );
+        const pending: Todo = {
+          owner: process.pid,
+          operation: String(part.report.operation),
+          steps: [],
+          structure: part.report,
+        };
+        intent = await append(folder, row, "pending", { ...s, pending });
+        signal?.throwIfAborted();
+        const proof = await this.run("edit", part.request, signal, true);
+        insist(
+          proof.status === "verified" &&
+            proof.changed === true &&
+            proof.historyGuard &&
+            !Number((proof.interaction as Args | undefined)?.activations ?? 0) &&
+            !Number((proof.interaction as Args | undefined)?.unhiddenEvents ?? 0),
+          "The single native edit could not be verified. Inspect the result and relink. Do not retry.",
+        );
+        const final = await observe(project, this.run, signal);
+        const links = part.bind(final);
+        insist(
+          (await sourceTarget(a.target, signal)).anchor.plan === target.anchor.plan &&
+            (await observe(project, this.run, signal)).stamp === final.stamp,
+          "Target revision or native project changed during readback.",
+        );
+        const next = {
+          ...s,
+          links,
+          base: links.map((l) => byLink(final, l).values),
+          source: target.anchor,
+          last: undefined,
+        };
+        const saved = await append(folder, intent, "apply", next);
+        intent = undefined;
+        return {
+          status: "verified",
+          ...info(saved),
+          operation: part.report.operation,
+          historyGuard: proof.historyGuard,
+          interaction: proof.interaction,
+          projectSaved: false,
+          evidence:
+            "The native layout and both pinned intervals matched. Original audio, MIDI content and on-disk persistence are not inferred.",
+        };
+      }
       const task = await prepare(a, row, live, this.run, signal);
       const report = task.report;
       if (op === "preview" || op === "previewRestore") return { status: "observed", ...report };

@@ -25,6 +25,8 @@ description: 需要在这台 Mac 上实际读取或控制 Logic Pro 时使用。
 - 复用已保存的配置优先用 `logic_template`。blueprint 只是配置建议。capture 与 instantiate 都要先预览，在独立目录核验。副本不会自动打开。未核实时不得推断载入音源、发送或授权成功。
 - 使用 `logic_workspace` 管理已有工程。先 status、check。新目录从当前轨道与片段引用建立 links，若有已导入的音频时间线，suggest 仅提供候选关联。跨会话用 attach 恢复进度，重新核对实例再绑定插件。update 只记录实际完成的里程碑。工作目录、插件显示、Logic 内存和磁盘保存分别报告。
 - 增量编辑必须预览实际差异。遇到人工修改默认保留，核实后才可 keepManual 跳过冲突。只有获准改变选区时才可 selectTargets。确认后 apply，恢复前 previewRestore。重命名后先 previewLinks，再用 relink 替换完整关联。中断后检查 recovery 并核对现场，未获得确认不得直接重放或接纳未知状态。
+- 单次复制或拆分布局可以用 workspace 的 structure 和已确认映射单独核对，要求原片段已单选。新建的区间关联默认固定，重命名并重新关联前不移动。遇到部分完成先检查并重新关联，不能直接重试。
+- 单旋律时间调整须另用 allowTiming=true，要求事件列表没有其他行、音高和通道次序不变、不交叉。不可推断任意音符增删可用。
 - MIDI 版本同步用 `logic_notes previewSync`。仅对已明确对应且 MIDI 输出已关闭的事件列表，确认基准、目标、轨道、片段和时间网格后，才可 applySync。不可补开编辑器或自动改写其他音符。出现 partial 或未验证时停止，报告已完成的字段和未核对项。
 
 ## 原生工程编辑
@@ -47,6 +49,9 @@ description: 需要在这台 Mac 上实际读取或控制 Logic Pro 时使用。
 - 后台保存仅限使用者明确指定的已命名工程。确认单工程、未播放、未录音、无弹窗，先用 `logic_project checkpoint` 核验磁盘备份。带最新 project、session 和 checkpoint 调用 `logic_surface save`。核对文件内容和未保存标记。弹窗、未命名或验证失败时停止，不自动重发、另存或退出。
 - `logic_au` 只控制已插入的 Pilot Bridge，列表可能来自其他宿主。以当前 instance 和用户指定的 Bridge ID 确认目标，写入携带 expected、expectedTag、confirm。meter 只抽取正在渲染的电平，不能把停播或过期数据当作静音。参数回读、音频生效和工程已保存需分别核实。
 - `logic_midi_fx` 只处理已插入 Pilot MIDI 的通道。注册成功不保证工程已加载。先列实例核对 Bridge ID 和输出连接，用 instance、expected、expectedTag 和 confirm 调整半音或力度比例。仅后续通过的消息受影响。改写原片段要用事件列表。避免把效果器参数变化报告为音符已改写。
+- `logic_patch` 可为本机 Alchemy 或 Vital 预设建立不覆盖原件的参数副本。先用 fields 读数值和边界，preview 后确认 export。它不会加载预设。
+- `logic_rack` 只控制已经插入的 Pilot Rack 乐器。先 list、read 核对宿主、非零编号和版本。用 logic_vital 的完整 recipe 与 snapshot 预览。只有已确认目标宿主停止、未录音且无演奏时才带 plan 和 confirm 执行。用最新状态预览回退。普通 Vital 插槽不会跟随变化。
+- 对已在 IN 名称页的控制台，可以用 instrumentPage 确认两行，再按唯一参数名、显示和新票据 pageStep，最后 endPage。不要自动选层、重连或重发。显示不能证明后续渲染。
 - 合成器先查 `logic_synth list`。用 parameters、presets、inspectPreset、comparePresets 核对本机可用内容。Alchemy 和 Retro Synth 的目录编号不能用于直接修改。bindings 为建议映射。真实编辑器须已暴露，先 snapshot 和 preview，确认原值及目标后再 apply，检查结果，恢复前重新预览 restoreChanges。
 - `logic_vital` 在独立宿主离线设计新音色。先 render 或 refine，核实 withinTolerance 和削波。仅用户需要时返回 includeAudio。允许保存文件时，传回 recipe 的所有字段和 snapshot，使用 export 创建新目录。生成的预设并未自动加载到 Logic。用户提供 MIDI 时核对 trackIndex、通道和节拍范围。
 - 后台撤销或重做先查 `logic_history list`。仅在明确授权的情况下，使用准确标题和有效的单次 ticket。标题不明确时要确认是否允许直接操作最后一步。不得切换到前台补救或自动重试。

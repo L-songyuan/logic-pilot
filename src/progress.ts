@@ -18,6 +18,8 @@ type Log = { at: string; action: string; result: string };
 const labels: Record<string, string> = {
   workspace: "工程同步",
   template: "工程模板",
+  patch: "音色副本",
+  rack: "乐器音色",
   edit: "工程编辑",
   mapping: "控制器映射",
   synth: "合成器",
@@ -182,7 +184,19 @@ export function liveCommand(op: string, action: string) {
   if (op === "sync") return action === "import";
   if (op === "arrange" || op === "sample" || op === "template") return false;
   if (
-    ["vital", "midi", "audio", "notes", "library", "package", "find", "listen", "reference", "mix"].includes(op)
+    [
+      "vital",
+      "patch",
+      "midi",
+      "audio",
+      "notes",
+      "library",
+      "package",
+      "find",
+      "listen",
+      "reference",
+      "mix",
+    ].includes(op)
   )
     return false;
   if (op === "surface" && ["disconnect", "start"].includes(action)) return false;

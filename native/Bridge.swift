@@ -14,6 +14,13 @@ struct LogicBridge {
         if operation == "progress" { return try PilotUnits.display(a) }
         if operation == "doctor" { return Session.doctor() }
         if operation == "commands" && a.str("action") == "cached" { return try CommandCatalog.cached(a) }
+        if operation == "patch" { return try PresetVariant.handle(a) }
+        if operation == "rack" {
+            if ControlMode.read["rack"]?.contains(a.str("action")) == true { return try RackControl.handle(a) }
+            let lock = try ExclusiveAccess()
+            defer { lock.release() }
+            return try RackControl.handle(a)
+        }
         if operation == "vital" { return try VitalWorkbench.run(a) }
         if operation == "automation" { return try TimelineReader.handle(a) }
         if operation == "library" { return try library(a) }
@@ -136,6 +143,7 @@ struct LogicBridge {
                 && [
                     "transport", "tracks", "regions", "batch", "mixer", "events", "ui", "project", "plugins",
                     "notes", "edit", "mapping", "live_midi", "surface", "au", "curve", "midi_fx", "synth", "history",
+                    "rack",
                 ].contains(o.str("op"))
             {
                 let args = o["args"] as? Obj ?? [:]

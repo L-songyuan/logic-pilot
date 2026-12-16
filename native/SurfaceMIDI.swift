@@ -173,6 +173,7 @@ extension MCUState {
         let action = args.str("action")
         switch action {
         case "previousMarker", "nextMarker", "createMarker": return try markerKeys(args)
+        case "instrumentPage", "pageStep", "endPage": return try pageFrames(args)
         case "panStep", "instrumentStep": return try rotation(args)
         case "undo", "redo":
             guard !args.str("ticket").isEmpty, !args.str("expectedTitle").isEmpty else {

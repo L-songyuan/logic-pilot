@@ -1,3 +1,4 @@
+import { timingNotes } from "./note-timing.ts";
 import { readLocal, sha, stable, insist } from "./local.ts";
 import type { Args } from "./catalog.ts";
 import { native, problem, type Outcome } from "./bridge.ts";
@@ -133,7 +134,18 @@ export async function syncNotes(a: Args, signal?: AbortSignal, run: typeof nativ
   let sent = false;
   try {
     const { project, window, region, regionName, track, originBar, meter, division, bpm } = a;
-    const identity = { project, window, region, regionName, track, originBar, meter, division, bpm };
+    const identity = {
+      project,
+      window,
+      region,
+      regionName,
+      track,
+      originBar,
+      meter,
+      division,
+      bpm,
+      allowTiming: a.allowTiming === true,
+    };
     const ctx = { originBar, meter, division, bpm } as Context;
     const base = await score(String(a.path), Number(a.trackIndex), signal),
       target = await score(String(a.targetPath), Number(a.trackIndex), signal);
@@ -150,16 +162,30 @@ export async function syncNotes(a: Args, signal?: AbortSignal, run: typeof nativ
     const snapshot = await run("notes", { ...identity, action: "previewSync" }, signal, true);
     if (snapshot.status !== "observed") return snapshot;
     const visible = liveNotes(snapshot, ctx);
-    const { moves, conflicts, allowed, final } = diffNotes(
-      base.notes,
-      target.notes,
-      visible,
-      a.keepManual === true,
-    );
+    const { moves, conflicts, allowed, final } = a.allowTiming
+      ? timingNotes(
+          base.notes,
+          target.notes,
+          visible,
+          snapshot.events as EventData[],
+          ctx,
+          Number(snapshot.endBar),
+          a.keepManual === true,
+        )
+      : diffNotes(base.notes, target.notes, visible, a.keepManual === true);
     const plan = allowed
       ? "notes_" +
         sha(
-          stable([identity, a.trackIndex, a.keepManual === true, snapshot.state, base.sha, target.sha, moves]),
+          stable([
+            identity,
+            a.trackIndex,
+            a.keepManual === true,
+            snapshot.state,
+            snapshot.endBar ?? null,
+            base.sha,
+            target.sha,
+            moves,
+          ]),
         ).slice(0, 40)
       : undefined;
     const info = {
@@ -168,8 +194,9 @@ export async function syncNotes(a: Args, signal?: AbortSignal, run: typeof nativ
       moves,
       conflicts,
       total: visible.length,
-      scope:
-        "Pitch and velocity of the identified displayed rows only. Fixed meter/grid. No insertion, deletion, retiming, audition or transport change.",
+      scope: a.allowTiming
+        ? "Explicit single-line timing changes, preserving pitch, order and manual velocity edits. No note insertion or deletion."
+        : "Pitch and velocity of the identified displayed rows only. Fixed meter/grid. No insertion, deletion, retiming, audition or transport change.",
     };
     if (a.action === "previewSync") return { status: "observed", ...info };
     insist(
@@ -186,7 +213,14 @@ export async function syncNotes(a: Args, signal?: AbortSignal, run: typeof nativ
     sent = true;
     const changed = await run(
       "notes",
-      { action: "applySync", ...identity, state: snapshot.state, changes: moves, confirm: true },
+      {
+        action: "applySync",
+        ...identity,
+        ...(a.allowTiming ? { endBar: snapshot.endBar } : {}),
+        state: snapshot.state,
+        changes: moves,
+        confirm: true,
+      },
       signal,
       true,
     );
@@ -200,8 +234,7 @@ export async function syncNotes(a: Args, signal?: AbortSignal, run: typeof nativ
       ...info,
       completed: changed.completed,
       interaction: changed.interaction,
-      evidence:
-        "Read back all visible notes, including unchanged timing, channel and untouched notes. No project save.",
+      evidence: "Read back all visible notes, including channel, timing and untouched notes. No project save.",
     };
   } catch (e) {
     if (sent)
