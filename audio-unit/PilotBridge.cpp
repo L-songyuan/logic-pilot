@@ -5,6 +5,7 @@
 #include "Monitor.hpp"
 #include "PilotDisplay.hpp"
 #include "Curve.hpp"
+#include "Audition.hpp"
 #include <dlfcn.h>
 #include <mutex>
 #include <locale>
@@ -35,6 +36,7 @@ static_assert(std::size(telemetry) == pilot::Snapshot::count);
 
 class PilotBridge final : public ausdk::AUEffectBase {
     pilot::Monitor monitor;
+    pilot::Audition audition;
     pilot::Processor dsp;
     pilot::LocalPort local;
     std::atomic<bool> bypass{false};
@@ -148,6 +150,7 @@ class PilotBridge final : public ausdk::AUEffectBase {
         o.imbue(std::locale::classic());
         o << std::setprecision(15) << "{\"status\":\"observed\",\"api\":2,\"instance\":\"" << local.id
           << "\",\"pid\":" << getpid();
+        o << ",\"sampleAPI\":1,\"sampling\":" << (audition.active() ? "true" : "false");
         o << ",\"curveAPI\":1,\"curveMask\":" << moving.load();
         o << ",\"progressUI\":true,\"progressRevision\":" << displayRevision.load()
           << ",\"editorReadRevision\":" << editorRead.load();
@@ -186,6 +189,8 @@ class PilotBridge final : public ausdk::AUEffectBase {
         return o.str();
     }
     std::string handle(const std::string &request) {
+        if (request.starts_with("EXCERPT ") || request.starts_with("FETCH ") || request.starts_with("DISCARD "))
+            return audition.command(request, local.id, GetParameterRT(3), bypass.load(), monitor);
         if (request.starts_with("DRAW ") || request.starts_with("CURVE "))
             return curveCommand(request);
         if (request.starts_with("PROGRESS "))
@@ -279,6 +284,7 @@ class PilotBridge final : public ausdk::AUEffectBase {
                 }
                 packet.bypass = bypass.load();
                 packet.automation = moving.load();
+                packet.audition = audition.indicator();
                 pilot::Snapshot snapshot;
                 uint64_t time{}, seq{};
                 if (!packet.bypass && monitor.read(snapshot, time, seq)) {
@@ -311,22 +317,25 @@ class PilotBridge final : public ausdk::AUEffectBase {
         const auto rc = AUEffectBase::Initialize();
         if (rc == noErr) {
             dsp.reset();
-            local.start([this](const std::string &line) { return handle(line); });
+            local.start([this](const std::string &line) { return handle(line); }, [this]() { return audition.service(); });
         }
         return rc;
     }
     void Cleanup() override {
         local.stop();
+        audition.resetAfterRenderStopped();
         for (auto &lane : automation)
             lane.publish(pilot::Curve{});
         moving = 0;
         AUEffectBase::Cleanup();
     }
     OSStatus Reset(AudioUnitScope scope, AudioUnitElement element) override {
+        audition.interrupt();
         dsp.reset();
         return AUEffectBase::Reset(scope, element);
     }
     void SetBypassEffect(bool value) override {
+        if (value) audition.interrupt();
         bypass.store(value);
         AUEffectBase::SetBypassEffect(value);
     }
@@ -400,6 +409,7 @@ class PilotBridge final : public ausdk::AUEffectBase {
         }
         moving.store(mask, std::memory_order_release);
         dsp.process(l, r, a, b, frames, GetSampleRate(), values[0], values[1], values[2], data);
+        audition.append(data, a, b, frames);
         monitor.publish(data);
         return noErr;
     }

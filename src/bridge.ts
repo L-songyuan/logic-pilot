@@ -31,7 +31,7 @@ export function native(op: string, args: Args, signal?: AbortSignal, cooperate =
     const abort = () => kill("cancelled");
     const timeout = setTimeout(
       () => kill("timeout"),
-      op === "project" && args.action === "checkpoint" ? 55000 : 40000,
+      op === "mix" || (op === "project" && args.action === "checkpoint") ? 55000 : 40000,
     );
     signal?.addEventListener("abort", abort, { once: true });
     const finish = (out: Outcome) => {

@@ -14,6 +14,8 @@ enum ControlMode {
     static let interactive = ProcessInfo.processInfo.environment["LOGIC_PILOT_INTERACTIVE"] == "1"
     static let name = interactive ? "interactive" : "background"
     static let read: [String: Set<String>] = [
+        "mix": ["preview"], "reference": ["inspect", "compare"], "listen": ["preview", "blind", "reveal"],
+        "sample": ["status"],
         "curve": ["read", "preview"], "automation": ["inspect", "compare"], "arrange": ["inspect", "preview"],
         "sync": ["preview", "inspect", "verify"], "progress": ["status", "check"],
         "vital": ["render", "refine"],
@@ -30,6 +32,7 @@ enum ControlMode {
         "bounce": ["inspect"],
     ]
     static let allowed: [String: Set<String>] = [
+        "mix": ["render"], "listen": ["export"], "sample": ["sample"],
         "curve": ["apply"], "arrange": ["commit"], "sync": ["stage"],
         "progress": ["bind", "unbind", "begin", "update", "pause", "resume", "finish", "show", "hide"],
         "vital": ["export"], "synth": ["apply"], "midi_fx": ["set"], "au": ["set"],
@@ -90,7 +93,8 @@ enum ControlMode {
                 "backgroundActions": allowed.mapValues { $0.sorted() },
                 "readActions": read.mapValues { $0.sorted() },
                 "offline": [
-                    "audio", "package", "library", "midi", "automation", "arrange", "commands.cached",
+                    "audio", "mix", "listen", "reference", "package", "library", "midi", "automation", "arrange",
+                    "commands.cached",
                     "live_midi.ports", "synth.list",
                     "synth.parameters", "synth.presets", "synth.bindings", "synth.inspectPreset",
                     "synth.comparePresets", "vital",

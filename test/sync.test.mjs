@@ -229,3 +229,27 @@ test(
     }
   },
 );
+
+test("a changed Bridge ID invalidates editor status even when the last revision still matches", async () => {
+  const instance = "au-0123456789abcdef";
+  let tag = 92;
+  const job = new Progress(async (op) =>
+    op === "progress"
+      ? { status: "verified", revision: 12 }
+      : {
+          status: "observed",
+          instance,
+          parameters: { tag },
+          progressUI: true,
+          progressRevision: 12,
+          editorReadRevision: 12,
+        },
+  );
+  await job.control({ action: "begin", title: "QA", total: 2 });
+  await job.control({ action: "bind", instance, expectedTag: 92, confirm: true });
+  assert.equal((await job.control({ action: "status" })).editor.upToDate, true);
+  tag = 93;
+  const state = await job.control({ action: "status" });
+  assert.equal(state.editor.sameTarget, false);
+  assert.equal(state.editor.upToDate, false);
+});

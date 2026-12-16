@@ -3,7 +3,10 @@
 // catalog and reads a resource. No model, conversation turn or UI editing.
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { wave, sine } from "../test/studio-fixtures.mjs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
@@ -79,6 +82,10 @@ try {
     "logic_arrange",
     "logic_automation",
     "logic_curve",
+    "logic_sample",
+    "logic_listen",
+    "logic_reference",
+    "logic_mix",
   ]) {
     assert.ok(names.includes(required), "Missing tool " + required);
   }
@@ -99,6 +106,10 @@ try {
       assert.ok(data.readActions.synth.includes("inspectPreset"));
       assert.ok(data.readActions.vital.includes("refine"));
       assert.ok(data.backgroundActions.synth.includes("apply"));
+      assert.ok(data.readActions.listen.includes("blind"));
+      assert.ok(data.readActions.reference.includes("compare"));
+      assert.deepEqual(data.readActions.sample, ["status"]);
+      assert.ok(data.backgroundActions.mix.includes("render"));
     }
   }
   const resource = await send("mcpServer/resource/read", { server: "logic-pilot", uri: "logicpilot://health" });
@@ -126,6 +137,37 @@ try {
   assert.notEqual(skill?.enabled, false);
   const expected = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   if (result.version) assert.equal(result.version, expected.version);
+  // Opt-in transport probe: an ephemeral thread with no turn, using
+  // synthetic tones only. No prompt, account data or user media is needed.
+  if (process.argv.includes("--audio")) {
+    const tmp = mkdtempSync(join(tmpdir(), "logicpilot-client-check-"));
+    try {
+      const session = await send("thread/start", { cwd: root, ephemeral: true });
+      const threadId = session.thread.id;
+      const path = wave(tmp, "test", 6, sine(997, 0.065));
+      const b = wave(tmp, "mono", 6, sine(1015, 0.13), { channels: 1 });
+      const params = { threadId, server: "logic-pilot", tool: "logic_listen" };
+      const result = await send("mcpServer/tool/call", {
+        ...params,
+        arguments: { action: "preview", clips: [{ path }, { path: b }], seconds: 6, includeAudio: true },
+      });
+      assert.ok(!result.isError);
+      assert.equal(result.structuredContent?.matched, true);
+      assert.equal(result.content.length, 3);
+      for (const [i, part] of result.content.slice(1).entries()) {
+        assert.equal(part.type, "audio");
+        assert.equal(part.mimeType, "audio/wav");
+        assert.equal(
+          createHash("sha256").update(Buffer.from(part.data, "base64")).digest("hex"),
+          result.structuredContent.clips[i].sha256,
+        );
+      }
+      assert.equal(result.structuredContent._clips, undefined);
+      console.log("App server received both WAVs with verified SHA-256. No model invoked.");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
 } finally {
   proc.stdin.end();
   lines.close();

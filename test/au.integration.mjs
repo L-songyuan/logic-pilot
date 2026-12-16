@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
@@ -18,7 +19,11 @@ async function test(remote) {
   reader.on("line", (line) => {
     last = JSON.parse(line);
   });
+  child.stdin.on("error", (e) => {
+    if (e.code !== "EPIPE") throw e;
+  });
   const checked = once(child, "exit");
+  let complete = false;
   const testIDs = [];
   try {
     for (let i = 0; i < 200 && !last && child.exitCode === null; ++i) await pause(50);
@@ -141,6 +146,70 @@ async function test(remote) {
       (await curve({ ...spec, action: "apply", plan: plan.plan, confirm: true })).code,
       "curve_stale",
     );
+    const identity = {
+      instance: stereo.instance,
+      expectedPID: stereo.pid,
+      expectedTag: 932,
+      action: "sample",
+      durationMs: 500,
+      allowCapture: true,
+      confirm: true,
+    };
+    const ready = await c.call("sample", { instance: stereo.instance, action: "status" });
+    assert.equal(ready.ready, true, JSON.stringify(ready));
+    for (const change of [
+      { expectedTag: 931 },
+      { expectedPID: 1 },
+      { allowCapture: false },
+      { confirm: false },
+      { durationMs: 399 },
+    ]) {
+      const result = await c.call("sample", { ...identity, ...change });
+      assert.equal(result.status, "refused", JSON.stringify(result));
+    }
+    const request = () => c.client.callTool({ name: "logic_sample", arguments: identity });
+    const received = await request();
+    const facts = received.structuredContent;
+    assert.equal(facts.status, "verified", JSON.stringify(facts));
+    assert.equal(facts.frames, 24000);
+    assert.equal(facts.bufferReleased, true);
+    assert.equal(facts.preview.stereoCorrelation, -1);
+    assert.equal(received.content.length, 2);
+    assert.equal(received.content[1].mimeType, "audio/wav");
+    assert.deepEqual(facts, JSON.parse(received.content[0].text));
+    const bytes = Buffer.from(received.content[1].data, "base64");
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), facts.sha256);
+    assert.equal(bytes.length, 44 + 4 * 24000);
+    for (let i = 0; i < 24000; i++) {
+      const expected = Math.round(4096 * Math.sin((2 * Math.PI * i) / 48));
+      assert.ok(Math.abs(bytes.readInt16LE(44 + 4 * i) - expected) <= 1);
+      assert.ok(Math.abs(bytes.readInt16LE(46 + 4 * i) + expected) <= 1);
+    }
+    const poll = await connect();
+    const pending = request();
+    try {
+      let active = false;
+      for (let i = 0; i < 35; i++) {
+        const signal = await poll.call("au", { action: "read", instance: stereo.instance });
+        if (signal.sampling) {
+          active = true;
+          break;
+        }
+        await pause(10);
+      }
+      assert.ok(active, "one active request");
+      child.stdin.write("S");
+      const denied = await pending;
+      assert.equal(
+        denied.structuredContent.code,
+        "sample_interrupted",
+        JSON.stringify(denied.structuredContent),
+      );
+      assert.equal(denied.content.length, 1);
+      assert.equal((await read(stereo.instance)).sampling, false);
+    } finally {
+      await poll.close();
+    }
     // Change only this test host's callback. No speaker, recording or Logic transport.
     for (const [mode, level, active] of [
       ["S", 0.25, false],
@@ -165,6 +234,7 @@ async function test(remote) {
       }
       assert.ok(found, "host state and curve gating " + mode);
       assert.equal(last.other, 0.25);
+      if (mode !== "P") assert.equal((await c.call("sample", identity)).code, "sample_unavailable");
       if (mode === "R")
         assert.equal(
           (await curve({ ...spec, revision: reread.revision, action: "preview" })).code,
@@ -177,10 +247,15 @@ async function test(remote) {
     await pause(350);
     assert.equal(last.left, 0.25);
     assert.equal(last.other, 0.25);
+    complete = true;
   } finally {
-    if (child.exitCode === null) child.kill("SIGTERM");
-    await checked;
+    // Never interrupt an in-flight AUHostingService render with SIGTERM.
+    if (child.exitCode === null && !child.stdin.destroyed) child.stdin.end("Q");
+    const deadline = setTimeout(() => child.kill("SIGKILL"), 5000);
+    const [code, signal] = await checked;
+    clearTimeout(deadline);
     reader.close();
+    if (complete) assert.ok(code === 0 && !signal, "Unexpected test host exit: " + code + "/" + signal);
   }
   for (let i = 0; i < 30; i++) {
     if (!(await c.call("au", { action: "list" })).instances.some((t) => testIDs.includes(t.instance))) break;
@@ -190,7 +265,7 @@ async function test(remote) {
   assert.equal(stale.code, "offline");
   console.log(
     (remote ? "Apple AUHostingService" : "In-process AudioComponent") +
-      " — transport, 2 instances, 6 signal changes, stop/record gating, guards and disposal verified",
+      " — transport, 2 instances, 6 signal changes, PCM excerpt, stop/record gating, guards and disposal verified",
   );
 }
 try {

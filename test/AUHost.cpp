@@ -107,7 +107,7 @@ struct Engine {
                     reinterpret_cast<AudioComponentFactoryFunction>(dlsym(module, "PilotBridgeFactory"));
                 require(factory != nullptr, "Built AU entry");
                 AudioComponentDescription d{'aufx', 'Plb2', 'LPil', 0, 0};
-                return AudioComponentRegister(&d, CFSTR("Logic Pilot: Pilot Bridge"), 0x20400, factory);
+                return AudioComponentRegister(&d, CFSTR("Logic Pilot: Pilot Bridge"), 0x20500, factory);
             }();
             component = local;
         }
@@ -276,8 +276,12 @@ int main(int argc, char **argv) {
         pollfd input{STDIN_FILENO, POLLIN, 0};
         if (poll(&input, 1, 0) == 1 && (input.revents & POLLIN)) {
             char event = 0;
-            if (read(STDIN_FILENO, &event, 1) == 1 && (event == 'P' || event == 'R' || event == 'S'))
-                stereo.transportMode = event;
+            if (read(STDIN_FILENO, &event, 1) == 1) {
+                if (event == 'Q')
+                    break;
+                if (event == 'P' || event == 'R' || event == 'S')
+                    stereo.transportMode = event;
+            }
         }
         stereo.render();
         mono.render();

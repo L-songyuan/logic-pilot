@@ -17,6 +17,7 @@ const { metafile } = await build({
   legalComments: "eof",
   define: {
     __PILOT_VERSION__: JSON.stringify(meta.version),
+    __LISTENING_ROOM__: JSON.stringify(await readFile("scripts/listening.html", "utf8")),
     __SCRIPTER__: JSON.stringify(await readFile("assets/PilotTargets.js", "utf8")),
   },
   banner: {

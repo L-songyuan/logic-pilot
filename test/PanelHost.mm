@@ -72,7 +72,7 @@ static pilot::DisplayPacket getPacket(AudioUnit unit) {
     UInt32 bytes = sizeof(packet);
     ok(AudioUnitGetProperty(unit, pilot::progressProperty, kAudioUnitScope_Global, 0, &packet, &bytes),
        "progress packet");
-    require(bytes == sizeof(packet) && packet.version == 2, "display protocol");
+    require(bytes == sizeof(packet) && packet.version == 3, "display protocol");
     return packet;
 }
 static void render(AudioUnit unit, unsigned position) {
@@ -108,6 +108,18 @@ static id<AUCocoaUIBase> factoryFor(AudioUnit unit) {
     require([factory conformsToProtocol:@protocol(AUCocoaUIBase)], "published view class");
     return [[factory alloc] init];
 }
+static NSViewController *requestController(AVAudioUnit *node) {
+    __block NSViewController *controller = nil;
+    [node.AUAudioUnit requestViewControllerWithCompletionHandler:^(NSViewController *v) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        controller = v;
+      });
+    }];
+    for (unsigned i = 0; i < 400 && !controller; ++i)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, true);
+    require(controller != nil, "hosted view controller");
+    return controller;
+}
 int main(int argc, char **argv) {
     @autoreleasepool {
         [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyProhibited];
@@ -122,23 +134,17 @@ int main(int argc, char **argv) {
             require(lib != nullptr, "load local AU");
             auto entry = (AudioComponentFactoryFunction)dlsym(lib, "PilotBridgeFactory");
             require(entry, "AU factory");
-            component = AudioComponentRegister(&desc, CFSTR("Logic Pilot: Pilot Bridge"), 0x20400, entry);
+            component = AudioComponentRegister(&desc, CFSTR("Logic Pilot: Pilot Bridge"), 0x20500, entry);
         }
         require(component, "component");
         AVAudioUnit *node = remote ? remoteUnit(desc) : nil;
         AVAudioUnit *node2 = remote ? remoteUnit(desc) : nil;
         AudioUnit first = createUnit(component, node, 917), second = createUnit(component, node2, 918);
-        __block NSViewController *controller = nil;
+        NSViewController *controller = nil;
         __strong NSView *view = nil;
         @autoreleasepool {
             if (remote) {
-                [node.AUAudioUnit requestViewControllerWithCompletionHandler:^(NSViewController *v) {
-                  dispatch_async(dispatch_get_main_queue(), ^{
-                    controller = v;
-                  });
-                }];
-                for (unsigned i = 0; i < 400 && !controller; ++i)
-                    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, true);
+                controller = requestController(node);
                 view = controller.view;
             } else {
                 auto factory = factoryFor(first);
@@ -153,6 +159,11 @@ int main(int argc, char **argv) {
                                                          backing:NSBackingStoreBuffered
                                                            defer:YES];
         [parent setReleasedWhenClosed:NO];
+        NSViewController *container = [[NSViewController alloc] init];
+        container.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 590, 344)];
+        parent.contentViewController = container;
+        if (remote)
+            [container addChildViewController:controller];
         [parent.contentView addSubview:view];
         require(!parent.isVisible, "hidden staging parent");
         unsigned pos = 0;
@@ -171,15 +182,23 @@ int main(int argc, char **argv) {
             if (!strncmp(line, "exit", 4))
                 break;
             @autoreleasepool {
-                if (!strncmp(line, "reopen", 6)) {
+                const bool renew = !strncmp(line, "recreate", 8);
+                if (renew || !strncmp(line, "reopen", 6)) {
+                    if (remote && renew)
+                        [controller removeFromParentViewController];
                     [view removeFromSuperview];
                     view = nil;
-                    // Hosts retain the AU's remote view controller while toggling
-                    // the plug-in window. Exercise hide/show of this retained
-                    // controller, and separate fresh factories on the local path.
+                    // Test both window reuse and complete destruction/recreation.
                     for (int i = 0; i < 25; i++)
                         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
                     if (remote) {
+                        if (renew) {
+                            controller = nil;
+                            for (int i = 0; i < 40; i++)
+                                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+                            controller = requestController(node);
+                            [container addChildViewController:controller];
+                        }
                         view = controller.view;
                     } else {
                         view = [factoryFor(first) uiViewForAudioUnit:first withSize:NSZeroSize];
@@ -234,6 +253,7 @@ int main(int argc, char **argv) {
             }
         }
         [view removeFromSuperview];
+        [controller removeFromParentViewController];
         [parent setContentView:nil];
         view = nil;
         parent = nil;

@@ -2,6 +2,9 @@
 #include <arpa/inet.h>
 #include <atomic>
 #include <array>
+#if !defined(LOGIC_PILOT_MIDI_FX)
+#include <functional>
+#endif
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -69,7 +72,12 @@ class LocalPort {
         return ::chmod(path.c_str(), 0600) == 0 && ::listen(server, 8) == 0;
     }
     static void writeFrame(int fd, const std::string &line) {
+#if defined(LOGIC_PILOT_MIDI_FX)
         if (line.size() > 8192)
+#else
+        // Audio excerpts use bounded base64 chunks. MIDI never transfers audio.
+        if (line.size() > 65536)
+#endif
             return;
         size_t cursor = 0;
         while (cursor < line.size()) {
@@ -120,7 +128,11 @@ class LocalPort {
     LocalPort() = default;
     LocalPort(const LocalPort &) = delete;
     LocalPort &operator=(const LocalPort &) = delete;
+#if defined(LOGIC_PILOT_MIDI_FX)
     template <class Handler> void start(Handler handle) noexcept {
+#else
+    template <class Handler> void start(Handler handle, std::function<int()> housekeeping = {}) noexcept {
+#endif
         if (running.load())
             return;
         try {
@@ -129,10 +141,18 @@ class LocalPort {
                 return;
             }
             running.store(true);
+#if defined(LOGIC_PILOT_MIDI_FX)
             worker = std::thread([this, handle]() mutable {
+#else
+            worker = std::thread([this, handle, housekeeping]() mutable {
+#endif
                 while (running.load()) {
                     pollfd fds[2] = {{server, POLLIN, 0}, {wake[0], POLLIN, 0}};
+#if defined(LOGIC_PILOT_MIDI_FX)
                     const auto rc = ::poll(fds, 2, -1);
+#else
+                    const auto rc = ::poll(fds, 2, housekeeping ? housekeeping() : -1);
+#endif
                     if ((rc < 0 && errno != EINTR) || fds[1].revents != 0)
                         break;
                     if (!running.load() || rc <= 0 || !(fds[0].revents & POLLIN))

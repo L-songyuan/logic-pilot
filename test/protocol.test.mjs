@@ -166,6 +166,10 @@ test("tool-only discovery ranks background and live controls without opening the
   const c = await connect({ env: { LOGIC_PILOT_READ_ONLY: "1" } });
   try {
     for (const [query, tool, readAction] of [
+      ["参考曲分析", "reference", "inspect"],
+      ["等响度盲听", "listen", "preview"],
+      ["分轨混音", "mix", "preview"],
+      ["插件取样", "sample", "status"],
       ["后台保存工程", "surface", "compare"],
       ["静默地保存", "surface", "status"],
       ["后台另存为", "project", null],

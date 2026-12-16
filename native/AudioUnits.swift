@@ -15,7 +15,7 @@ enum PilotUnits {
             return data
         }
         data["scope"] =
-            "One Pilot Bridge instance. Render values are last observed; transport is available only if the host supplied callbacks. No raw audio leaves the audio unit."
+            "One Pilot Bridge instance. Render values are last observed; transport is available only if the host supplied callbacks. Meter reads contain no PCM. A separate authorized sample action is required for audio."
         if var render = reply["render"] as? Obj {
             for name in ["inPeakL", "inPeakR", "outPeakL", "outPeakR", "rmsL", "rmsR", "peakHold"] {
                 if let linear = render.number(name) { render[name + "DbFS"] = roundedDB(linear) }
@@ -42,6 +42,7 @@ enum PilotUnits {
                 guard let d = try? read(id) else { return nil }
                 return compact([
                     "instance": id, "progressUI": d["progressUI"], "curveAPI": d["curveAPI"],
+                    "sampleAPI": d["sampleAPI"], "sampling": d["sampling"],
                     "curveMask": d["curveMask"], "progressRevision": d["progressRevision"],
                     "editorReadRevision": d["editorReadRevision"], "outputConnected": d["outputConnected"],
                     "pid": d["pid"],

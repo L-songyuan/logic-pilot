@@ -7,7 +7,7 @@ func roundedDB(_ linear: Double) -> Double? {
     guard linear.isFinite, linear > 0 else { return nil }
     return (2000 * log10(linear)).rounded() / 100
 }
-private struct Biquad {
+struct Biquad {
     var b0: Double, b1: Double, b2: Double, a1: Double, a2: Double
     var z1 = 0.0, z2 = 0.0
     @inline(__always) mutating func run(_ x: Double) -> Double {
@@ -43,7 +43,7 @@ private let peakFilters: [[Float]] = {
     let b: [Float] = [-239, 240, -424, 730, -1364, 3810, 6388, -1641, 832, -477, 271, -155]
     return [a, b, Array(b.reversed()), Array(a.reversed())].map { $0.map { $0 / 8192 } }
 }()
-private struct Meter {
+struct Meter {
     var shelf: Biquad, rolloff: Biquad
     var peak = 0.0, square = 0.0, sum = 0.0
     var clipped = 0, truePeak = Float.zero
@@ -86,7 +86,7 @@ private struct Meter {
         if oversample { intersample(samples) }
     }
 }
-private func loudness(_ bins: [Double], hop: Int, total: Int) -> Double? {
+func loudness(_ bins: [Double], hop: Int, total: Int) -> Double? {
     let count = min(bins.count, total / hop)
     guard count >= 4 else { return nil }
     var powers = [Double]()

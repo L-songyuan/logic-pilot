@@ -295,6 +295,24 @@ export async function load(dir: string, signal?: AbortSignal) {
   };
 }
 
+// Seal PCM24 stems that were already rendered under the new Audio directory.
+// Reuse the same filename, hash, Logic DTD and manifest validation as staging.
+export async function finalizePrints(dir: string, name: string, tracks: Args[], signal?: AbortSignal) {
+  const { p, plan, xml, paths, validation } = await prepare({ name, tracks }, dir, signal);
+  for (const [index, t] of p.tracks.entries()) {
+    insist(
+      paths[index] === join(dir, "Audio", t.file) && tracks[index].sha256 === t.sha256,
+      "Printed channel identity changed.",
+    );
+  }
+  const timeline = join(dir, "Timeline.fcpxml");
+  await saveNew(timeline, xml);
+  await saveNew(join(dir, "Session.json"), JSON.stringify(p, null, 2) + "\n");
+  const check = await load(dir, signal);
+  insist(check.plan === plan, "Printed timeline verification failed.");
+  return { directory: dir, timeline, plan, validation, tracks: p.tracks.length, inLogic: false };
+}
+
 export function correlate(tracks: Stem[], state: Outcome, layout?: Layout, rate?: number) {
   const headers = (state.tracks as Args[]) ?? [],
     regions = (state.regions as Args[]) ?? [];

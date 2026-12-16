@@ -51,7 +51,16 @@ try {
   assert.ok(inventory.find((t) => t.name === "logic_synth"));
   assert.ok(inventory.find((t) => t.name === "logic_vital"));
   assert.ok(inventory.find((t) => t.name === "logic_progress"));
-  for(const name of ["logic_automation","logic_curve","logic_arrange"])assert.ok(inventory.find(t=>t.name===name));
+  for (const name of [
+    "logic_automation",
+    "logic_curve",
+    "logic_arrange",
+    "logic_sample",
+    "logic_listen",
+    "logic_reference",
+    "logic_mix",
+  ])
+    assert.ok(inventory.find((t) => t.name === name));
   assert.ok(inventory.find((t) => t.name === "logic_sync"));
   assert.ok(existsSync(join(skill, "SKILL.md")));
   const previous = setup("install");

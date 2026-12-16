@@ -23,6 +23,10 @@ struct LogicBridge {
         }
         if operation == "package" { return try packageInfo(a) }
         if operation == "audio" { return try analyzeAudio(a) }
+        if operation == "sample" { return try BridgeSample.run(a) }
+        if operation == "mix" { return try StudioMix.run(a) }
+        if operation == "reference" { return try StudioReference.run(a) }
+        if operation == "listen" { return try Listening.read(a) }
         if operation == "live_midi" && a.str("action") == "ports" {
             return observed(["inputs": LogicEndpoint.available().map(\.item)])
         }

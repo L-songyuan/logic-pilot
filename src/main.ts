@@ -26,6 +26,8 @@ const instructions = [
   "Use logic_surface status or compare before MCU writes. Start ports only with consent. Never target by position alone or auto-save. logic_au and logic_midi_fx only address loaded Pilot Bridge and Pilot MIDI instances across local hosts. Confirm intended instance before writing.",
   "Prefer direct semantic operations. Menus, gestures and dialogs can be interactive-only. Read effects back. verified is limited to the evidence stated. observed is a read. unverified or uncertain means stop and inspect, never blindly retry. Ask before recording or destructive operations unless authorized.",
   "Use logic_progress begin on a persistent session to cooperate. Never resume a paused job without checking human edits and intent. Prefer an explicitly selected Pilot Bridge instance for progress. Show the separate panel only when requested. logic_sync staging does not import into the DAW. Verify visible region matches after import.",
+  "Use logic_reference for file measurements and logic_mix for offline timeline renders. Return media only for authorized excerpts. logic_listen sends separate ordered audio blocks when requested. If audio is unavailable, say so. Do not substitute meters for listening, or describe an offline render as a project change.",
+  "Only use logic_sample sample for a particular excerpt the user specifically wants returned to the model. Check the selected host, ID and routing. Never start playback, take another excerpt or sample other channels without that intent.",
   "Use logic_synth for synth catalogs, bindings and exposed Logic editors. logic_vital renders a separate Vital instance. Keep offline and live state distinct. Do not infer a preset load from a file or MIDI delivery. Never claim that a requested optimization succeeded without its tolerance field.",
   "MIDI creation is an offline file until Logic import is verified. Check bounced files before claiming success. Capture only the needed Logic window.",
 ].join("\n");
@@ -56,6 +58,10 @@ const prompts: Record<string, [string, string]> = {
     "只读检查当前工程",
     "只读检查 Logic 健康状态、工程路径、临时工程标志、走带、轨道、片段、已打开的混音器和插件。不要激活应用或做任何写入。用中文按观察值和未知项分别总结。",
   ],
+  blind_listen: [
+    "等响度盲听并核对两个混音版本",
+    "用 logic_listen blind 返回已获准试听的本地音频片段。实际听到后再评价，先记录可定位的时间、乐器、听感、取舍和一项可撤回的修改，用 reveal 揭晓。客户端不支持音频时说明限制，保留测量结果或使用本地试听页，不声称听过。",
+  ],
   mix_review: [
     "提交一份混音调整计划",
     "先只读查看 Logic 工程。列出轨道、处理链、路由和当前需要核实的声音问题。区分静态参数和实际听感。先提出有明确目标、回读方式、恢复值的计划，等待我确认后再改动。",
@@ -70,10 +76,13 @@ const prompts: Record<string, [string, string]> = {
   ],
 };
 export function format(out: Outcome): CallToolResult {
-  const { _image, _audio, ...data } = out;
+  const { _image, _audio, _clips, ...data } = out;
   const content: CallToolResult["content"] = [{ type: "text", text: JSON.stringify(data) }];
   if (typeof _image === "string") content.push({ type: "image", mimeType: "image/jpeg", data: _image });
   if (typeof _audio === "string") content.push({ type: "audio", mimeType: "audio/wav", data: _audio });
+  if (Array.isArray(_clips))
+    for (const wav of _clips)
+      if (typeof wav === "string") content.push({ type: "audio", mimeType: "audio/wav", data: wav });
   return { content, structuredContent: data, isError: failed(out) };
 }
 

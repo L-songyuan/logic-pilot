@@ -40,6 +40,7 @@ const labels: Record<string, string> = {
   transfer: "导入导出",
   notes: "音符重建",
   audio: "音频分析",
+  sample: "插件输出",
   listen: "音频对比",
   mix: "分轨混音",
   reference: "参考分析",
@@ -59,6 +60,9 @@ const ops: Record<string, string> = {
   set: "调整",
   undo: "撤销",
   redo: "重做",
+  sample: "试听取样",
+  blind: "盲听",
+  reveal: "核对版本",
   compose: "生成",
   transform: "变换",
   checkpoint: "备份",
@@ -125,7 +129,7 @@ export function stamp(s: Outcome, project: string): Stamp {
 export function liveCommand(op: string, action: string) {
   if ((op === "transport" && action === "stop") || (op === "live_midi" && action === "release")) return false;
   if (op === "sync") return action === "import";
-  if (op === "arrange") return false;
+  if (op === "arrange" || op === "sample") return false;
   if (
     ["vital", "midi", "audio", "notes", "library", "package", "find", "listen", "reference", "mix"].includes(op)
   )
@@ -246,11 +250,16 @@ export class Progress {
       if (binding) {
         const observed = await this.read("au", { action: "read", instance: binding.instance });
         const delivered = this.displayResult?.revision;
+        const sameTarget =
+          (observed.parameters as Args | undefined)?.tag === binding.expectedTag &&
+          observed.instance === binding.instance;
         result.editor = {
           available: observed.status === "observed" && observed.progressUI === true,
+          sameTarget,
           received: observed.progressRevision,
           read: observed.editorReadRevision,
           upToDate:
+            sameTarget &&
             typeof delivered === "number" &&
             delivered === observed.progressRevision &&
             delivered === observed.editorReadRevision,
@@ -344,6 +353,12 @@ export class Progress {
     if (!this.id || this.finished) return execute(false);
     const action = String(a.action ?? "call"),
       isLive = liveCommand(op, action);
+    if (
+      op === "sample" &&
+      action === "sample" &&
+      (this.paused || (this.bridge && this.bridge.instance !== a.instance))
+    )
+      return problem("sample_job", "Check the paused job or the attached instance before sampling.");
     if (isLive) {
       if (!this.project)
         return problem(

@@ -877,6 +877,156 @@ add(
   ["begin", "bind", "unbind", "update", "status", "check", "pause", "resume", "show", "hide", "finish"],
   ["status", "check"],
 );
+const processing = {
+  gainDb: num(-60, 18),
+  widthPct: num(0, 200),
+  highPassHz: num(15, 18000),
+  eq: array(
+    obj(
+      {
+        kind: choice("bell", "lowShelf", "highShelf", "highPass", "lowPass"),
+        hz: num(15, 20000),
+        gainDb: num(-18, 18),
+        q: num(0.2, 12),
+      },
+      ["hz"],
+    ),
+    6,
+    1,
+  ),
+  compressor: obj(
+    {
+      thresholdDb: num(-60, -1),
+      ratio: num(1, 20),
+      attackMs: num(0.1, 200),
+      releaseMs: num(10, 1800),
+      makeupDb: num(-12, 12),
+    },
+    ["thresholdDb", "ratio"],
+  ),
+};
+add(
+  "mix",
+  "Preview or render a local logic_sync or logic_arrange revision without opening Logic. Respects clip timing and level/pan envelopes. Strip gain and panOffset are additive. Optional EQ, linked compression, width, shared reverb and echo, loudness goal and true-peak guard. start/seconds select the timeline in seconds. listenAt is relative to this selection. preview reports levels and overlap cues. includeAudio=true returns matched A/B WAVs (original arrangement then mix). Check output and master.withinHalfLU. Render with identical recipe, plan, confirm and a new directory for PCM24, A/B listening room and optional printed pre-master timeline (includeStems). No native Logic automation or live insert edits.",
+  {
+    source: file,
+    name: str(80),
+    directory: file,
+    plan: str(70),
+    confirm,
+    includeStems: bool,
+    start: num(0, 86400),
+    seconds: num(0.4, 750),
+    tailSeconds: num(0, 10),
+    fadeMs: num(0, 25),
+    bpm: num(20, 320),
+    listenAt: num(0, 750),
+    listenSeconds: num(0.4, 12),
+    includeAudio: bool,
+    tracks: array(
+      obj(
+        {
+          track: int(1, 48),
+          ...processing,
+          mute: bool,
+          panOffset: num(-1, 1),
+          reverbSendDb: num(-72, 0),
+          delaySendDb: num(-72, 0),
+        },
+        ["track"],
+      ),
+      48,
+      1,
+    ),
+    space: obj({
+      decaySeconds: num(0.15, 8),
+      preDelayMs: num(0, 180),
+      damping: num(0.05, 0.92),
+      reverbLowCutHz: num(20, 1500),
+      feedback: num(0, 0.85),
+      delayMs: num(10, 3000),
+      delayBeats: num(0.0625, 4),
+      delayLowPassHz: num(300, 18000),
+    }),
+    master: obj({
+      ...processing,
+      targetLUFS: num(-36, -7),
+      ceilingDbTP: num(-12, -0.1),
+      maxBoostDb: num(0, 18),
+      maxReductionDb: num(0, 9),
+      dither: bool,
+    }),
+  },
+  ["source"],
+  ["preview", "render"],
+  ["preview"],
+);
+add(
+  "reference",
+  "Measure an authorized local audio window, or compare it with a second file (otherPath and otherStart). 0.4–180 s, at most 12M frames per source. Returns power bands, mid/side, phase and loudness, attack times and tempo alternatives, uncertain key and triad hypotheses, section contrast and listening cues. Set chordSeconds (default 1) to the intended chord grid. Estimates are not listening opinions. Does not return audio.",
+  {
+    path: file,
+    start: num(0, 86400),
+    seconds: num(0.4, 180),
+    otherPath: file,
+    otherStart: num(0, 86400),
+    chordSeconds: num(0.25, 4),
+  },
+  ["path"],
+  ["inspect", "compare"],
+  ["*"],
+);
+add(
+  "listen",
+  "Audition 1–3 authorized local audio excerpts, each with optional label and start in seconds. preview matches loudness by default for comparisons, meters the delivered WAVs and returns a plan. Use includeAudio=true only to send audio to the client. blind shuffles 2–3 same-rate matched WAVs, reveal takes that connection's ticket, listener, preference and timed impressions. Never invent listening evidence. export uses preview plan, confirm and a fresh directory for a self-contained offline comparison and WAV files. No autoplay.",
+  {
+    clips: array(obj({ path: file, label: str(80), start: num(0, 86400) }, ["path"]), 3, 1),
+    title: str(80),
+    seconds: num(0.4, 12),
+    matchLoudness: bool,
+    targetLUFS: num(-36, -12),
+    includeAudio: bool,
+    directory: file,
+    plan: str(70),
+    confirm,
+    ticket: str(64),
+    listener: choice("human", "audioModel"),
+    preference: choice("A", "B", "C", "tie", "inconclusive"),
+    observations: array(
+      obj(
+        {
+          id: choice("A", "B", "C"),
+          at: num(0, 12),
+          end: num(0, 12),
+          focus: choice("balance", "tone", "space", "rhythm", "dynamics", "melody", "arrangement", "other"),
+          comment: str(600),
+          suggestion: str(400),
+        },
+        ["id", "at", "focus", "comment"],
+      ),
+      24,
+      1,
+    ),
+  },
+  [],
+  ["preview", "blind", "reveal", "export"],
+  ["preview", "blind", "reveal"],
+);
+add(
+  "sample",
+  "Check status or retrieve the next contiguous 0.4–12 seconds of an already playing Pilot Bridge output as one audio/wav. Requires an explicit user request to return this audio to the model, the exact instance, fresh expectedPID, nonzero expectedTag, durationMs, allowCapture and confirm. Never starts playback or records a device. No rolling buffer. Fails on stopped, unknown, recording, bypass, seek or a changed ID. The selected bus can include live inputs and other tracks. Never capture unrelated audio or retry automatically.",
+  {
+    instance: str(24),
+    expectedPID: int(1, 2147483647),
+    expectedTag: int(1, 999),
+    durationMs: int(400, 12000),
+    allowCapture: bool,
+    confirm,
+  },
+  ["instance"],
+  ["status", "sample"],
+  ["status"],
+);
 add(
   "automation",
   "Inspect or compare volume and stereo pan automation in local FCPXML files. No referenced media loaded. A numeric comparison cannot verify native project automation, curve shapes or effective sound.",
@@ -976,6 +1126,36 @@ export function validate(name: string, a: Args): string | undefined {
       return "Provide a title and total milestones.";
     if ((a.action === "show" && !a.confirm) || (a.action === "resume" && (!a.review || !a.confirm)))
       return "Showing the panel or resuming changes requires confirmation, and resume requires review.";
+  }
+  if (name === "logic_reference" && a.action === "compare" && !a.otherPath)
+    return "Provide a second file to compare.";
+  if (name === "logic_mix") {
+    if (a.action === "render" && (!a.confirm || !a.plan || !a.directory || a.includeAudio))
+      return "Use an exact preview, plan, unused directory and confirm. For inline audio use preview only.";
+    if (a.action === "preview" && a.directory) return "The output directory is needed only for render.";
+  }
+  if (name === "logic_listen") {
+    if (a.action === "reveal") {
+      if (!a.ticket || !a.listener || !a.preference || !a.observations || a.clips)
+        return "Reveal needs the ticket and actual timestamped listening notes, without sending the files again.";
+    } else if (!Array.isArray(a.clips)) return "Provide local audio clips.";
+    if (
+      a.action === "blind" &&
+      (!a.includeAudio || a.matchLoudness === false || (a.clips as Args[]).length < 2)
+    )
+      return "Blind listening requires at least two matched clips and includeAudio=true.";
+    if (a.matchLoudness === false && a.targetLUFS !== undefined) return "Remove targetLUFS or enable matching.";
+    if (a.action === "export" && (!a.directory || !a.confirm || !a.plan))
+      return "Preview first and confirm a new directory.";
+  }
+  if (name === "logic_sample") {
+    if (typeof a.instance !== "string" || !/^au-[0-9a-f]{16}$/.test(a.instance))
+      return "Identify a loaded Pilot Bridge first.";
+    if (
+      a.action === "sample" &&
+      (!a.expectedTag || !a.expectedPID || !a.durationMs || !a.allowCapture || !a.confirm)
+    )
+      return "Require explicit per-excerpt consent, current host PID, nonzero Bridge ID and duration.";
   }
   if (name === "logic_curve") {
     if (typeof a.instance !== "string" || !/^au-[0-9a-f]{16}$/.test(a.instance))

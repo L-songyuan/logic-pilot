@@ -57,7 +57,7 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     NSDictionary *_task;
     float _levels[2];
     bool _live, _bypassed, _automating;
-    unsigned _mask;
+    unsigned _mask, _audition;
     float _effective[3];
 }
 - (instancetype)initWithUnit:(AudioUnit)unit {
@@ -125,7 +125,7 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     UInt32 bytes = sizeof(frame);
     const auto ok = AudioUnitGetProperty(_unit, pilot::progressProperty, kAudioUnitScope_Global, 0, &frame,
                                          &bytes) == noErr &&
-                    bytes == sizeof(frame) && frame.version == 2;
+                    bytes == sizeof(frame) && frame.version == 3;
     if (ok && _revision != frame.revision) {
         _revision = frame.revision;
         const size_t n = strnlen(frame.message, sizeof(frame.message));
@@ -134,6 +134,7 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
         id parsed = body.length ? [NSJSONSerialization JSONObjectWithData:body options:0 error:nil] : nil;
         _task = [parsed isKindOfClass:[NSDictionary class]] ? parsed : @{};
     }
+    _audition = ok ? frame.audition : 0;
     _bypassed = ok && frame.bypass;
     _live = ok && frame.channels > 0 && !_bypassed;
     _automating = _live && frame.automation != 0;
@@ -171,6 +172,12 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     label(@"Pilot Bridge", NSMakeRect(58, 12, 182, 26), 17, fg, NSFontWeightSemibold);
     label([NSString stringWithFormat:@"ID   %03d", int(std::round(_controls[3].floatValue))],
           NSMakeRect(270, 15, 84, 19), 12, sub, NSFontWeightMedium, false, true);
+    if (_audition) {
+        box(NSMakeRect(362, 11, 111, 24), 12, 0x492d2d);
+        box(NSMakeRect(373, 20, 6, 6), 3, 0xff8880);
+        label([NSString stringWithFormat:@"试听取样  %u%%", _audition-1],
+              NSMakeRect(385, 15, 88, 19), 11, 0xffb4af, NSFontWeightMedium, false, true);
+    }
     NSString *status = !has      ? @"等待连接"
                        : paused  ? @"写入暂停"
                        : done    ? @"任务结束"
@@ -199,7 +206,7 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     NSDictionary *states = @{
         @"staged" : @"分轨已就绪 · 待导入",
         @"visible" : @"已核对工程中的轨道和片段",
-        @"offline" : @"离线音色 · 未导入工程",
+        @"offline" : @"离线制作 · 未导入工程",
         @"pending" : @"等待核对工程"
     };
     NSString *state = has ? (states[text(_task, @"evidence")] ?: @"") : @"未绑定任务";

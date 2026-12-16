@@ -44,9 +44,14 @@ function inspect(path) {
     spawnSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", path]).status === 0,
     "Invalid component signature.",
   );
-  return createHash("sha256")
+  // The host can ship a new editor without changing the DSP binary.
+  // Include the signed resource seal and version when comparing installations.
+  const hash = createHash("sha256")
     .update(readFileSync(join(path, "Contents/MacOS", executable)))
-    .digest("hex");
+    .update(readFileSync(join(path, "Contents/Info.plist")));
+  const resources = join(path, "Contents/_CodeSignature/CodeResources");
+  if (existsSync(resources)) hash.update(readFileSync(resources));
+  return hash.digest("hex");
 }
 function validate() {
   const expected = spawnSync(

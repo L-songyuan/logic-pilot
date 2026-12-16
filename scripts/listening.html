@@ -1,0 +1,1248 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="UTF-8" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; media-src data: blob:; base-uri 'none'; form-action 'none'"
+  />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>试听对比 · Logic Pilot</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --line: #151618;
+      --hint: #b1b3b9;
+      --blue: #79bdff;
+      --gold: #ffcb48;
+      --head: 218px;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font:
+        13px -apple-system,
+        BlinkMacSystemFont,
+        "PingFang SC",
+        sans-serif;
+      color: #f3f4f5;
+      background: #202124;
+      -webkit-font-smoothing: antialiased;
+      font-variant-numeric: tabular-nums;
+    }
+    button,
+    input,
+    textarea {
+      font: inherit;
+      color: inherit;
+    }
+    button {
+      cursor: pointer;
+      padding: 0;
+      border: 0;
+      background: transparent;
+    }
+    button:disabled {
+      opacity: 0.44;
+      cursor: default;
+    }
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible,
+    [tabindex]:focus-visible {
+      outline: 3px solid var(--blue);
+      outline-offset: 2px;
+    }
+    button:hover:not(:disabled) {
+      filter: brightness(1.16);
+    }
+    button:active:not(:disabled) {
+      filter: brightness(0.86);
+    }
+    main {
+      width: min(1140px, calc(100vw - 80px));
+      margin: clamp(34px, 7vh, 92px) auto 32px;
+    }
+    header,
+    .row,
+    .buttons,
+    .tools,
+    .group,
+    .head,
+    .marker,
+    .details,
+    footer {
+      display: flex;
+      align-items: center;
+    }
+    header {
+      gap: 13px;
+      margin: 0 2px 20px;
+    }
+    .icon {
+      border-radius: 10px;
+      width: 41px;
+      height: 41px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(#616369, #3c3e42);
+      box-shadow:
+        inset 0 1px #ffffff38,
+        0 1px 5px #0006;
+      flex: none;
+    }
+    .icon svg {
+      width: 29px;
+      height: 29px;
+      color: #91eb82;
+    }
+    h1 {
+      font-size: 21px;
+      letter-spacing: 0.15px;
+      font-weight: 600;
+      margin: 0;
+      line-height: 1.4;
+    }
+    small,
+    .dim {
+      font-size: 12px;
+      color: var(--hint);
+    }
+    h1,
+    .cut {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .title {
+      min-width: 0;
+      flex: 1;
+    }
+    .title small {
+      display: block;
+      margin-top: 3px;
+      letter-spacing: 0.35px;
+    }
+    .box {
+      border: 1px solid #101113;
+      background: #303136;
+      border-radius: 12px;
+      box-shadow:
+        0 15px 38px #0004,
+        0 4px 10px #0003;
+      overflow: hidden;
+    }
+    .tools {
+      gap: 12px;
+      min-height: 73px;
+      padding: 10px 17px;
+      background: linear-gradient(#46474b, #3e3f43);
+      border-bottom: 1px solid var(--line);
+      box-shadow: inset 0 1px #ffffff18;
+    }
+    .buttons,
+    .group {
+      border-radius: 7px;
+      box-shadow: 0 1px 3px #0004;
+      overflow: hidden;
+      border: 1px solid #1d1e21;
+      flex: none;
+    }
+    .buttons button,
+    .group button,
+    .plain {
+      background: linear-gradient(#626368, #505156);
+      box-shadow: inset 0 1px #ffffff18;
+      border-left: 1px solid #292a2d;
+      height: 34px;
+      min-width: 43px;
+      padding: 0 11px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .buttons button:first-child,
+    .group button:first-child {
+      border: 0;
+    }
+    .plain {
+      height: 29px;
+      min-width: 0;
+      border-radius: 6px;
+      font-size: 12px;
+      border: 1px solid #202125;
+      white-space: nowrap;
+    }
+    svg {
+      display: block;
+      width: 18px;
+      height: 18px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.65;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    #play[aria-pressed="true"] {
+      background: #53a746;
+      color: white;
+    }
+    #loop[aria-pressed="true"] {
+      color: #241b00;
+      background: var(--gold);
+    }
+    #blind[aria-pressed="true"] {
+      box-shadow: inset 0 0 0 1px #ffffff24;
+      background: #2576d1;
+    }
+    .lcd {
+      border-radius: 6px;
+      box-shadow:
+        0 1px #ffffff21,
+        inset 0 2px 4px #0005;
+      background: #1f282f;
+      border: 1px solid #101519;
+      padding: 6px 18px;
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      min-width: 0;
+    }
+    .lcd time {
+      font-size: 21px;
+      line-height: 1.2;
+      color: #d3efff;
+      letter-spacing: 0.8px;
+    }
+    .lcd small {
+      display: block;
+      font-size: 10px;
+      color: #94b5ca;
+      letter-spacing: 0.25px;
+      margin-top: 2px;
+    }
+    .lcd b {
+      font-size: 14px;
+      font-weight: 500;
+      color: #d3efff;
+    }
+    .lcd div + div {
+      border-left: 1px solid #48545c;
+      padding-left: 17px;
+    }
+    .space {
+      flex: 1;
+    }
+    .tools > .dim {
+      margin-right: 1px;
+    }
+    .group button {
+      min-width: 49px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .group button[aria-pressed="true"] {
+      background: var(--sel);
+      color: #0a1b26;
+    }
+    #timeline {
+      position: relative;
+      background: #25262a;
+      --pos: 0%;
+    }
+    .row,
+    .head {
+      border-bottom: 1px solid var(--line);
+    }
+    .head {
+      background: #38393d;
+    }
+    .left {
+      width: var(--head);
+      flex: none;
+      text-align: left;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+    }
+    .head .left {
+      padding: 0 17px;
+      justify-content: space-between;
+      height: 38px;
+      color: #d4d6dc;
+      font-size: 12px;
+    }
+    #ruler,
+    .strip {
+      flex: 1;
+      cursor: crosshair;
+      touch-action: none;
+      position: relative;
+      min-width: 0;
+    }
+    #ruler {
+      height: 38px;
+      background: #292a2e;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    #locator {
+      height: 6px;
+      position: absolute;
+      top: 0;
+      background: var(--gold);
+      display: none;
+    }
+    #timeline.loop #locator {
+      display: block;
+    }
+    .row .left {
+      align-self: stretch;
+      background: #3b3c41;
+      border-right: 1px solid var(--line);
+      gap: 12px;
+      padding: 15px 16px;
+      position: relative;
+    }
+    .row.on .left {
+      background: #515358;
+    }
+    .row .left:before {
+      content: "";
+      position: absolute;
+      width: 4px;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      background: var(--color);
+    }
+    .letter {
+      display: grid;
+      place-items: center;
+      flex: none;
+      width: 29px;
+      height: 29px;
+      font-size: 15px;
+      font-weight: 600;
+      border-radius: 6px;
+      background: #292b30;
+      color: var(--color);
+      border: 1px solid #16191c;
+    }
+    .on .letter {
+      color: #1c2632;
+      background: var(--color);
+      border-color: #16191c55;
+    }
+    .name {
+      min-width: 0;
+      flex: 1;
+    }
+    .name b,
+    .name small {
+      display: block;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .name b {
+      font-size: 14px;
+      font-weight: 550;
+    }
+    .name small {
+      margin-top: 6px;
+      color: #cacbd1;
+      font-size: 11px;
+    }
+    .strip {
+      height: clamp(98px, 13vh, 142px);
+      background: #1f2124;
+    }
+    #cursor {
+      position: absolute;
+      z-index: 3;
+      pointer-events: none;
+      top: 0;
+      bottom: 0;
+      left: calc(var(--head) + (100% - var(--head)) * var(--pos));
+      width: 1px;
+      background: #fff;
+      box-shadow: 0 0 2px #000b;
+    }
+    #cursor:after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: -6px;
+      width: 13px;
+      height: 14px;
+      clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%);
+      background: white;
+    }
+    .marker {
+      padding: 9px 16px;
+      gap: 7px;
+      background: #35363a;
+      color: #d0d2d6;
+      font-size: 12px;
+      border-bottom: 1px solid var(--line);
+    }
+    .marker button {
+      font-size: 11px;
+      font-weight: 500;
+      height: 25px;
+      padding: 0 9px;
+    }
+    #bounds {
+      margin-left: 4px;
+      color: #e0e1e4;
+    }
+    .details {
+      padding: 19px 22px;
+      background: #292a2e;
+      gap: 20px;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      flex: 1;
+      min-width: 0;
+    }
+    .stat {
+      padding: 3px 20px;
+      border-left: 1px solid #494a4f;
+      line-height: 1.55;
+    }
+    .stat:first-child {
+      border-left: 0;
+      padding-left: 0;
+    }
+    .stat b {
+      display: block;
+      font-size: 19px;
+      letter-spacing: 0.15px;
+      font-weight: 500;
+      margin-top: 3px;
+    }
+    .stat small {
+      font-size: 11px;
+    }
+    .stat b span {
+      font-size: 11px;
+      color: #b4b8c0;
+      margin-left: 6px;
+      letter-spacing: 0.15px;
+    }
+    #summary {
+      font-size: 12px;
+      color: #b9bbc2;
+      min-height: 19px;
+      max-width: 235px;
+      line-height: 1.6;
+      text-align: right;
+    }
+    footer {
+      margin: 17px 2px;
+      gap: 12px;
+      color: #a5a8b0;
+      font-size: 12px;
+    }
+    kbd[hidden] {
+      display: none;
+    }
+    kbd {
+      font:
+        11px -apple-system,
+        sans-serif;
+      min-width: 21px;
+      text-align: center;
+      display: inline-block;
+      padding: 2px 5px;
+      color: #c4c5cb;
+      background: #333439;
+      border-radius: 4px;
+      border: 1px solid #4b4c50;
+      box-shadow: 0 1px #0d0e10;
+    }
+    #notes {
+      border-top: 1px solid #434448;
+      margin-top: 23px;
+      padding: 16px 0 0;
+    }
+    #notes[hidden] {
+      display: none;
+    }
+    fieldset {
+      border: 0;
+      padding: 0;
+      margin: 0;
+      display: flex;
+      gap: 9px;
+      align-items: center;
+    }
+    input[type="text"] {
+      min-width: 0;
+      flex: 1;
+      height: 34px;
+      border-radius: 6px;
+      background: #131417;
+      color: white;
+      padding: 0 10px;
+      border: 1px solid #404246;
+    }
+    #notes ol {
+      margin: 12px 0;
+      padding: 0;
+    }
+    #notes li {
+      display: flex;
+      gap: 13px;
+      align-items: center;
+      border-bottom: 1px solid #3e4044;
+      padding: 8px 0;
+    }
+    #notes li button:first-child {
+      color: var(--blue);
+      font-variant-numeric: tabular-nums;
+      flex: none;
+    }
+    #notes li span {
+      flex: 1;
+      overflow-wrap: anywhere;
+    }
+    #notes li button:last-child {
+      color: var(--hint);
+      font-size: 12px;
+    }
+    #message {
+      color: #ffba8a;
+      text-align: center;
+    }
+    @media (max-width: 940px) {
+      main {
+        width: calc(100vw - 40px);
+        margin-top: 36px;
+      }
+      :root {
+        --head: 176px;
+      }
+      .tools > .dim,
+      .marker > .hint {
+        display: none;
+      }
+      .lcd {
+        padding: 7px 13px;
+        gap: 10px;
+      }
+      .tools {
+        gap: 8px;
+        padding: 9px 13px;
+      }
+      .stat {
+        padding: 0 12px;
+      }
+      .details {
+        display: block;
+        padding: 15px 18px;
+      }
+      .stat b {
+        font-size: 17px;
+      }
+      #summary {
+        max-width: none;
+        text-align: left;
+        margin-top: 12px;
+      }
+      .row .left {
+        padding: 12px;
+        gap: 9px;
+      }
+      .group button {
+        min-width: 39px;
+      }
+    }
+    @media (max-width: 700px) {
+      main {
+        width: calc(100vw - 24px);
+        margin-top: 21px;
+      }
+      :root {
+        --head: 110px;
+      }
+      header {
+        gap: 10px;
+        margin-bottom: 15px;
+      }
+      .title h1 {
+        font-size: 18px;
+      }
+      .icon {
+        width: 36px;
+        height: 36px;
+      }
+      .title small {
+        font-size: 11px;
+      }
+      .tools {
+        flex-wrap: wrap;
+        justify-content: space-between;
+        min-height: 0;
+        padding: 10px;
+        gap: 10px;
+      }
+      .lcd {
+        flex: 0 0 100%;
+        order: -1;
+        justify-content: space-around;
+      }
+      .tools > .space,
+      .hint,
+      .head .left small,
+      footer .keys {
+        display: none;
+      }
+      .row .left {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        justify-content: center;
+        padding: 8px 10px 9px 13px;
+        gap: 6px;
+      }
+      .name {
+        width: 100%;
+        flex: none;
+      }
+      .name b {
+        display: -webkit-box;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        font-size: 12px;
+      }
+      .name small {
+        font-size: 10px;
+        margin-top: 4px;
+      }
+      .letter {
+        width: 23px;
+        height: 23px;
+        font-size: 12px;
+      }
+      .strip {
+        height: 105px;
+      }
+      .head .left {
+        padding-left: 13px;
+      }
+      .buttons button,
+      .group button {
+        min-width: 35px;
+        height: 32px;
+        padding: 0 9px;
+      }
+      .group button {
+        font-size: 14px;
+      }
+      .stats {
+        grid-template-columns: repeat(2, 1fr);
+        row-gap: 14px;
+      }
+      .stat:nth-child(odd) {
+        border: 0;
+        padding: 0;
+      }
+      .stat:nth-child(even) {
+        padding-left: 15px;
+      }
+      .marker {
+        gap: 4px;
+        padding: 8px 9px;
+        flex-wrap: wrap;
+      }
+      .marker button {
+        padding: 0 7px;
+      }
+      .details {
+        padding: 15px;
+      }
+      #bounds {
+        font-size: 11px;
+      }
+      footer {
+        margin-top: 13px;
+        gap: 7px;
+      }
+      .plain {
+        padding: 0 9px;
+      }
+      fieldset {
+        flex-wrap: wrap;
+      }
+      fieldset input[type="text"] {
+        flex: 1 0 100%;
+        width: 100%;
+        order: 3;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div class="icon">
+        <svg viewBox="0 0 32 32" aria-hidden="true" stroke-width="2.8">
+          <path d="M4 13v6m6-11v16m6-20v24m6-18v12m6-9v6" />
+        </svg>
+      </div>
+      <div class="title">
+        <h1 id="title"></h1>
+        <small>Logic Pilot　·　试听对比</small>
+      </div>
+      <button class="plain" id="blind" aria-pressed="false">盲听</button>
+    </header>
+    <section class="box" aria-label="试听控制台">
+      <div class="tools">
+        <div class="buttons">
+          <button title="回到起点" id="back" aria-label="回到起点">
+            <svg viewBox="0 0 20 20">
+              <path d="M4 4v12" />
+              <path fill="currentColor" d="m16 4-9 6 9 6Z" />
+            </svg>
+          </button>
+          <button title="播放或暂停（空格）" id="play" aria-label="播放" aria-pressed="false">
+            <svg viewBox="0 0 20 20"><path id="playIcon" d="M5 3 17 10 5 17Z" fill="currentColor" /></svg>
+          </button>
+          <button title="循环（L）" id="loop" aria-label="循环" aria-pressed="false">
+            <svg viewBox="0 0 22 22">
+              <path d="m14 2 4 4-4 4m4-4H6a3 3 0 0 0-3 3v2m5 9-4-4 4-4m-4 4h12a3 3 0 0 0 3-3v-2" />
+            </svg>
+          </button>
+        </div>
+        <div class="lcd">
+          <div><time id="time">00:00.00</time><small>播放位置</small></div>
+          <div><b id="length"></b><small>片段长度</small></div>
+          <div><b id="rate"></b><small>采样率</small></div>
+        </div>
+        <div class="space"></div>
+        <span class="dim">切换版本</span>
+        <div class="group" id="variants" role="group" aria-label="切换版本"></div>
+      </div>
+      <div id="timeline">
+        <div class="head">
+          <div class="left"><span>版本</span><small>立体声</small></div>
+          <div id="ruler" role="slider" tabindex="0" aria-label="定位试听" aria-valuemin="0">
+            <canvas></canvas>
+            <div id="locator"></div>
+          </div>
+        </div>
+        <div id="lanes"></div>
+        <div id="cursor"></div>
+      </div>
+      <div class="marker">
+        <button class="plain" id="in" title="在播放位置设循环起点 [">设起点</button>
+        <button class="plain" id="out" title="在播放位置设循环终点 ]">设终点</button>
+        <button class="plain" id="reset">全段</button>
+        <span id="bounds"></span>
+        <div class="space"></div>
+        <span class="hint">点按或拖动波形定位</span>
+      </div>
+      <div class="details">
+        <div class="stats">
+          <div class="stat"><small>试听响度</small><b id="integrated"></b></div>
+          <div class="stat"><small>估算真峰值</small><b id="peak"></b></div>
+          <div class="stat"><small>相位相关性</small><b id="phase"></b></div>
+          <div class="stat"><small>试听增益</small><b id="gain"></b></div>
+        </div>
+        <div id="summary" role="status"></div>
+      </div>
+    </section>
+    <footer>
+      <span class="keys"
+        ><kbd>空格</kbd> 播放　 <kbd>1</kbd> <kbd class="second">2</kbd> <kbd class="third">3</kbd> 切换　
+        <kbd>L</kbd> 循环</span
+      >
+      <div class="space"></div>
+      <span>本地试听 · 不改原件</span><button id="memo" class="plain" aria-expanded="false">听感笔记</button>
+    </footer>
+    <section id="notes" hidden>
+      <form id="write">
+        <fieldset>
+          <span id="stamp"></span
+          ><input
+            type="text"
+            maxlength="500"
+            id="text"
+            placeholder="记下这段的乐器、听感或修改建议"
+            aria-label="听感笔记"
+            required
+          />
+          <button type="submit" class="plain">添加</button
+          ><button type="button" id="save" class="plain" disabled>导出笔记</button>
+        </fieldset>
+      </form>
+      <ol id="entries"></ol>
+      <small>笔记仅保留在本页，关闭前可导出为 JSON。</small>
+    </section>
+    <p id="message" role="alert"></p>
+  </main>
+  <script>
+    "use strict";
+    const data = /*STUDIO_DATA*/ null;
+    const $ = (id) => document.getElementById(id),
+      el = (tag, cls, text) => {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined) e.textContent = text;
+        return e;
+      };
+    const colors = ["#66b5ff", "#8bd383", "#c29afc"],
+      names = ["A", "B", "C"],
+      duration = data.seconds,
+      seq = data.clips.map((c, i) => i);
+    document.querySelector(".second").hidden = seq.length < 2;
+    document.querySelector(".third").hidden = seq.length < 3;
+    const fixed = (n, d = 2) => Number(n).toFixed(d),
+      sec = (n) => fixed(n) + " s",
+      time = (n) => "00:" + fixed(n).padStart(5, "0");
+    let context,
+      buffers,
+      channels = [],
+      origin = 0,
+      playing = false,
+      loading = false,
+      blind = false,
+      loop = false,
+      from = 0,
+      to = duration,
+      cursor = 0,
+      choice = 0,
+      drag = false,
+      resume = false,
+      frame = 0;
+    let order = seq.slice(),
+      notes = [],
+      stamp = null,
+      round = 0;
+    $("title").textContent = data.title;
+    document.title = data.title + " · Logic Pilot";
+    $("length").textContent = sec(duration);
+    $("ruler").setAttribute("aria-valuemax", String(duration));
+    const matched = data.matched,
+      canBlind = matched && seq.length > 1 && data.clips.every((c) => c.rate === data.clips[0].rate);
+    $("blind").disabled = !canBlind;
+    if (!canBlind) $("blind").title = "盲听需要至少两段已匹配响度且采样率相同的音频";
+    function current() {
+      if (!playing) return cursor;
+      const t = Math.max(cursor, context.currentTime - origin);
+      return loop && t >= to ? from + ((t - from) % (to - from)) : Math.min(t, duration);
+    }
+    function tick() {
+      cancelAnimationFrame(frame);
+      const t = current();
+      $("cursor").parentElement.style.setProperty("--pos", String(t / duration));
+      $("time").textContent = time(t);
+      $("ruler").setAttribute("aria-valuenow", fixed(t, 3));
+      if (!stamp) $("stamp").textContent = names[choice] + " · " + sec(t);
+      if (!playing) return;
+      if (!loop && t >= duration) {
+        stop();
+        return;
+      }
+      frame = requestAnimationFrame(tick);
+    }
+    function pressed(id, state) {
+      $(id).setAttribute("aria-pressed", String(state));
+    }
+    function stop() {
+      cursor = current();
+      playing = false;
+      for (const src of channels) {
+        try {
+          src.node.stop();
+        } catch {}
+        src.node.disconnect();
+        src.gain.disconnect();
+      }
+      channels = [];
+      pressed("play", false);
+      $("play").setAttribute("aria-label", "播放");
+      $("playIcon").setAttribute("d", "M5 3 17 10 5 17Z");
+      tick();
+    }
+    function launch() {
+      if (loop && (cursor < from || cursor >= to)) cursor = from;
+      if (!loop && cursor >= duration - 0.001) cursor = 0;
+      const start = context.currentTime + 0.025;
+      origin = start - cursor;
+      channels = buffers.map((buffer, i) => {
+        const node = context.createBufferSource(),
+          gain = context.createGain();
+        node.buffer = buffer;
+        node.connect(gain);
+        gain.connect(context.destination);
+        node.loop = loop;
+        node.loopStart = from;
+        node.loopEnd = to;
+        gain.gain.value = order[choice] === i ? 1 : 0;
+        node.start(start, cursor);
+        return { node, gain };
+      });
+      playing = true;
+      pressed("play", true);
+      $("play").setAttribute("aria-label", "暂停");
+      $("playIcon").setAttribute("d", "M5 4H8V16H5ZM12 4H15V16H12Z");
+      tick();
+    }
+    async function play() {
+      if (loading) return;
+      if (playing) {
+        stop();
+        return;
+      }
+      loading = true;
+      $("play").disabled = true;
+      try {
+        if (!context) context = new (window.AudioContext || window.webkitAudioContext)();
+        await context.resume();
+        if (!buffers)
+          buffers = await Promise.all(
+            data.clips.map((c) => {
+              const wave = atob(c.audio),
+                bytes = new Uint8Array(wave.length);
+              for (let j = 0; j < wave.length; j++) bytes[j] = wave.charCodeAt(j);
+              return context.decodeAudioData(bytes.buffer);
+            }),
+          );
+        if (!document.hidden) launch();
+      } catch {
+        stop();
+        $("message").textContent = "浏览器未能解码试听音频。可在同目录直接打开 WAV。";
+      } finally {
+        loading = false;
+        $("play").disabled = false;
+      }
+    }
+    function jump(t) {
+      const again = playing;
+      stop();
+      cursor = Math.min(duration, Math.max(0, t));
+      if (loop && (cursor < from || cursor >= to)) {
+        loop = false;
+        paintRange();
+      }
+      if (again) launch();
+      else tick();
+    }
+    function paintRange() {
+      pressed("loop", loop);
+      $("timeline").classList.toggle("loop", loop);
+      $("locator").style.left = (100 * from) / duration + "%";
+      $("locator").style.width = (100 * (to - from)) / duration + "%";
+      $("bounds").textContent = fixed(from) + " – " + sec(to);
+    }
+    function region(a, b, on) {
+      if (b - a < 0.08) {
+        $("message").textContent = "循环终点须比起点至少晚 0.08 秒。";
+        return;
+      }
+      $("message").textContent = "";
+      const again = playing;
+      stop();
+      from = a;
+      to = b;
+      loop = on;
+      if (loop && (cursor < from || cursor >= to)) cursor = from;
+      paintRange();
+      if (again) launch();
+      else tick();
+    }
+    function measure(canvas) {
+      const r = canvas.getBoundingClientRect(),
+        scale = Math.min(3, window.devicePixelRatio || 1);
+      canvas.width = Math.round(r.width * scale);
+      canvas.height = Math.round(r.height * scale);
+      const x = canvas.getContext("2d");
+      x.scale(scale, scale);
+      return [x, r.width, r.height];
+    }
+    function paint() {
+      const [ctx, w] = measure($("ruler").querySelector("canvas"));
+      const step = w / duration > 120 ? 0.5 : w / duration > 58 ? 1 : w / duration > 30 ? 2 : 3;
+      ctx.font = "11px -apple-system, sans-serif";
+      for (let t = 0; t < duration; t += step / 4) {
+        const x = Math.round((t / duration) * w);
+        ctx.fillStyle = "#707176";
+        ctx.fillRect(x, t % step === 0 ? 28 : 33, 1, t % step === 0 ? 10 : 5);
+        if (t % step === 0 && x < w - 30) {
+          ctx.fillStyle = "#d3d5da";
+          ctx.fillText(fixed(t, step === 0.5 ? 1 : 0) + " s", x + 6, 21);
+        }
+      }
+      const max = Math.max(1600, ...data.clips.flatMap((c) => c.waveform.map((v) => Math.max(-v[0], v[1]))));
+      document.querySelectorAll(".strip canvas").forEach((canvas, i) => {
+        const source = data.clips[order[i]],
+          wave = source.waveform,
+          [x, w, h] = measure(canvas),
+          selected = i === choice,
+          c = colors[i];
+        const center = h / 2,
+          scale = (h - 32) / (2 * max);
+        x.fillStyle = c + (selected ? "2b" : "14");
+        x.fillRect(0, 4, w, h - 8);
+        x.fillStyle = c + (selected ? "b2" : "55");
+        x.fillRect(0, 4, w, 4);
+        x.fillRect(0, h - 5, w, 1);
+        x.fillStyle = "#ffffff0e";
+        for (let t = 0; t < duration; t += step) x.fillRect(Math.round((t / duration) * w), 8, 1, h - 12);
+        x.fillStyle = c + "65";
+        x.fillRect(0, center, w, 1);
+        if (blind) {
+          x.fillStyle = "#dadee9";
+          x.font = "12px -apple-system, sans-serif";
+          x.textAlign = "center";
+          x.fillText("盲听 · " + names[i], w / 2, center - 9);
+          return;
+        }
+        x.fillStyle = c + (selected ? "ff" : "99");
+        x.beginPath();
+        for (let j = 0; j < wave.length; j++)
+          x.lineTo((j * w) / (wave.length - 1), center - wave[j][1] * scale - 0.5);
+        for (let j = wave.length - 1; j >= 0; j--)
+          x.lineTo((j * w) / (wave.length - 1), center - wave[j][0] * scale + 0.5);
+        x.closePath();
+        x.fill();
+      });
+    }
+    function stat(k, v, unit, d = 2) {
+      const t = $(k);
+      t.replaceChildren();
+      t.append(blind || typeof v !== "number" ? "—" : fixed(v, d));
+      if (unit) t.append(el("span", "", unit));
+    }
+    function select(i) {
+      if (i < 0 || i >= order.length) return;
+      choice = i;
+      if (playing) {
+        const now = context.currentTime;
+        channels.forEach(({ gain }, j) => {
+          const level = gain.gain;
+          if (level.cancelAndHoldAtTime) level.cancelAndHoldAtTime(now);
+          else {
+            const v = level.value;
+            level.cancelScheduledValues(now);
+            level.setValueAtTime(v, now);
+          }
+          level.linearRampToValueAtTime(order[choice] === j ? 1 : 0, now + 0.012);
+        });
+      }
+      document.querySelectorAll(".row").forEach((e, j) => {
+        e.classList.toggle("on", j === choice);
+        e.querySelector("button").setAttribute("aria-pressed", String(j === choice));
+        $("variants").children[j].setAttribute("aria-pressed", String(j === choice));
+      });
+      const c = data.clips[order[i]];
+      $("rate").textContent = c.rate / 1000 + " kHz";
+      stat("integrated", c.integrated, "LUFS");
+      stat("peak", c.peak, "dBTP");
+      stat("phase", c.correlation, "");
+      stat("gain", c.gain, "dB");
+      $("summary").textContent = blind
+        ? "已随机排序，揭晓后显示测量结果。"
+        : seq.length === 1
+          ? "读数来自当前试听副本。"
+          : matched
+            ? "已匹配响度，实测差 " + fixed(data.spread) + " LU。"
+            : "响度未匹配，比较时留意音量差。";
+      paint();
+      tick();
+    }
+    function scrubbable(surface, i) {
+      const scrub = (e) => {
+        const rect = surface.getBoundingClientRect();
+        jump(((e.clientX - rect.left) * duration) / rect.width);
+      };
+      surface.onpointerdown = (e) => {
+        if (e.button !== 0 || drag) return;
+        resume = playing;
+        stop();
+        drag = true;
+        surface.setPointerCapture(e.pointerId);
+        if (i !== undefined) select(i);
+        scrub(e);
+      };
+      surface.onpointermove = (e) => {
+        if (drag && surface.hasPointerCapture(e.pointerId)) scrub(e);
+      };
+      surface.onlostpointercapture = () => {
+        if (!drag) return;
+        drag = false;
+        if (resume && !document.hidden) launch();
+      };
+    }
+    function build() {
+      $("lanes").replaceChildren();
+      $("variants").replaceChildren();
+      order.forEach((id, i) => {
+        const take = data.clips[id],
+          row = el("div", "row"),
+          head = el("button", "left"),
+          name = el("span", "name"),
+          strip = el("div", "strip"),
+          button = el("button", "", names[i]);
+        row.style.setProperty("--color", colors[i]);
+        button.style.setProperty("--sel", colors[i]);
+        button.onclick = head.onclick = () => select(i);
+        button.setAttribute("aria-label", "切换到版本 " + names[i]);
+        name.append(
+          el("b", "", blind ? "版本 " + names[i] : take.label),
+          el("small", "", blind ? "已隐藏信息" : "起点 " + sec(take.start)),
+        );
+        head.append(el("span", "letter", names[i]), name);
+        strip.append(el("canvas"));
+        scrubbable(strip, i);
+        row.append(head, strip);
+        $("lanes").append(row);
+        $("variants").append(button);
+      });
+      select(choice);
+    }
+    function writeNotes() {
+      $("entries").replaceChildren();
+      $("save").disabled = !notes.length || blind;
+      notes.forEach((n, i) => {
+        if (blind && n.round !== round) return;
+        const li = el("li"),
+          t = el("button", "", (blind ? n.blind : data.clips[n.source].id) + " · " + sec(n.at)),
+          del = el("button", "", "删除");
+        t.onclick = () => {
+          select(order.indexOf(n.source));
+          jump(n.at);
+        };
+        del.onclick = () => {
+          notes.splice(i, 1);
+          writeNotes();
+        };
+        li.append(t, el("span", "", n.comment), del);
+        $("entries").append(li);
+      });
+    }
+    $("blind").onclick = () => {
+      if (stamp && $("text").value.trim()) {
+        $("message").textContent = "先添加当前笔记，再切换盲听模式。";
+        return;
+      }
+      stop();
+      stamp = null;
+      $("message").textContent = "";
+      const prev = order[choice];
+      blind = !blind;
+      order = seq.slice();
+      if (blind) {
+        round++;
+        for (let n = order.length - 1; n > 0; n--) {
+          const i = crypto.getRandomValues(new Uint32Array(1))[0] % (n + 1);
+          [order[i], order[n]] = [order[n], order[i]];
+        }
+        choice = 0;
+      } else {
+        $("message").textContent = "刚才的 " + names[choice] + " 是「" + data.clips[prev].label + "」。";
+        choice = prev;
+      }
+      pressed("blind", blind);
+      $("blind").textContent = blind ? "揭晓版本" : "盲听";
+      writeNotes();
+      build();
+    };
+    $("memo").onclick = () => {
+      const show = $("notes").hidden;
+      $("notes").hidden = !show;
+      $("memo").setAttribute("aria-expanded", String(show));
+      if (show) $("text").focus();
+    };
+    $("text").oninput = () => {
+      if (!$("text").value.trim()) {
+        stamp = null;
+        tick();
+        return;
+      }
+      if (!stamp)
+        stamp = {
+          source: order[choice],
+          at: +fixed(current(), 4),
+          blind: blind ? names[choice] : undefined,
+          round,
+        };
+      $("stamp").textContent = (stamp.blind || data.clips[stamp.source].id) + " · " + sec(stamp.at);
+    };
+    $("write").onsubmit = (e) => {
+      e.preventDefault();
+      $("text").oninput();
+      if (!stamp) return;
+      notes.push({ ...stamp, comment: $("text").value.trim() });
+      stamp = null;
+      $("text").value = "";
+      writeNotes();
+      tick();
+    };
+    $("save").onclick = () => {
+      if (!notes.length || blind) return;
+      const items = notes.map((n) => ({
+        ...n,
+        label: data.clips[n.source].label,
+        source: n.source + 1,
+        sourceTime: +fixed(n.at + data.clips[n.source].start, 4),
+      }));
+      const link = el("a");
+      link.download = "听感笔记.json";
+      link.href = URL.createObjectURL(
+        new Blob([JSON.stringify({ title: data.title, notes: items }, null, 2)], { type: "application/json" }),
+      );
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1500);
+    };
+    $("back").onclick = () => jump(loop ? from : 0);
+    $("play").onclick = play;
+    $("loop").onclick = () => region(from, to, !loop);
+    $("in").onclick = () => region(current(), to, true);
+    $("out").onclick = () => region(from, current(), true);
+    $("reset").onclick = () => region(0, duration, false);
+    scrubbable($("ruler"));
+    document.addEventListener("keydown", (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.target.tagName === "INPUT" || e.isComposing) return;
+      const key = e.key.toLowerCase();
+      if (key === " " && e.target.tagName === "BUTTON" && e.target.matches(":focus-visible")) return;
+      const keys = {
+        " ": play,
+        l: $("loop").onclick,
+        "[": $("in").onclick,
+        "]": $("out").onclick,
+        arrowright: () => jump(current() + 0.25),
+        arrowleft: () => jump(current() - 0.25),
+        home: $("back").onclick,
+        1: () => select(0),
+        2: () => select(1),
+        3: () => select(2),
+      };
+      if (Object.hasOwn(keys, key)) {
+        e.preventDefault();
+        if (!e.repeat || key.startsWith("arrow")) keys[key]();
+      }
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        resume = false;
+        stop();
+      }
+    });
+    window.addEventListener("pagehide", stop);
+    paintRange();
+    build();
+    new ResizeObserver(paint).observe($("timeline"));
+  </script>
+</html>

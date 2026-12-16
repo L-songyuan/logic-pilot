@@ -14,6 +14,10 @@ export async function discover(args: Args, signal?: AbortSignal): Promise<Outcom
   const normalized = query.normalize("NFKC").toLowerCase();
   const compact = normalized.replace(/[\s_\-]+/g, "");
   const specialized: [RegExp, string][] = [
+    [/(插件取样|插件输出|通道取样|播放取样|bridge取样)/, "sample"],
+    [/(盲听|等响|音频对比|版本对比|试听对比|ab试听|听感笔记)/, "listen"],
+    [/(参考曲|和弦识别|调性分析|调性识别|频谱|节拍分析|节拍检测)/, "reference"],
+    [/(离线混音|分轨混音|响度目标|目标响度|导出分轨|离线母带|频率遮蔽)/, "mix"],
     [/(插件节拍|插件自动化|bridge曲线|增益曲线|宽度曲线)/, "curve"],
     [/(核对自动化|读取自动化|比较自动化|关键帧)/, "automation"],
     [/(编排|时间线剪辑|片段拆分|声像曲线|音量曲线|分轨自动化)/, "arrange"],
