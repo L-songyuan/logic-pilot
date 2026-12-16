@@ -188,7 +188,7 @@ struct MCUState {
                 queryAt = 0
                 return [syx(3, Self.serial)]
             case 0x13 where b[4] == model && payload == [0]:
-                return [syx(0x14, Array("2.0.0".utf8))]
+                return [syx(0x14, Array(SurfaceService.build.utf8))]
             case 0x0f where b[4] == model && payload == [0x7f]:
                 self = MCUState()
                 return []

@@ -1,6 +1,6 @@
 {
   "name": "logic-pilot-mcp",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Local MCP control for Logic Pro",
   "type": "module",
   "private": true,
@@ -18,12 +18,13 @@
     "start": "node dist/main.mjs",
     "test:surface": "bash scripts/test-surface.sh",
     "test:install": "node test/installer.integration.mjs",
+    "test:midi-fx": "bash scripts/test-midi-fx.sh",
     "test:au": "bash scripts/test-au.sh",
     "test:native": "bash scripts/test-native.sh",
     "guide": "node scripts/guide.mjs",
     "guide:local": "node scripts/guide.mjs --local",
     "verify:codex": "node scripts/verify-codex.mjs",
-    "check": "npm run build && npm test && npm run test:native && npm run test:surface && npm run guide",
+    "check": "npm run build && npm test && npm run test:native && npm run test:surface && npm run test:midi-fx && npm run guide",
     "format": "xcrun swift-format format --in-place --parallel native/*.swift test/*.swift && prettier --write src/*.ts scripts/*.mjs test/*.mjs assets/*.js",
     "au": "node scripts/component.mjs",
     "package:local": "node scripts/pack.mjs"

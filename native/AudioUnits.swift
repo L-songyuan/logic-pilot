@@ -2,13 +2,18 @@ import AudioToolbox
 import Foundation
 
 enum PilotUnits {
-    static let fields = ["trim", "balance", "width", "tag"]
-    static let ranges: [ClosedRange<Double>] = [-60...6, -100...100, 0...200, 0...999]
+    static let audioFields = ["trim", "balance", "width", "tag"]
+    static let audioRanges: [ClosedRange<Double>] = [-60...6, -100...100, 0...200, 0...999]
     static func enrich(_ reply: Obj) -> Obj {
         var data = reply
         let age = reply.number("ageMs")
         let active = !reply.flag("bypass") && (age.map { $0 >= 0 && $0 < 1500 } ?? false)
         data["freshRender"] = active
+        if reply.str("instance").hasPrefix("mf-") {
+            data["scope"] =
+                "One Pilot MIDI instance. Event counters are local to this load. Parameters transform incoming events only. No playback, raw MIDI export or region editing."
+            return data
+        }
         data["scope"] =
             "One Pilot Bridge instance. Render values are last observed; transport is available only if the host supplied callbacks. No raw audio leaves the audio unit."
         if var render = reply["render"] as? Obj {
@@ -28,21 +33,24 @@ enum PilotUnits {
         }
         return enrich(reply)
     }
-    static func instances() -> [Obj] {
+    static func instances(midi: Bool) -> [Obj] {
         let paths = (try? fm.contentsOfDirectory(atPath: LocalChannel.directory.path)) ?? []
-        return paths.filter { $0.hasPrefix("au-") && $0.hasSuffix(".sock") }.sorted().prefix(128).compactMap {
-            name -> Obj? in
-            let id = String(name.dropLast(5))
-            guard let d = try? read(id) else { return nil }
-            return compact([
-                "instance": id, "pid": d["pid"], "parameters": d["parameters"], "bypass": d["bypass"],
-                "freshRender": d["freshRender"], "ageMs": d["ageMs"], "sequence": d["sequence"],
-            ])
-        }
+        return paths.filter { $0.hasPrefix(midi ? "mf-" : "au-") && $0.hasSuffix(".sock") }.sorted().prefix(128)
+            .compactMap {
+                name -> Obj? in
+                let id = String(name.dropLast(5))
+                guard let d = try? read(id) else { return nil }
+                return compact([
+                    "instance": id, "outputConnected": d["outputConnected"], "pid": d["pid"],
+                    "parameters": d["parameters"], "bypass": d["bypass"],
+                    "freshRender": d["freshRender"], "ageMs": d["ageMs"], "sequence": d["sequence"],
+                ])
+            }
     }
-    static func registered() -> Bool {
+    static func registered(midi: Bool) -> Bool {
         var desc = AudioComponentDescription(
-            componentType: kAudioUnitType_Effect, componentSubType: 0x506c_6232, componentManufacturer: 0x4c50_696c,
+            componentType: midi ? kAudioUnitType_MIDIProcessor : kAudioUnitType_Effect,
+            componentSubType: midi ? 0x506c_6d32 : 0x506c_6232, componentManufacturer: 0x4c50_696c,
             componentFlags: 0, componentFlagsMask: 0)
         return AudioComponentFindNext(nil, &desc) != nil
     }
@@ -106,21 +114,27 @@ enum PilotUnits {
                     : "No new rendered block observed. Silence cannot be inferred. Playback was not started.",
             ]))
     }
-    static func handle(_ a: Obj) throws -> Obj {
+    static func handle(_ a: Obj, midi: Bool) throws -> Obj {
+        let fields = midi ? ["transpose", "velocity", "tag"] : audioFields
+        let ranges: [ClosedRange<Double>] = midi ? [-24...24, 1...200, 0...999] : audioRanges
         let action = try a.require("action")
         if action == "list" {
-            let list = instances()
+            let list = instances(midi: midi)
             return observed([
-                "registered": registered(), "instances": list, "count": list.count,
-                "scope":
-                    "Initialized Pilot Bridge effects only. Insert in an audio FX slot and use a different Bridge ID per strip. A silent, bypassed or suspended instance may have no recent render.",
+                "registered": registered(midi: midi), "instances": list, "count": list.count,
+                "scope": midi
+                    ? "Pilot MIDI processors in local audio hosts. Confirm instance and Bridge ID on the target MIDI FX strip. No event data or source MIDI clips are read."
+                    : "Initialized Pilot Bridge effects only. Insert in an audio FX slot and use a different Bridge ID per strip. A silent, bypassed or suspended instance may have no recent render."
+                    ,
             ])
         }
         let id = try a.require("instance")
-        guard id.hasPrefix("au-") else { throw Problem("invalid_instance", "Choose an instance from logic_au list.") }
+        guard id.hasPrefix(midi ? "mf-" : "au-") else {
+            throw Problem("invalid_instance", "Choose an instance of this effect from its list.")
+        }
         let before = try read(id)
         if action == "read" { return before }
-        if action == "meter" { return try meter(id, before, max(100, min(a.int("durationMs", 1000), 8000))) }
+        if !midi && action == "meter" { return try meter(id, before, max(100, min(a.int("durationMs", 1000), 8000))) }
         if action == "wait" {
             let start = a.int("afterSequence", before.int("sequence"))
             let end =
@@ -143,11 +157,14 @@ enum PilotUnits {
         }
         guard action == "set", a.flag("confirm"), let field = fields.firstIndex(of: a.str("parameter")),
             let value = a.number("value"), let expected = a.number("expected"), value.isFinite, expected.isFinite,
-            ranges[field].contains(value), field != 3 || value.rounded() == value
+            ranges[field].contains(value), (!midi && field != 3) || value.rounded() == value,
+            !midi
+                || (ranges[field].contains(expected) && expected.rounded() == expected
+                    && a.number("expectedTag") != nil)
         else {
             throw Problem(
                 "au_parameter",
-                "Provide an explicit instance, expected, confirm and an in-range trim, balance, width or integer tag."
+                "Provide instance, expected, confirm and a parameter value in range. MIDI FX requires integer parameters and expectedTag."
             )
         }
         guard let params = before["parameters"] as? Obj, let current = params.number(fields[field]),
@@ -167,7 +184,10 @@ enum PilotUnits {
                 "Parameter already has the requested value.")
         }
         // One command, one exact socket. Do not route by mutable track name or a tag alone.
-        let cmd = "SET \(id) \(field) \(expected) \(value)"
+        let cmd =
+            midi
+            ? "SET \(id) \(field) \(Int(expected)) \(Int(value)) \(a.int("expectedTag"))"
+            : "SET \(id) \(field) \(expected) \(value)"
         let reply = try LocalChannel.request(id, line: Data(cmd.utf8), write: true)
         if ["refused", "uncertain"].contains(reply.str("status")) { return reply }
         guard reply.str("instance") == id, reply.int("pid") == before.int("pid") else {
@@ -175,14 +195,26 @@ enum PilotUnits {
         }
         ms(55)
         let after = try read(id)
-        let actual = (after["parameters"] as? Obj)?.number(fields[field])
-        let applied = ["appliedTrim", "appliedBalance", "appliedWidth", "appliedTag"][field]
+        let finalParams = after["parameters"] as? Obj
+        guard before.int("pid") == after.int("pid"),
+            fields[field] == "tag" || finalParams?.number("tag") == params.number("tag")
+        else {
+            throw Problem(
+                "au_reloaded", "Instance identity or tag changed during readback. Check the host before retrying.")
+        }
+        let actual = finalParams?.number(fields[field])
+        let applied =
+            (midi
+            ? ["appliedTranspose", "appliedVelocity", "appliedTag"]
+            : ["appliedTrim", "appliedBalance", "appliedWidth", "appliedTag"])[field]
         let render = after["render"] as? Obj
         let rendered =
             after.flag("freshRender") && after.int("sequence") > before.int("sequence")
-            && abs((render?.number(applied) ?? .infinity) - value) < 0.00002 && render?.int("smoothingFrames") == 0
+            && abs((render?.number(applied) ?? .infinity) - value) < 0.00002
+            && (midi ? after.flag("outputConnected") : render?.int("smoothingFrames") == 0)
         let summary = compact([
             "instance": id, "parameter": fields[field], "before": current, "requested": value, "actual": actual,
+            "changed": actual.map { abs($0 - current) > 0.00001 },
             "newRenderObserved": rendered, "parameters": after["parameters"],
         ])
         if abs((actual ?? .infinity) - value) < 0.00002 {

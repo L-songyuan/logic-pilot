@@ -43,7 +43,11 @@ class LocalPort {
             return false;
         char nonce[17] = {};
         std::snprintf(nonce, sizeof(nonce), "%08x%08x", arc4random(), arc4random());
+        #if defined(LOGIC_PILOT_MIDI_FX)
+        id = std::string("mf-") + nonce;
+#else
         id = std::string("au-") + nonce;
+#endif
         auto dest = parent + "/ipc/" + id + ".sock";
         sockaddr_un addr{};
         if (dest.size() >= sizeof(addr.sun_path))

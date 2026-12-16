@@ -32,17 +32,25 @@ if [[ ! -f "$build/libAU.a" ]] || [[ "${REBUILD_SDK:-0}" == 1 ]]; then
 fi
 tmp="$base/au-$$"
 trap 'rm -rf "$tmp"' EXIT
-name="Logic Pilot Bridge.component"
-out="$tmp/$name"
-mkdir -p "$out/Contents/MacOS" "$out/Contents/Resources"
-cp audio-unit/PilotBridge.plist "$out/Contents/Info.plist"
-cp "$sdk/LICENSE.txt" "$out/Contents/Resources/AudioUnitSDK-LICENSE.txt"
-printf '%s\n' "Apple AudioUnitSDK 1.4.0 ($sdkRev), Copyright Apple Inc., Apache 2.0" "https://github.com/apple/AudioUnitSDK" >"$out/Contents/Resources/NOTICE.txt"
-plutil -lint "$out/Contents/Info.plist"
-xcrun clang++ -std=c++23 -mmacosx-version-min=14.0 -I"$sdk/include" -O2 -fvisibility=hidden -Wall -Wextra \
-  audio-unit/PilotBridge.cpp "$build/libAU.a" -bundle -framework CoreAudio -framework CoreFoundation \
-  -framework AudioToolbox -framework AudioUnit -framework CoreServices -o "$out/Contents/MacOS/PilotBridge"
-codesign --force -s - --timestamp=none "$out"
-codesign --verify --strict "$out"
-if [[ -e "dist/$name" ]];then mv "dist/$name" "$tmp/previous.component";fi
-mv "$out" "dist/$name"
+for unit in PilotBridge PilotMIDI; do
+  if [[ "$unit" == PilotBridge ]]; then
+    name="Logic Pilot Bridge.component"
+    extra=()
+  else
+    name="Logic Pilot MIDI.component"
+    extra=(-framework CoreMIDI)
+  fi
+  out="$tmp/$name"
+  mkdir -p "$out/Contents/MacOS" "$out/Contents/Resources"
+  cp "audio-unit/$unit.plist" "$out/Contents/Info.plist"
+  cp "$sdk/LICENSE.txt" "$out/Contents/Resources/AudioUnitSDK-LICENSE.txt"
+  printf '%s\n' "Apple AudioUnitSDK 1.4.0 ($sdkRev), Copyright Apple Inc., Apache 2.0" "https://github.com/apple/AudioUnitSDK" >"$out/Contents/Resources/NOTICE.txt"
+  plutil -lint "$out/Contents/Info.plist"
+  xcrun clang++ -std=c++23 -mmacosx-version-min=14.0 -I"$sdk/include" -O2 -fvisibility=hidden -Wall -Wextra \
+    "audio-unit/$unit.cpp" "$build/libAU.a" -bundle -framework CoreAudio -framework CoreFoundation \
+    -framework AudioToolbox -framework AudioUnit -framework CoreServices ${extra[@]+"${extra[@]}"} -o "$out/Contents/MacOS/$unit"
+  codesign --force -s - --timestamp=none "$out"
+  codesign --verify --strict "$out"
+  if [[ -e "dist/$name" ]];then mv "dist/$name" "$tmp/previous-$unit.component";fi
+  mv "$out" "dist/$name"
+done

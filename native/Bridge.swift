@@ -16,14 +16,15 @@ struct LogicBridge {
         if operation == "live_midi" && a.str("action") == "ports" {
             return observed(["inputs": LogicEndpoint.available().map(\.item)])
         }
-        if operation == "au", ControlMode.read["au"]?.contains(a.str("action")) == true {
-            return try PilotUnits.handle(a)
+        if operation == "au" || operation == "midi_fx", ControlMode.read[operation]?.contains(a.str("action")) == true
+        {
+            return try PilotUnits.handle(a, midi: operation == "midi_fx")
         }
         if operation == "surface", a.str("action") == "status" { return try SurfaceService.handle(a) }
         let lock = try ExclusiveAccess()
-        if operation == "au" {
+        if operation == "au" || operation == "midi_fx" {
             defer { lock.release() }
-            return try PilotUnits.handle(a)
+            return try PilotUnits.handle(a, midi: operation == "midi_fx")
         }
         if operation == "surface" {
             defer { lock.release() }
@@ -84,7 +85,7 @@ struct LogicBridge {
             if !ControlMode.interactive
                 && [
                     "transport", "tracks", "regions", "batch", "mixer", "events", "ui", "project", "plugins",
-                    "live_midi", "surface", "au",
+                    "live_midi", "surface", "au", "midi_fx",
                 ].contains(o.str("op"))
             {
                 let args = o["args"] as? Obj ?? [:]

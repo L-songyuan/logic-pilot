@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+ <key>CFBundleIdentifier</key><string>local.logicpilot.PilotMIDI</string>
+ <key>CFBundleExecutable</key><string>PilotMIDI</string>
+ <key>CFBundleName</key><string>Logic Pilot MIDI</string>
+ <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+ <key>CFBundleShortVersionString</key><string>2.1.0</string>
+ <key>CFBundleVersion</key><string>2.1.0</string>
+ <key>CFBundlePackageType</key><string>BNDL</string>
+ <key>LSMinimumSystemVersion</key><string>14.0</string>
+ <key>AudioComponents</key>
+ <array>
+  <dict>
+   <key>type</key><string>aumi</string>
+   <key>subtype</key><string>Plm2</string>
+   <key>manufacturer</key><string>LPil</string>
+   <key>description</key><string>MIDI note transposition and velocity processor</string>
+   <key>name</key><string>Logic Pilot: Pilot MIDI</string>
+   <key>factoryFunction</key><string>PilotMIDIFactory</string>
+   <key>version</key><integer>131328</integer>
+   <key>sandboxSafe</key><false/>
+  </dict>
+ </array>
+</dict>
+</plist>

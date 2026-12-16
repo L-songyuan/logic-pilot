@@ -88,6 +88,18 @@ private func testProtocol() throws {
     try check(codec.malformed > 0, "Malformed UMP handled")
     try refuses("invalid_endpoint") { _ = try LocalChannel.socketPath("../x") }
     try check(try LocalChannel.socketPath("surface").hasSuffix("/surface.sock"), "Endpoint identity")
+    for key in ["au-1234567890abcdef", "mf-1234567890abcdef"] {
+        try check(try LocalChannel.socketPath(key).hasSuffix("/" + key + ".sock"), "AU endpoint")
+    }
+    for key in [
+        "au-1234567890abcdef\n", "mf-.../file", "mf-000000000000000X", "au-000000000000000", "probe-0000000000000000",
+    ] {
+        try refuses("invalid_endpoint") { _ = try LocalChannel.socketPath(key) }
+    }
+    try check(!PilotUnits.enrich(["ageMs": 30, "bypass": true]).flag("freshRender"), "Bypassed data is not current")
+    try check(!PilotUnits.enrich(["ageMs": 1500]).flag("freshRender"), "Expired render")
+    try check(!PilotUnits.enrich(["ageMs": -1]).flag("freshRender"), "Invalid age")
+    try check(PilotUnits.enrich(["ageMs": 50]).flag("freshRender"), "Fresh render")
 }
 
 private func testSavedContents() throws {
@@ -119,7 +131,7 @@ private func testComparison() throws {
     var x = MCUState()
     let q = x.receive(x.syx(0))
     try check(q.first?[4] == 0x10, "Logic Control identity")
-    try check(x.receive(x.syx(0x13, [0])) == [x.syx(0x14, Array("2.0.0".utf8))], "Firmware reply")
+    try check(x.receive(x.syx(0x13, [0])) == [x.syx(0x14, Array("2.1.0".utf8))], "Firmware reply")
     x.receive([0xf0, 0x7e, 127, 6, 1, 247])
     try check(x.malformed == 0, "Universal query ignored")
     _ = x.receive(x.syx(2, MCUState.serial + [4, 3, 2, 1]))

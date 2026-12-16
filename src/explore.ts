@@ -1,5 +1,5 @@
 import { native, type Outcome } from "./bridge.ts";
-import { descriptors, type Args } from "./catalog.ts";
+import { descriptors, safe, type Args } from "./catalog.ts";
 
 // Never execute a fuzzy or translated match. Results are discovery hints.
 export async function discover(args: Args, signal?: AbortSignal): Promise<Outcome> {
@@ -11,7 +11,24 @@ export async function discover(args: Args, signal?: AbortSignal): Promise<Outcom
       message: "Use one or two words from the desired control.",
     };
   const limit = Number(args.limit || 8);
-  const normalized = query.toLowerCase();
+  const normalized = query.normalize("NFKC").toLowerCase();
+  const compact = normalized.replace(/[\s_\-]+/g, "");
+  const specialized: [RegExp, string][] = [
+    [/另存|saveas|保存副本|备份|检查点|checkpoint/, "project"],
+    [
+      /(?:后台|静默|无界面).{0,8}保存|保存.{0,6}(?:后台|静默)|控制台|硬件通道|mackie|mcu|backgroundsave|配对|指示灯/,
+      "surface",
+    ],
+    [/pilotmidi|midifx|midi效果|实时移调|实时力度|力度比例|移调效果器|现场移调/, "midi_fx"],
+    [/pilotbridge|音频桥|实时电平|峰值保持|立体声宽度|声道相关|增益微调|渲染电平/, "au"],
+    [/midi文件|文件移调|生成midi|写入midi|离线移调/, "midi"],
+    [/后台模式|静默模式|抢焦点|交互模式/, "mode"],
+    [/并轨|bounce/, "bounce"],
+    [/自动化曲线|控制器曲线/, "midi"],
+    [/预览混音|批量修改|批量调节/, "batch"],
+    [/事件列表|音符力度|音符时长/, "events"],
+  ];
+  const prioritized = specialized.filter(([pattern]) => pattern.test(compact)).map(([, key]) => "logic_" + key);
   const routes: Record<string, string> = {
     轨道: "tracks",
     音轨: "tracks",
@@ -56,7 +73,14 @@ export async function discover(args: Args, signal?: AbortSignal): Promise<Outcom
     乐器: "tracks",
     移调: "midi",
     力度: "midi",
-    并轨: "project",
+    并轨: "bounce",
+    实时电平: "au",
+    电平表: "au",
+    效果器: "plugins",
+    控制台: "surface",
+    后台: "mode",
+    静默: "mode",
+    交互: "mode",
     导入: "transfer",
     导出: "transfer",
     工程: "project",
@@ -79,8 +103,15 @@ export async function discover(args: Args, signal?: AbortSignal): Promise<Outcom
       .filter(([key]) => query.includes(key))
       .map((pair) => "logic_" + pair[1]),
   );
+  const rank = (name: string) => {
+    if (name === normalized || name === "logic_" + normalized) return -1;
+    const specific = prioritized.indexOf(name);
+    if (specific >= 0) return specific;
+    return prioritized.length + (targets.has(name) ? 0 : 1);
+  };
   const hits = descriptors.filter(
     (t) =>
+      prioritized.includes(t.name) ||
       targets.has(t.name) ||
       t.name.includes(normalized) ||
       t.description?.toLowerCase().includes(normalized) ||
@@ -88,17 +119,25 @@ export async function discover(args: Args, signal?: AbortSignal): Promise<Outcom
         a.toLowerCase().includes(normalized),
       ),
   );
+  hits.sort((left, right) => rank(left.name) - rank(right.name));
   const result: Outcome = {
     status: "observed",
     query,
-    tools: hits
-      .slice(0, limit)
-      .map((t) => ({
-        name: t.name,
-        actions: (t.inputSchema.properties?.action as Args | undefined)?.enum ?? [],
-      })),
+    tools: hits.slice(0, limit).map((t) => ({
+      name: t.name,
+      actions: (t.inputSchema.properties?.action as Args | undefined)?.enum ?? [],
+      readActions: (
+        (t.inputSchema.properties?.action as { enum?: string[] } | undefined)?.enum ?? ["call"]
+      ).filter((action) => safe(t.name, { action })),
+    })),
     guidance: "Suggestions only. Re-check context before executing an exact item.",
   };
+  if (args.toolsOnly)
+    return {
+      ...result,
+      scope:
+        "Catalog only. No Logic window, menu, keyboard configuration, library, audio unit or MIDI endpoint queried.",
+    };
   const fields: [string, Args][] = [
     ["menu", { action: "list", query, limit }],
     ["commands", { action: "search", query, limit }],

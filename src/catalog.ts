@@ -107,8 +107,8 @@ add(
 );
 add(
   "find",
-  "Discover a task across semantic tools, live menus and the local key command catalog. Optional visible controls and local library. Use actual UI language for menu matches. Never opens a panel.",
-  { query, visible: bool, includeLibrary: bool, limit: int(1, 24) },
+  "Discover a task across semantic tools, live menus and the local key command catalog. Optional visible controls and local library. Set toolsOnly=true to search the catalog offline without contacting Logic. Use actual UI language for menu matches. Never opens a panel.",
+  { query, toolsOnly: bool, visible: bool, includeLibrary: bool, limit: int(1, 24) },
   ["query"],
   [],
   ["*"],
@@ -623,7 +623,7 @@ add(
 );
 add(
   "surface",
-  "Optional two-way Mackie Control over dedicated CoreMIDI ports. Start only with consent, then pair both ports once in Logic. status reads the current session, strip bank and LEDs. compare checks these against exposed Logic controls. A selection hint never identifies a write target. sync sends only a connection query. First discovery may show Logic’s setup window. Writes require confirm, fresh session and active project token. Save requires a verified checkpoint and a named, modified project. Channels require unique full track and LCD labels, strip 1–8 and bank. Never guess a bank or retry a sent command.",
+  "Optional two-way Mackie Control over dedicated CoreMIDI ports. Start only with consent, then pair both ports once in Logic. status reads the current session, strip bank and LEDs. compare checks these against exposed Logic controls and reports read-only savePreflight blockers. A selection hint never identifies a write target. sync sends only a connection query. First discovery may show Logic’s setup window. Writes require confirm, fresh session and active project token. Save requires a verified checkpoint and a named, modified project. Channels require unique full track and LCD labels, strip 1–8 and bank. Never guess a bank or retry a sent command.",
   {
     project,
     confirm,
@@ -677,6 +677,23 @@ add(
   ["list", "read", "wait", "meter", "set"],
   ["list", "read", "wait", "meter"],
 );
+add(
+  "midi_fx",
+  "Read or configure a loaded optional Pilot MIDI processor by exact instance and Bridge ID. Transpose (-24..24 semitones), velocity scale (1..200 percent) and tag (0..999) are integers. It transforms incoming MIDI 1 channel events only. It never starts playback or edits source notes. Read event counts with read or wait. Confirm the intended host and instance before set.",
+  {
+    instance: str(24),
+    parameter: choice("transpose", "velocity", "tag"),
+    value: int(-24, 999),
+    expected: int(-24, 999),
+    expectedTag: int(0, 999),
+    afterSequence: int(0, 1e13),
+    timeoutMs: int(1, 8000),
+    confirm,
+  },
+  [],
+  ["list", "read", "wait", "set"],
+  ["list", "read", "wait"],
+);
 const ajv = new Ajv({ strict: true, allErrors: true, ownProperties: true });
 const validators = new Map<string, ReturnType<Ajv["compile"]>>();
 export function validate(name: string, a: Args): string | undefined {
@@ -693,6 +710,24 @@ export function validate(name: string, a: Args): string | undefined {
       " " +
       JSON.stringify(fn.errors?.[0]?.params ?? {})
     );
+  if (name === "logic_midi_fx" && a.action !== "list") {
+    if (typeof a.instance !== "string" || !/^mf-[0-9a-f]{16}$/.test(a.instance))
+      return "Choose a current Pilot MIDI instance.";
+    if (a.action === "set") {
+      if (
+        !a.confirm ||
+        !a.parameter ||
+        a.expected === undefined ||
+        a.value === undefined ||
+        a.expectedTag === undefined
+      )
+        return "Provide parameter, value, expected, expectedTag and confirm=true.";
+      const [low, high] =
+        a.parameter === "transpose" ? [-24, 24] : a.parameter === "velocity" ? [1, 200] : [0, 999];
+      if ([a.value, a.expected].some((v) => Number(v) < low || Number(v) > high))
+        return "Pilot MIDI value outside the parameter range.";
+    }
+  }
   if (name === "logic_au" && a.action !== "list") {
     if (typeof a.instance !== "string" || !/^au-[0-9a-f]{16}$/.test(a.instance))
       return "Select a fresh instance from logic_au list.";

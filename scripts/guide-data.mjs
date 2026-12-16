@@ -1,6 +1,13 @@
 // Short, operator-facing examples. A row is a route, not a claim that every subcommand is validated.
 export const rows = [
   [
+    "midi_fx",
+    "编曲",
+    "Pilot MIDI 效果器",
+    "按实例设置移调、力度比例和 Bridge ID。只处理经过此插槽的 MIDI 消息。原始片段不变。",
+    "只读检查当前已连接的 Pilot MIDI 实例、移调、力度和处理计数，不播放。",
+  ],
+  [
     "au",
     "混音",
     "Pilot Bridge 效果器",
@@ -172,7 +179,7 @@ export const rows = [
     "find",
     "界面",
     "查找控制方式",
-    "查找相关工具、实时菜单、快捷键和可见控件。命中项仅供选择。",
+    "toolsOnly 只查工具目录，默认还查实时菜单和快捷键。命中项仅供选择。",
     "查找 Logic 中的 Flex、移调和量化操作，标出需要哪个编辑器。",
   ],
   [

@@ -7,7 +7,11 @@ import { dirname, join } from "node:path";
 import { existsSync, lstatSync, mkdirSync, renameSync, rmSync, cpSync, readFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const name = "Logic Pilot Bridge.component",
+const midi = process.argv.includes("--midi");
+const executable = midi ? "PilotMIDI" : "PilotBridge";
+const subtype = midi ? "Plm2" : "Plb2",
+  type = midi ? "aumi" : "aufx";
+const name = midi ? "Logic Pilot MIDI.component" : "Logic Pilot Bridge.component",
   source = join(root, "dist", name);
 const parent = join(homedir(), "Library/Audio/Plug-Ins/Components"),
   dest = join(parent, name);
@@ -29,10 +33,11 @@ function inspect(path) {
   const pl = JSON.parse(info.stdout),
     au = pl.AudioComponents?.[0];
   check(
-    pl.CFBundleIdentifier === "local.logicpilot.PilotBridge" &&
+    pl.CFBundleIdentifier === "local.logicpilot." + executable &&
+      pl.CFBundleExecutable === executable &&
       au?.manufacturer === "LPil" &&
-      au?.subtype === "Plb2" &&
-      au?.type === "aufx",
+      au?.subtype === subtype &&
+      au?.type === type,
     "Component name collision. Left unchanged.",
   );
   check(
@@ -40,14 +45,29 @@ function inspect(path) {
     "Invalid component signature.",
   );
   return createHash("sha256")
-    .update(readFileSync(join(path, "Contents/MacOS/PilotBridge")))
+    .update(readFileSync(join(path, "Contents/MacOS", executable)))
     .digest("hex");
 }
 function validate() {
   let report = "";
-  for (let i = 0; i < 6; i++) {
-    const r = spawnSync("/usr/bin/auval", ["-v", "aufx", "Plb2", "LPil"], { encoding: "utf8", timeout: 50000 });
+  for (let i = 0; i < 30; i++) {
+    // Registration by the per-user AudioComponent server is asynchronous.
+    // Poll its inventory without loading any other installed effect.
+    const scan = spawnSync("/usr/bin/auval", ["-l"], {
+      encoding: "utf8",
+      timeout: 10000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    if (scan.status === 0 && !new RegExp(type + "\\s+" + subtype + "\\s+LPil").test(scan.stdout) && i < 29) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+      continue;
+    }
+    const r = spawnSync("/usr/bin/auval", ["-v", type, subtype, "LPil", "-strict"], {
+      encoding: "utf8",
+      timeout: 50000,
+    });
     report = (r.stdout || "") + (r.stderr || "");
+    if (process.argv.includes("--verbose")) process.stderr.write(report);
     if (r.status === 0 && report.includes("AU VALIDATION SUCCEEDED"))
       return { valid: true, warnings: report.split("\n").filter((l) => l.includes("WARNING")) };
     if (!/didn't find|cannot get component|could not find/i.test(report)) break;
@@ -56,6 +76,10 @@ function validate() {
   throw Error("AU validation failed. " + report.slice(-450));
 }
 function main() {
+  check(
+    process.argv.slice(3).every((k) => ["--dry-run", "--skip-validation", "--midi", "--verbose"].includes(k)),
+    "Unexpected component option.",
+  );
   check(
     ["install", "uninstall", "validate", "status"].includes(action),
     "Use install, uninstall, validate or status.",

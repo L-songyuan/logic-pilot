@@ -27,7 +27,10 @@ enum LocalChannel {
         }
     }
     static func socketPath(_ key: String) throws -> String {
-        guard key.range(of: #"^(surface|au-[0-9a-f]{16}|probe-[0-9a-f]{16})$"#, options: .regularExpression) != nil
+        guard
+            key == "surface"
+                || (key.utf8.count == 19 && (key.hasPrefix("au-") || key.hasPrefix("mf-"))
+                    && key.utf8.dropFirst(3).allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }))
         else {
             throw Problem("invalid_endpoint", "Use an endpoint from discovery.")
         }

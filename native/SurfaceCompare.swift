@@ -104,7 +104,7 @@ enum SurfaceComparison {
         let s = try Session()
         let w = try args.str("project").isEmpty ? s.tracksWindow() : s.checkProject(args)
         let project = w.projectRef
-        guard s.windowsAccessible, s.modalWindow == nil, s.winList.filter({ $0.isTracks }).count == 1 else {
+        guard s.windowsAccessible, s.modalWindow == nil, s.soleSurfaceProject(w) else {
             throw Problem("mcu_projects", "A single, accessible project is required for comparison.")
         }
         let map = try Arrangement(w)
@@ -136,13 +136,30 @@ enum SurfaceComparison {
         s.refresh()
         let latest = try sampled(frames)
         guard s.projectKey == project, s.modalWindow == nil, s.windowsAccessible,
-            s.winList.filter({ $0.isTracks }).count == 1, stable(before, latest)
+            s.soleSurfaceProject(w), stable(before, latest)
         else {
             throw Problem(
                 "comparison_changed",
                 "Project, session, bank or switch changed during this read. Inspect fresh state.")
         }
         let values = rows(latest, headers: headers)
+        var blockers = [String]()
+        if !latest.flag("linkFresh") { blockers.append("feedback") }
+        if w.temporaryProject { blockers.append("temporary_project") }
+        if !w.main || s.front?.key != w.key { blockers.append("tracks_window") }
+        if bar["play"] != false { blockers.append("playback") }
+        if bar["record"] != false { blockers.append("recording") }
+        if bar["save"] == nil { blockers.append("edited_unknown") }
+        if (try? Archive.source(w)).map({ fm.isWritableFile(atPath: $0.path) }) != true {
+            blockers.append("writable_package")
+        }
+        if let focus = s.focus, ["AXTextArea", "AXComboBox", "AXTextField"].contains(focus.role), focus.canSet() {
+            blockers.append("text_editing")
+        }
+        let save = compact([
+            "edited": bar["save"], "blockers": blockers, "checkpointChecked": false,
+            "scope": "Read-only preflight. An authorized save still requires a fresh backup and a new state check.",
+        ])
         let lights = latest["lights"] as? Obj ?? [:]
         var checks = [String: String]()
         if latest.flag("linkFresh") {
@@ -153,6 +170,7 @@ enum SurfaceComparison {
                 "session": latest["session"], "bank": latest["bank"], "project": project,
                 "sampleWindowMs": elapsed, "samples": frames.count, "feedbackAgeMs": latest["feedbackAgeMs"],
                 "linkFresh": latest.flag("linkFresh"),
+                "savePreflight": save,
                 "transport": ["logic": bar, "lights": lights, "comparison": checks] as Obj,
                 "strips": values, "exactLabels": values.filter { $0.flag("exactLabel") }.count,
                 "headersRead": map.tracks.count, "selectedHeaders": headers.filter { $0.flag("selected") },

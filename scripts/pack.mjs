@@ -46,17 +46,24 @@ const base = [
   "examples/pilot.mid.json",
   "examples/自动化曲线.json",
 ];
-const component = "dist/Logic Pilot Bridge.component";
-const componentBinary = component + "/Contents/MacOS/PilotBridge";
-base.push(
-  componentBinary,
-  ...[
-    "Info.plist",
-    "Resources/AudioUnitSDK-LICENSE.txt",
-    "Resources/NOTICE.txt",
-    "_CodeSignature/CodeResources",
-  ].map((f) => component + "/Contents/" + f),
-);
+const components = [
+  { folder: "dist/Logic Pilot Bridge.component", unit: "PilotBridge", type: "aufx", subtype: "Plb2" },
+  { folder: "dist/Logic Pilot MIDI.component", unit: "PilotMIDI", type: "aumi", subtype: "Plm2" },
+];
+const binaries = new Set(["dist/logic-bridge"]);
+for (const { folder, unit } of components) {
+  const binary = folder + "/Contents/MacOS/" + unit;
+  binaries.add(binary);
+  base.push(
+    binary,
+    ...[
+      "Info.plist",
+      "Resources/AudioUnitSDK-LICENSE.txt",
+      "Resources/NOTICE.txt",
+      "_CodeSignature/CodeResources",
+    ].map((f) => folder + "/Contents/" + f),
+  );
+}
 for (const folder of ["scripts", "native", "src", "test", "audio-unit"]) {
   for (const entry of readdirSync(join(root, folder))) {
     if (entry.startsWith(".") || !/\.(?:ts|swift|mjs|sh|html|cpp|hpp|plist)$/.test(entry)) continue;
@@ -77,7 +84,7 @@ try {
       to = join(stage, item);
     const info = lstatSync(from);
     if (!info.isFile()) throw Error("Unexpected non-file: " + item);
-    if (!/\.(?:wav|mid)$/.test(item) && item !== "dist/logic-bridge" && item !== componentBinary) {
+    if (!/\.(?:wav|mid)$/.test(item) && !binaries.has(item)) {
       const content = readFileSync(from, "utf8");
       if (/\/Users\/[^/ "'\n]+\//.test(content)) throw Error("Machine-specific path in " + item);
     }
@@ -88,15 +95,22 @@ try {
   }
   writeFileSync(join(stage, "SHA256SUMS"), sums.join("\n") + "\n");
   run("/usr/bin/codesign", ["--verify", "--strict", join(stage, "dist/logic-bridge")]);
-  run("/usr/bin/codesign", ["--verify", "--strict", join(stage, component)]);
-  const info = JSON.parse(
-    run("/usr/bin/plutil", ["-convert", "json", "-o", "-", join(stage, component, "Contents/Info.plist")]),
-  );
-  if (
-    info.CFBundleShortVersionString !== product.version ||
-    info.CFBundleIdentifier !== "local.logicpilot.PilotBridge"
-  )
-    throw Error("Component version mismatch.");
+  for (const { folder, unit, type, subtype } of components) {
+    run("/usr/bin/codesign", ["--verify", "--strict", join(stage, folder)]);
+    const info = JSON.parse(
+      run("/usr/bin/plutil", ["-convert", "json", "-o", "-", join(stage, folder, "Contents/Info.plist")]),
+    );
+    const au = info.AudioComponents?.[0];
+    if (
+      info.CFBundleIdentifier !== "local.logicpilot." + unit ||
+      info.CFBundleExecutable !== unit ||
+      au?.type !== type ||
+      au?.subtype !== subtype ||
+      au?.manufacturer !== "LPil" ||
+      digest(join(stage, folder, "Contents/Info.plist")) !== digest(join(stage, "audio-unit", unit + ".plist"))
+    )
+      throw Error("Component identity or source version mismatch. " + unit);
+  }
   mkdirSync(release, { recursive: true });
   const out = join(release, name + ".zip");
   const building = join(release, ".staging-" + process.pid + ".zip");
@@ -111,8 +125,9 @@ try {
     }
     const tools = JSON.parse(run(join(result, "logic-pilot"), ["tools"], { cwd: extracted }));
     run("/usr/bin/codesign", ["--verify", "--strict", join(result, "dist/logic-bridge")]);
-    run("/usr/bin/codesign", ["--verify", "--strict", join(result, component)]);
-    for (const key of ["logic_surface", "logic_au"])
+    for (const { folder } of components)
+      run("/usr/bin/codesign", ["--verify", "--strict", join(result, folder)]);
+    for (const key of ["logic_surface", "logic_au", "logic_midi_fx"])
       if (!tools.some((t) => t.name === key)) throw Error("Missing tool " + key);
     renameSync(building, out);
     const hash = digest(out);

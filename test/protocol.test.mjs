@@ -161,3 +161,31 @@ test(
     }
   },
 );
+
+test("tool-only discovery ranks background and live controls without opening the DAW", async () => {
+  const c = await connect({ env: { LOGIC_PILOT_READ_ONLY: "1" } });
+  try {
+    for (const [query, tool, readAction] of [
+      ["后台保存工程", "surface", "compare"],
+      ["静默地保存", "surface", "status"],
+      ["后台另存为", "project", null],
+      ["Mackie Control", "surface", "status"],
+      ["MIDI FX", "midi_fx", "list"],
+      ["实时移调", "midi_fx", "read"],
+      ["离线移调", "midi", "read"],
+      ["Pilot Bridge", "au", "list"],
+      ["实时电平", "au", "meter"],
+      ["立体声宽度", "au", "read"],
+      ["并轨", "bounce", "inspect"],
+      ["交互模式", "mode", "call"],
+    ]) {
+      const r = await c.call("find", { query, toolsOnly: true, visible: true, includeLibrary: true, limit: 1 });
+      assert.equal(r.tools[0].name, "logic_" + tool, query);
+      if (readAction) assert.ok(r.tools[0].readActions.includes(readAction), query);
+      assert.ok(!r.tools[0].readActions.includes("set") && !r.tools[0].readActions.includes("save"));
+      assert.ok(!r.menu && !r.library && !r.commands && !r.inspect);
+    }
+  } finally {
+    await c.close();
+  }
+});

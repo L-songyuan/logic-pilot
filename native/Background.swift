@@ -7,7 +7,8 @@ enum ControlMode {
     static let interactive = ProcessInfo.processInfo.environment["LOGIC_PILOT_INTERACTIVE"] == "1"
     static let name = interactive ? "interactive" : "background"
     static let read: [String: Set<String>] = [
-        "au": ["list", "read", "wait", "meter"], "surface": ["status", "compare"],
+        "midi_fx": ["list", "read", "wait"], "au": ["list", "read", "wait", "meter"],
+        "surface": ["status", "compare"],
         "midi": ["read"], "notes": ["capture", "compare"], "transport": ["get"], "tracks": ["list"],
         "regions": ["list"], "mixer": ["list"],
         "plugins": ["windows", "parameters"], "menu": ["list"], "commands": ["search", "cached"],
@@ -15,7 +16,7 @@ enum ControlMode {
         "bounce": ["inspect"],
     ]
     static let allowed: [String: Set<String>] = [
-        "au": ["set"],
+        "midi_fx": ["set"], "au": ["set"],
         "surface": [
             "start", "disconnect", "sync", "save", "play", "stop", "cycle", "metronome", "mute", "solo", "select",
             "fader", "bank",

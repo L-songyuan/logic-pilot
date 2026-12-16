@@ -33,11 +33,13 @@ try {
   const tool = join(server, "logic-pilot");
   const skill = join(codex, "skills/logic-pro");
   const au = join(home, "Library/Audio/Plug-Ins/Components/Logic Pilot Bridge.component");
+  const midi = join(home, "Library/Audio/Plug-Ins/Components/Logic Pilot MIDI.component");
   assert.equal(check(process.execPath, ["-p", 'require("node:os").homedir()']).trim(), home);
   const plan = setup("install", "--dry-run");
   assert.equal(plan.launch, tool);
   assert.equal(plan.skill, skill);
   assert.equal(component("install", "--dry-run").location, au);
+  assert.equal(component("install", "--midi", "--dry-run").location, midi);
   assert.ok(!existsSync(server) && !existsSync(au));
   const install = setup("install");
   assert.equal(install.enabled, true);
@@ -45,6 +47,7 @@ try {
   assert.equal(install.toolCount, inventory.length);
   assert.ok(inventory.find((t) => t.name === "logic_surface"));
   assert.ok(inventory.find((t) => t.name === "logic_au"));
+  assert.ok(inventory.find((t) => t.name === "logic_midi_fx"));
   assert.ok(existsSync(join(skill, "SKILL.md")));
   const previous = setup("install");
   assert.ok(existsSync(join(previous.backup, "previous/server/logic-pilot")));
@@ -53,6 +56,11 @@ try {
   assert.equal(component("install", "--skip-validation").installed, true);
   assert.equal(component("install", "--skip-validation").changed, false);
   assert.equal(component("status").installed, true);
+  assert.equal(component("install", "--midi", "--skip-validation").installed, true);
+  assert.equal(component("install", "--midi", "--skip-validation").changed, false);
+  assert.equal(component("status", "--midi").installed, true);
+  const mf = component("uninstall", "--midi");
+  assert.ok(existsSync(au) && !existsSync(midi) && existsSync(mf.previous));
   const removed = component("uninstall");
   assert.ok(!existsSync(au) && existsSync(removed.previous));
   assert.equal(component("uninstall").changed, false);

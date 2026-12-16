@@ -6,7 +6,7 @@ import Foundation
 /// It has no app UI, login item, network listener or periodic MIDI transmission.
 enum SurfaceService {
     static let endpoint = "surface"
-    static let build = "2.0.0"
+    static let build = "2.1.0"
     static func request(_ a: Obj, write: Bool = false) throws -> Obj {
         var args = a
         args["protocolVersion"] = 2
@@ -14,7 +14,9 @@ enum SurfaceService {
         let payload = try JSONSerialization.data(withJSONObject: args)
         let reply = try LocalChannel.request(endpoint, line: payload, timeoutMs: 22500, write: write)
         if ["status", "sync"].contains(a.str("action")), reply["paired"] != nil {
-            return SurfaceComparison.freshness(reply)
+            var data = SurfaceComparison.freshness(reply)
+            data["clientVersion"] = build
+            return data
         }
         return reply
     }
@@ -71,6 +73,15 @@ enum SurfaceService {
                 throw Problem("solo_active", "Check solo on each strip before using hardware mute.")
             }
         }
+        if action == "save" {
+            let state = try request(["action": "status"])
+            guard state.flag("linkFresh"), args.str("session") == state.str("session"), args.flag("confirm") else {
+                throw Problem("surface_session", "Refresh status and confirm the named project before saving.")
+            }
+            if state.str("saveCheck") != "sha256" {
+                return try saveOnEarlierOwner(args)
+            }
+        }
         let reply = try request(args, write: true)
         if action == "disconnect", reply.str("status") == "verified" {
             let path = try LocalChannel.socketPath(endpoint)
@@ -79,6 +90,35 @@ enum SurfaceService {
             }
         }
         return reply
+    }
+    /// A MIDI port owner can outlive a server update. Keep the existing routing
+    /// untouched while still requiring content-based verification on this client.
+    static func saveOnEarlierOwner(_ args: Obj) throws -> Obj {
+        let s = try Session()
+        let w = try s.allowProjectWrite(args, stopRequired: true)
+        guard s.soleSurfaceProject(w), !w.temporaryProject, let file = try? Archive.source(w),
+            try Toolbar(w).toggle("record") == false, let dirty = w.element.ref("AXCloseButton")?.bool("AXEdited")
+        else {
+            throw Problem("save_as_required", "Need one named, idle, accessible Logic package.")
+        }
+        if !dirty { return verified(["changed": false, "path": file.path], "The edited flag is already clear.") }
+        _ = try args.require("checkpoint")
+        let before = try SurfaceProjectFile.digest(file)
+        var reply = try request(args, write: true)
+        guard reply.str("status") == "verified", reply["changed"] as? Bool != false else { return reply }
+        s.refresh()
+        guard let actual = s.arrange, s.windowsAccessible, s.modalWindow == nil, s.soleSurfaceProject(actual),
+            actual.key == w.key, actual.file == file, actual.element.ref("AXCloseButton")?.bool("AXEdited") == false,
+            let after = try? SurfaceProjectFile.digest(file), before != after
+        else {
+            reply["retryWithoutInspection"] = false
+            return sent(
+                reply,
+                "The previous port owner reported success, but file content or edited state could not be confirmed.")
+        }
+        reply["savedBefore"] = before
+        reply["savedAfter"] = after
+        return verified(reply, "Same named project, changed ProjectData SHA-256, and cleared edited flag.")
     }
     static func listen() throws {
         try LocalChannel.ensureDirectory()
@@ -149,6 +189,7 @@ enum SurfaceService {
                     case "status":
                         var state = surface.info
                         state["version"] = build
+                        state["saveCheck"] = "sha256"
                         state["pid"] = getpid()
                         response = observed(state)
                     case "disconnect":

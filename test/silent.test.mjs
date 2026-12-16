@@ -90,6 +90,31 @@ test("invalid control-surface and bridge writes are rejected before native dispa
       { action: "solo", ...base, strip: 9, bank: "b", expectedLabel: "Bass", enabled: true, track: "t" },
     ],
     ["surface", { action: "status", rawMidi: [144, 80, 127] }],
+    ["midi_fx", { action: "read", instance }],
+    [
+      "midi_fx",
+      {
+        action: "set",
+        instance: "mf-0000000000000000",
+        parameter: "transpose",
+        value: 25,
+        expected: 0,
+        expectedTag: 0,
+        confirm: true,
+      },
+    ],
+    [
+      "midi_fx",
+      {
+        action: "set",
+        instance: "mf-0000000000000000",
+        parameter: "velocity",
+        value: 100,
+        expected: 80,
+        confirm: true,
+      },
+    ],
+    ["au", { action: "read", instance: "mf-0000000000000000" }],
     ["au", { action: "read", instance: "../surface" }],
     ["au", { action: "set", parameter: "trim", value: 1, instance, confirm: true }],
     ["au", { action: "set", parameter: "trim", value: 1, instance, expected: 0 }],
@@ -110,6 +135,7 @@ test("read-only mode covers every optional hardware and audio mutation", async (
   for (const [name, read] of [
     ["logic_au", ["list", "read", "wait", "meter"]],
     ["logic_surface", ["status", "compare"]],
+    ["logic_midi_fx", ["list", "read", "wait"]],
   ]) {
     const all = descriptors.find((t) => t.name === name).inputSchema.properties.action.enum;
     assert.deepEqual(
@@ -135,14 +161,24 @@ test("read-only mode covers every optional hardware and audio mutation", async (
               checkpoint: "none",
               allowSound: true,
             }
-          : {
-              action,
-              instance: "au-0000000000000000",
-              parameter: "width",
-              expected: 100,
-              value: 90,
-              confirm: true,
-            };
+          : name === "logic_midi_fx"
+            ? {
+                action,
+                instance: "mf-0000000000000000",
+                parameter: "velocity",
+                expected: 100,
+                value: 77,
+                expectedTag: 0,
+                confirm: true,
+              }
+            : {
+                action,
+                instance: "au-0000000000000000",
+                parameter: "width",
+                expected: 100,
+                value: 90,
+                confirm: true,
+              };
       const reply = await e.call(name, a);
       assert.equal(reply.code, "read_only", action);
       assert.deepEqual(reply.dispatched, []);
@@ -156,6 +192,7 @@ test("optional resources work without loading a plug-in or starting ports", mac,
     const m = await c.call("mode");
     const inventory = (await c.client.listTools()).tools;
     for (const [key, action] of [
+      ["midi_fx", "list"],
       ["au", "list"],
       ["surface", "status"],
     ]) {
