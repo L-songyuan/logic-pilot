@@ -38,21 +38,13 @@ const base = [
   "dist/main.mjs",
   "dist/logic-bridge",
   "dist/THIRD-PARTY.txt",
-  "docs/操作手册.html",
-  "docs/开源调研.md",
   "docs/开发与接口.md",
   "docs/参数映射.md",
-  "docs/验收与限制.md",
-  "docs/验收数据.json",
   "assets/PilotTargets.js",
   "skills/logic-pro/SKILL.md",
   "skills/logic-pro/agents/openai.yaml",
   "examples/pilot.mid.json",
   "examples/自动化曲线.json",
-  "examples/Pilot-Glass.mid",
-  "examples/Pilot-Keys-事件重建.mid",
-  "examples/Pilot-Targets.mid",
-  "examples/Logic-Pilot-实机并轨.wav",
 ];
 for (const folder of ["scripts", "native", "src", "test"]) {
   for (const entry of readdirSync(join(root, folder))) {

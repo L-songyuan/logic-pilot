@@ -100,7 +100,6 @@ function detail(t){
  const row=(label,cl,codes)=>{if(!codes.length)return;add(d,add(node('div','act'),node('div','label',label),add(node('div','codes '+cl),...codes.map(x=>node('code','',x)))))};
  const list=a=>a.map(x=>x.name==="call"?"直接调用":x.name);
  row("只读","r",list(read(t)));row(t.offline?"文件处理":"后台可用","",list(direct(t)));row("需要交互","i",list(interactive(t)));row("常用参数","f",t.fields);
- add(d,add(node("div","evidence"),node("strong","","验证范围"),document.createTextNode(t.status+'。')))
 }
 function renderTools(){
  let q=$("q").value.toLowerCase().trim(),matches=tools.filter(t=>(section==="全部"||t.group===section)&&(!silent||available(t))&&(!q||["logic_"+t.key,t.title,t.desc,t.example,...t.actions.map(a=>a.name)].join(" ").toLowerCase().includes(q)));

@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { rows, status } from "./guide-data.mjs";
+import { rows } from "./guide-data.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const local = process.argv.includes("--local");
@@ -27,7 +27,7 @@ const controls = [...rows]
   .sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]))
   .map(([key, group, title, desc, example]) => {
     const tool = all.find((t) => t.name === "logic_" + key);
-    if (!tool || !status[key]) throw Error("Missing tool or verification note: " + key);
+    if (!tool) throw Error("Missing tool: " + key);
     const actions = tool.inputSchema.properties.action?.enum ?? ["call"];
     const scope = tool._meta["local.logicpilot/mode"];
     const split = actions.map((name) => ({
@@ -41,7 +41,6 @@ const controls = [...rows]
       title,
       desc,
       example,
-      status: status[key],
       actions: split,
       offline,
       fields: Object.keys(tool.inputSchema.properties).filter(
