@@ -19,10 +19,54 @@ struct EditPlan {
         let command = try EditBinding.find(op == "moveToBar" ? "moveToPlayhead" : op)
         let track = try current.arrange.target(a)
         let row = track.index - 1
-        guard !a.str("expectedName").isEmpty, current.selected == [row], !track.name.isEmpty,
+        let grouping = ["folderStack", "summingStack"].contains(op)
+        let structural = grouping || ["flattenStack", "deleteEmptyTrack"].contains(op)
+        if grouping {
+            let ids = a.strings("stackTracks")
+            guard (2...32).contains(ids.count), current.selected == Array(row..<(row + ids.count)),
+                current.selected.map({ current.arrange.tracks[$0].ref }) == ids,
+                current.selected.allSatisfy({ i in
+                    let controls = current.arrange.tracks[i].controls
+                    return controls["stack"] == nil
+                        && !["freeze", "protect", "arm", "monitor"].contains(where: { controls[$0]?.number == 1 })
+                })
+            else {
+                throw Problem(
+                    "edit_group", "List 2–32 consecutive selected, writable, unstacked headers, first to last.")
+            }
+        }
+        guard !a.str("expectedName").isEmpty, grouping || current.selected == [row], !track.name.isEmpty,
             track.controls["select"]?.number == 1
         else {
             throw Problem("edit_selection", "Select exactly the named target track first, then refresh its token.")
+        }
+        if structural {
+            guard a.str("route") == "assignment", current.selectedRegions.isEmpty,
+                current.w.element.ref("AXCloseButton")?.bool("AXEdited") == false,
+                try Archive.matches(a.require("checkpoint"), current.w)
+            else {
+                throw Problem(
+                    "edit_structure",
+                    "Require one saved layout, a fresh disk checkpoint, an attested assignment and no selected regions."
+                )
+            }
+            if !grouping {
+                guard current.layout.lanes[row].clips.isEmpty, current.layout.lanes.count > 1,
+                    current.layout.lanes.filter({ $0.name == track.name }).count == 1
+                else {
+                    throw Problem(
+                        "edit_empty", "Require a unique empty track or expanded parent and at least one other header."
+                    )
+                }
+                if op == "deleteEmptyTrack" {
+                    guard a.flag("allowDelete"), track.controls["stack"] == nil else {
+                        throw Problem(
+                            "edit_delete", "Only a non-parent empty track may be removed with explicit consent.")
+                    }
+                } else if track.controls["stack"]?.number != 1 {
+                    throw Problem("edit_stack", "Expand the exact parent before flattening and verify the children.")
+                }
+            }
         }
         let cs = track.controls
         guard !["freeze", "protect", "arm", "monitor"].contains(where: { cs[$0]?.number == 1 }) else {
@@ -76,6 +120,13 @@ struct EditPlan {
         var element: Element?
         var x: Double?
         var descriptor = current.header
+        if structural {
+            descriptor["checkpoint"] = a.str("checkpoint")
+            descriptor["stackTracks"] = a.strings("stackTracks")
+            descriptor["allowDelete"] = a.flag("allowDelete")
+            descriptor["scope"] =
+                "One declared assignment. Verifies visible headers and region layout only. Save and verify routing, automation and group membership separately."
+        }
         descriptor["operation"] = op
         descriptor["track"] = track.ref
         descriptor["name"] = track.name
@@ -200,6 +251,11 @@ struct EditPlan {
             output["afterCount"] = next.layout.count
             let selection = next.selected
             let which = selection.count == 1 ? selection.first : nil
+            if ["folderStack", "summingStack"].contains(binding.operation) {
+                guard next.arrange.tracks.indices.contains(lane),
+                    next.arrange.tracks[lane].controls["stack"]?.number == 1
+                else { continue }
+            }
             if let evidence = scene.layout.proof(
                 next.layout, op: binding.operation, lane: lane, index: index,
                 expected: expected, selectedLane: which)

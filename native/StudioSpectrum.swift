@@ -41,6 +41,8 @@ struct StudioSpectrum {
     static let names = ["sub", "bass", "lowMid", "mid", "upperMid", "presence", "high", "air"]
     struct Scan {
         var full = BandFrame()
+        var voices = StudioVoices()
+        var hopSeconds = 0.045
         let step: Double
         var intervals: [BandFrame]
     }
@@ -70,6 +72,7 @@ struct StudioSpectrum {
         }
         var scan = Scan(
             step: step, intervals: Array(repeating: BandFrame(), count: max(1, Int(ceil(pcm.duration / step)))))
+        scan.hopSeconds = Double(hop) / rate
         var real = [Double](repeating: 0, count: n)
         var imag = real
         var power = [Double](repeating: 0, count: end + 1)
@@ -115,6 +118,7 @@ struct StudioSpectrum {
                     frame.bassSide += max(0, value * 0.5 - cross * 0.5)
                 }
             }
+            if harmonic { scan.voices.analyze(power, step: unit, sum: frame.total, time: Double(center) / rate) }
             if harmonic && frame.total > 1e-12 {
                 frame.chroma = pitches(power, unit: unit, energy: frame.total)
             }

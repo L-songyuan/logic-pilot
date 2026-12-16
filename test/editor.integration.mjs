@@ -63,11 +63,23 @@ try {
   await second.call("progress", { action: "begin", total: 1, title: "Other job" });
   const busy = await second.call("progress", { action: "bind", ...bind });
   assert.equal(busy.code, "progress_busy");
-  const changed = await call("update", { done: 3, note: "已完成声像核对，保留手动调整" });
+  const changed = await call("update", {
+    done: 3,
+    note: "已完成声像核对，保留手动调整",
+    versionLabel: "候选 B",
+    listeningNote: "已听完副歌，保留较宽的声像",
+    trackStatus: [
+      { name: "清澈短拨弦", note: "已核对音符与自动化" },
+      { name: "复古合成贝斯", note: "已保留手动调整" },
+      { name: "柔和键盘", note: "正在检查混响发送" },
+      { name: "人声与采样", note: "等待试听" },
+    ],
+  });
   assert.equal(changed.displayResult.status, "verified");
   const data = await editor("draw", 2);
   const status = await call("status");
   assert.equal(status.editor.upToDate, true);
+  assert.equal(status.paused, "");
   assert.equal(status.editor.activityUI, true);
   if (!remote) {
     assert.ok(data.left > 0.34 && data.right < 0.24 && data.other === 0);
@@ -79,6 +91,13 @@ try {
     assert.equal(data.progress.recent[1].action, "控制器映射 · 读取命令目录");
     assert.equal(data.progress.recent[3].result, "milestone");
     await editor("history", 2);
+    await editor("tracks", 2);
+    for (const [button, command] of ["pause", "continue", "takeover", "compare", "restore"].entries()) {
+      await editor("user" + (button + 1), 2);
+      const pending = await call("status");
+      assert.equal(pending.editorRequest?.command, command);
+      assert.equal(pending.paused, "editor_" + command);
+    }
     assert.equal(data.revision, 2);
     assert.equal(data.progress.project, undefined);
   }

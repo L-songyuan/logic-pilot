@@ -14,8 +14,11 @@ enum ControlMode {
     static let interactive = ProcessInfo.processInfo.environment["LOGIC_PILOT_INTERACTIVE"] == "1"
     static let name = interactive ? "interactive" : "background"
     static let read: [String: Set<String>] = [
+        "production": ["plan", "preview", "resume", "audit", "feedback", "previewDelivery"],
+        "dictionary": ["logic", "effects", "units"],
+        "score": ["inspect", "events", "parameters", "automation", "compare", "preview", "verify"],
         "workspace": ["suggest", "previewLinks", "status", "history", "check", "preview", "previewRestore"],
-        "template": ["inspect", "blueprint", "preview", "previewInstance", "compare"],
+        "template": ["standard", "inspect", "blueprint", "preview", "previewInstance", "compare"],
         "edit": ["inspect", "preview"], "mapping": ["catalog"],
         "match": ["fit", "recommend"], "ear": ["challenge", "answer", "summary"], "mix": ["preview", "suggest"],
         "reference": ["inspect", "compare"], "listen": ["preview", "blind", "reveal"],
@@ -33,7 +36,8 @@ enum ControlMode {
         "regions": ["list"], "mixer": ["list"],
         "plugins": ["windows", "parameters", "snapshot", "preview"], "menu": ["list"],
         "commands": ["search", "cached"],
-        "history": ["list"], "events": ["list", "capture"], "live_midi": ["ports"], "batch": ["preview"],
+        "history": ["list"], "events": ["list", "capture", "previewInsert", "previewDelete"], "live_midi": ["ports"],
+        "batch": ["preview"],
         "bounce": ["inspect"],
     ]
     static let allowed: [String: Set<String>] = [
@@ -52,17 +56,21 @@ enum ControlMode {
             "previousMarker", "nextMarker",
         ],
         "midi": ["compose", "transform"], "notes": ["rebuild", "applySync"],
-        "project": ["checkpoint", "hide", "save"],
+        "production": ["build", "deliver"],
+        "dictionary": ["probe", "convert"],
+        "score": ["commit", "exportMidi"],
+        "project": ["acknowledgeMissingUnit", "loadVersion", "checkpoint", "hide", "save"],
         "history": ["undo", "redo"],
         "tracks": [
             "volume", "pan", "mute", "solo", "select", "stack", "protect", "power", "freeze", "arm", "monitor",
         ],
         "regions": ["select", "move"], "batch": ["apply"],
         "transport": [
-            "stop", "play", "tempo", "seek", "cycle", "countIn", "metronome", "panel", "range", "locators",
+            "stop", "play", "tempo", "seek", "seekTick", "cycle", "countIn", "metronome", "panel", "range",
+            "locators",
         ],
         "plugins": ["set", "apply"], "mixer": ["volume", "pan", "level", "bypass", "automation"],
-        "events": ["set"], "ui": ["set", "select", "increment", "decrement"],
+        "events": ["set", "audition", "insert", "delete"], "ui": ["set", "select", "increment", "decrement"],
         "live_midi": ["notes", "cc", "program", "pressure", "bend", "target", "targetRamp", "release"],
     ]
     static func blocked(_ reason: String) -> Problem {

@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { join, dirname, basename, isAbsolute, resolve, extname } from "node:path";
 import { lstat, realpath } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -348,6 +349,17 @@ export async function template(a: Args, signal?: AbortSignal, run: Driver = nati
   let created = false;
   try {
     const action = String(a.action);
+    if (action === "standard") {
+      const dir = join(homedir(), "Music", "Logic Pilot", "Templates", "电子制作");
+      const loaded = await readTemplate(dir, signal, run);
+      insist(loaded.manifest.kind === "template", "Select a captured template.");
+      return {
+        status: "observed",
+        ...loaded,
+        opened: false,
+        scope: "Locally captured template. Check current AU registrations and media before production.",
+      };
+    }
     if (action === "blueprint") {
       const result = await run("synth", { action: "list" }, signal);
       const installed = ((result.instruments as Args[]) ?? []).map((x) => ({
@@ -433,14 +445,19 @@ export async function template(a: Args, signal?: AbortSignal, run: Driver = nati
       kind: copying ? "instance" : "template",
       name,
       file: (copying ? name : "Base") + ".logicx",
-      package: await packageProof(source, true, signal, run),
+      package: await packageProof(source, !a.diskSnapshot, signal, run),
       profile: parent?.manifest.profile ?? profiles(a.profile ?? []),
       ...(parent ? { parent: parent.checksum } : {}),
     };
     if (parent) insist(meta.package.digest === parent.manifest.package.digest, "Source template changed.");
+    if (a.diskSnapshot)
+      insist(
+        a.diskSnapshot === meta.package.digest,
+        "Check the exact disk digest. The active document is excluded.",
+      );
     const dest = join(root, meta.file);
     const checksum = sha(stable(meta)),
-      plan = "tpl_" + sha(stable({ root, source, checksum })).slice(0, 32);
+      plan = "tpl_" + sha(stable({ root, source, checksum, diskSnapshot: a.diskSnapshot })).slice(0, 32);
     const content = JSON.stringify({ manifest: meta, checksum }, null, 2) + "\n";
     insist(Buffer.byteLength(content) <= 512 * 1024, "Use a smaller template description.");
     const report = {
@@ -451,6 +468,7 @@ export async function template(a: Args, signal?: AbortSignal, run: Driver = nati
       package: meta.package,
       plan,
       opened: false,
+      diskOnly: !!a.diskSnapshot,
       scope:
         "Copies the saved package and its preconfigured setup. Profile labels are requirements only. No plug-in installation, external-media collection, open or save.",
     };
@@ -469,6 +487,7 @@ export async function template(a: Args, signal?: AbortSignal, run: Driver = nati
         source,
         destination: dest,
         expectedDigest: meta.package.digest,
+        diskSnapshot: a.diskSnapshot,
         confirm: true,
       },
       signal,

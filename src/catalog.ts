@@ -115,10 +115,22 @@ add(
 );
 add(
   "project",
-  "Background permits checkpoints, save via a paired MCU with a fresh checkpoint and session (confirm=true and no path), and explicitly hiding an inactive single-project instance (hide, confirm=true). Other project window actions require separately enabled interactive mode. For open/new/templates/close, protect the current project first. Save As before switching dirty projects. Checkpoint copies the on-disk .logicx package, excluding external media and memory edits. Import/export/bounce actions open dialogs. Inspect them before proceeding.",
-  { ...uiBase, path: file, checkpoint: str(64), session: str(80) },
+  "acknowledgeMissingUnit only acknowledges a separately reviewed one-button zh-CN missing Pilot plug-in alert using window, expectedPID, missingUnit, button and confirm. Never treat that as recovery or auto-dismiss. loadVersion requires allowSwitch, saved named project, checkpoint and verified target .logicx path and expectedDigest. Never dismiss a prompt. Background permits checkpoints, save via a paired MCU with a fresh checkpoint and session (confirm=true and no path), and explicitly hiding an inactive single-project instance (hide, confirm=true). Other project window actions require separately enabled interactive mode. For open/new/templates/close, protect the current project first. Save As before switching dirty projects. Checkpoint copies the on-disk .logicx package, excluding external media and memory edits. Import/export/bounce actions open dialogs. Inspect them before proceeding.",
+  {
+    ...uiBase,
+    path: file,
+    checkpoint: str(64),
+    session: str(80),
+    expectedDigest: str(64),
+    allowSwitch: bool,
+    expectedPID: int(1, 2147483647),
+    missingUnit: choice("Pilot Rack", "Pilot MIDI", "Pilot Bridge"),
+    button: ref,
+  },
   [],
   [
+    "acknowledgeMissingUnit",
+    "loadVersion",
     "launch",
     "activate",
     "hide",
@@ -140,7 +152,7 @@ add(
 );
 add(
   "transport",
-  "Read or change transport. seek uses 1-based bar/beat. Set tempo in BPM. range uses inclusive start and exclusive end bars. temporaryLCD=true permits showing and restoring locator fields for range/locators. Switches and panels need enabled. Recording requires confirm. Stop is idempotent. Use visible controls.",
+  "Read or change transport. seekTick uses absoluteTick from 0 at 960 PPQ with clock.positionToken from get and confirm. seek uses 1-based bar/beat. Optional division and tick require four exposed LCD fields. Set tempo in BPM. range uses inclusive start and exclusive end bars. temporaryLCD=true permits showing and restoring locator fields for range/locators. Switches and panels need enabled. Recording requires confirm. Stop is idempotent. Use visible controls.",
   {
     project,
     confirm,
@@ -149,6 +161,10 @@ add(
     bpm: num(5, 990),
     bar: int(1, 9999),
     beat: int(1, 64),
+    division: int(1, 128),
+    tick: int(1, 3840),
+    absoluteTick: int(0, 380000000),
+    positionToken: str(64),
     start: int(1, 9998),
     end: int(2, 9999),
     temporaryLCD: bool,
@@ -175,6 +191,7 @@ add(
     "record",
     "tempo",
     "seek",
+    "seekTick",
     "locators",
     "range",
     "cycle",
@@ -291,11 +308,23 @@ add(
 );
 add(
   "events",
-  "Open an Event List for a fresh MIDI region, inspect live rows, or edit one note by exact row and event reference. Pitch and velocity use MIDI units. Duration fields use Logic display components. Refresh after every change. Editing temporarily disables MIDI preview.",
+  "Open an Event List for a fresh MIDI region, inspect live rows, or edit one note by exact row and event reference. Pitch and velocity use MIDI units. Duration fields use Logic display components. Refresh after every change. Editing temporarily disables MIDI preview. previewInsert/insert at current absoluteTick with optional note and division, or previewDelete/delete an exact row+event. Require sole selected MIDI region, track, regionName, stopped background project, visible Event List, MIDI Out off, no selected rows. Repeat plan and confirm. audition explicitly sets the Event List MIDI Out switch using track, region, regionName, window, expectedEnabled, enabled and confirm. Restore its initial state after a note sync.",
   {
     ...common,
     region: str(64),
+    note: obj(
+      { pitch: int(0, 127), velocity: int(1, 127), channel: int(1, 16), durationTicks: int(1, 15360) },
+      ["pitch", "velocity", "channel", "durationTicks"],
+    ),
+    division: { type: "integer", enum: [4, 8, 16, 32, 64] },
+    plan: str(80),
+    absoluteTick: int(0, 380000000),
     event: str(64),
+    track: str(64),
+    regionName: str(256),
+    expectedEnabled: bool,
+    enabled: bool,
+    confirm,
     row: int(1, 1000000),
     value: int(0, 960),
     field: choice("pitch", "channel", "velocity", "lengthBeats", "lengthDivisions", "lengthTicks"),
@@ -303,8 +332,8 @@ add(
     ...page,
   },
   [],
-  ["open", "list", "set", "close"],
-  ["list"],
+  ["open", "list", "set", "audition", "close", "previewInsert", "insert", "previewDelete", "delete"],
+  ["list", "previewInsert", "previewDelete"],
 );
 add(
   "notes",
@@ -1043,6 +1072,9 @@ add(
   "Job for one persistent MCP connection. Prefer bind with an exact AU instance, expectedTag and confirm to display in Pilot Bridge. unbind detaches it. Begin with title and total milestones. Provide a project token to enable cooperative edits. Otherwise the job is offline-only. The optional non-activating status panel is visible only with Logic in front. Live writes pause on foreground activity or detected drift. Check actual changes before explicit resume using review. Finish the job to close its panel. No auto-resume.",
   {
     project,
+    versionLabel: str(48),
+    listeningNote: str(120),
+    trackStatus: array(obj({ name: str(32), note: str(52) }, ["name", "note"]), 12),
     title: str(80),
     total: int(1, 999),
     done: int(0, 999),
@@ -1149,8 +1181,9 @@ const templateProfile = obj(
 );
 add(
   "template",
-  "Reuse an intact, saved .logicx project as an offline template. blueprint suggests a trio or layout=studio for six channels, Rack IDs, effects and return buses. For capture use preview with source=.logicx, name, new directory and optional profile. For a new independent project use previewInstance with source=template folder. Repeat with capture/instantiate, plan, confirm. inspect rechecks the sealed folder. compare reads visible channel labels against an existing project. Preserves preconfigured inserts and buses, never installs or opens anything. External assets may be needed.",
+  "Reuse an intact, saved .logicx project as an offline template. standard checks the locally captured electronic template. Optional diskSnapshot pins the exact saved digest for offline copying only, excluding any live edits. blueprint suggests a trio or layout=studio for six channels, Rack IDs, effects and return buses. For capture use preview with source=.logicx, name, new directory and optional profile. For a new independent project use previewInstance with source=template folder. Repeat with capture/instantiate, plan, confirm. inspect rechecks the sealed folder. compare reads visible channel labels against an existing project. Preserves preconfigured inserts and buses, never installs or opens anything. External assets may be needed.",
   {
+    diskSnapshot: str(64),
     project,
     name: str(80),
     source: file,
@@ -1161,10 +1194,24 @@ add(
     confirm,
   },
   [],
-  ["blueprint", "preview", "capture", "inspect", "previewInstance", "instantiate", "compare"],
-  ["blueprint", "preview", "inspect", "previewInstance", "compare"],
+  ["standard", "blueprint", "preview", "capture", "inspect", "previewInstance", "instantiate", "compare"],
+  ["standard", "blueprint", "preview", "inspect", "previewInstance", "compare"],
 );
+const stackOperations = ["folderStack", "summingStack", "flattenStack", "deleteEmptyTrack"];
+const assignmentOnly = [
+  "duplicate",
+  "duplicateContents",
+  "nameFromTrack",
+  "newInstrument",
+  "newAudio",
+  "sameInstrument",
+  "nextInstrument",
+  ...stackOperations,
+];
 const editOperations = [
+  "sameInstrument",
+  "nextInstrument",
+  ...stackOperations,
   "split",
   "duplicate",
   "moveToPlayhead",
@@ -1187,7 +1234,7 @@ const routeIdentity = {
 };
 add(
   "mapping",
-  "Named Logic controller assignments over the one Logic virtual input, channel 15 CC 102–112. catalog returns fixed routes. learn sends ONE pulse only to an explicitly prepared Key Command Assignments Learn row. No UI is opened. After the user verifies the assignment and exits Learn, use attest with learned, expectedTitle, project, destination, operation and confirm to bind the route for this project. It is user-declared, never inferred from a key binding.",
+  "Named Logic controller assignments over the one Logic virtual input, channel 15 CC 102–118. catalog returns fixed routes. learn sends ONE pulse only to an explicitly prepared Key Command Assignments Learn row. No UI is opened. After the user verifies the assignment and exits Learn, use attest with learned, expectedTitle, project, destination, operation and confirm to bind the route for this project. It is user-declared, never inferred from a key binding.",
   { ...routeIdentity, learning: bool },
   [],
   ["catalog", "learn", "attest"],
@@ -1207,6 +1254,9 @@ add(
     binding: str(64),
     plan: str(80),
     bar: int(1, 9999),
+    allowDelete: bool,
+    checkpoint: str(64),
+    stackTracks: array(str(64), 32, 2),
     allowSplit: bool,
     captureExisting: bool,
     instrumentConfirmed: bool,
@@ -1216,6 +1266,8 @@ add(
   ["inspect", "preview"],
 );
 const processing = {
+  saturation: num(0, 1),
+  driveDb: num(0, 24),
   gainDb: num(-60, 18),
   widthPct: num(0, 200),
   highPassHz: num(15, 18000),
@@ -1245,7 +1297,7 @@ const processing = {
 };
 add(
   "mix",
-  "Use suggest for measured settings and an alternative mix without audio or writes. Try style balanced, warm or open, intensity and focusTrack. Optionally pass project and workspace to preview relative gain changes on exact links. Preview or render a local logic_sync or logic_arrange revision without opening Logic. Respects clip timing and level/pan envelopes. Strip gain and panOffset are additive. Optional EQ, linked compression, width, shared reverb and echo, loudness goal and true-peak guard. start/seconds select the timeline in seconds. listenAt is relative to this selection. preview reports levels and overlap cues. includeAudio=true returns matched A/B WAVs (original arrangement then mix). Check output and master.withinHalfLU. Render with identical recipe, plan, confirm and a new directory for PCM24, A/B listening room and optional printed pre-master timeline (includeStems). No native Logic automation or live insert edits.",
+  "Use suggest for measured settings and an alternative mix without audio or writes. Try style balanced, warm or open, intensity and focusTrack. Optionally pass project and workspace to preview relative gain changes on exact links. Preview or render a local logic_sync or logic_arrange revision without opening Logic. Respects clip timing and level/pan envelopes. Strip gain and panOffset are additive. Optional saturation mix and driveDb, EQ, linked compression (sidechainTrack uses another track before strip processing and mute), width, shared reverb and echo, loudness goal and true-peak guard. start/seconds select the timeline in seconds. listenAt is relative to this selection. preview reports levels and overlap cues. includeAudio=true returns matched A/B WAVs (original arrangement then mix). Check output and master.withinHalfLU. Render with identical recipe, plan, confirm and a new directory for PCM24, A/B listening room and optional printed pre-master timeline (includeStems). No native Logic automation or live insert edits.",
   {
     source: file,
     name: str(80),
@@ -1271,6 +1323,7 @@ add(
         {
           track: int(1, 48),
           ...processing,
+          sidechainTrack: int(1, 48),
           mute: bool,
           panOffset: num(-1, 1),
           reverbSendDb: num(-72, 0),
@@ -1325,11 +1378,16 @@ add(
 );
 add(
   "hear",
-  "Hear actual current Logic output, never a preview file. On macOS 14.2+, status requires project and durationMs. Include a bar only to plan a separate stopped-project audition. Reuse plan, expectedPID, confirm, allowCapture and allowSystemPrompt (macOS may request audio access). prepare checks private callbacks while stopped without copying PCM. listen takes only existing playback. audition also requires bar and allowSound and temporarily controls playback with per-process mute and playhead restoration. Both require includeAudio. Captures the entire Logic stereo output, including routed audio. Do not automatically repeat. Single use status plan on this connection. Optional retain=true on both calls keeps the excerpt for analysis or blind listening for 5 minutes. forget deletes the retained buffer.",
+  "Hear actual current Logic output, never a preview file. On macOS 14.2+, status requires project and durationMs. For targeted output require one already soloed soloTrack and expectedName. Include a bar and optional beat only to plan a separate stopped-project audition. Reuse plan, expectedPID, confirm, allowCapture and allowSystemPrompt (macOS may request audio access). prepare checks private callbacks while stopped without copying PCM. listen takes only existing playback. audition also requires bar and allowSound and temporarily controls playback with per-process mute and playhead restoration. Both require includeAudio. Captures the entire Logic stereo output, including routed audio. Do not automatically repeat. Single use status plan on this connection. Optional retain=true on both calls keeps the excerpt for analysis or blind listening for 5 minutes. forget deletes the retained buffer.",
   {
     project,
     retain: bool,
     receipt: str(64),
+    beat: int(1, 64),
+    absoluteTick: int(0, 380000000),
+    reviewDirty: bool,
+    soloTrack: str(80),
+    expectedName: str(180),
     durationMs: int(400, 12000),
     bar: int(1, 9999),
     expectedPID: int(1, 2147483647),
@@ -1377,7 +1435,7 @@ add(
 );
 add(
   "reference",
-  "Measure an authorized local audio window, or compare it with a second file (otherPath and otherStart). Replace path and otherPath with retained logic_hear receipt and otherReceipt plus project to measure actual Logic takes. 0.4–180 s, at most 12M frames per source. Returns power bands, mid/side, phase and loudness, attack times and tempo alternatives, uncertain key and triad hypotheses, section contrast and listening cues. Set chordSeconds (default 1) to the intended chord grid. Estimates are not listening opinions. Does not return audio.",
+  "Measure an authorized local audio window, or compare it with a second file (otherPath and otherStart). Replace path and otherPath with retained logic_hear receipt and otherReceipt plus project to measure actual Logic takes. 0.4–180 s, at most 12M frames per source. Returns pitchSketch with overlapping note candidates, power bands, mid/side, phase and loudness, attack times and tempo alternatives, uncertain key and triad hypotheses, section contrast and listening cues. Set chordSeconds (default 1) to the intended chord grid. Estimates are not listening opinions. Does not return audio.",
   {
     path: file,
     start: num(0, 86400),
@@ -1395,10 +1453,11 @@ add(
 );
 add(
   "listen",
-  "Audition 1–3 authorized local audio excerpts (path), or up to two explicitly retained Logic takes (receipt per clip and project at top level, same start, duration and rate), each with optional label and start in seconds. preview matches loudness by default for comparisons, meters the delivered WAVs and returns a plan. Use includeAudio=true only to send audio to the client. blind shuffles 2–3 same-rate matched WAVs, reveal takes that connection's ticket, listener, preference and timed impressions. Never invent listening evidence. export uses preview plan, confirm and a fresh directory for a self-contained offline comparison and WAV files. No autoplay.",
+  "Audition 1–3 authorized local audio excerpts (path), or up to two explicitly retained Logic takes (receipt per clip and project at top level, same start, duration and rate). Cross-version comparisons require allowVersions=true plus a project per clip and the current project at top level. Each with optional label and start in seconds. preview matches loudness by default for comparisons, meters the delivered WAVs and returns a plan. Use includeAudio=true only to send audio to the client. blind shuffles 2–3 same-rate matched WAVs, reveal takes that connection's ticket, listener, preference and timed impressions. Never invent listening evidence. export uses preview plan, confirm and a fresh directory for a self-contained offline comparison and WAV files. No autoplay.",
   {
     project,
-    clips: array(obj({ path: file, receipt: str(64), label: str(80), start: num(0, 86400) }), 3, 1),
+    allowVersions: bool,
+    clips: array(obj({ path: file, project, receipt: str(64), label: str(80), start: num(0, 86400) }), 3, 1),
     title: str(80),
     seconds: num(0.4, 12),
     matchLoudness: bool,
@@ -1515,6 +1574,217 @@ add(
   ["inspect", "preview", "commit"],
   ["inspect", "preview"],
 );
+add(
+  "dictionary",
+  "Discover Logic effect catalogs, or registered Audio Units. probe and convert load an authorized exact AU version in a separate host without opening an editor or producing audio. Confirm id, plugin and version from units. convert requires catalog, address and raw, physical or round-trippable display. No live instance implied.",
+  {
+    ...search,
+    confirm,
+    plugin: str(180),
+    view: choice("surface", "editor", "smart"),
+    version: str(90),
+    id: array(str(4), 3, 3),
+    allowLoad: bool,
+    catalog: str(80),
+    address: str(24),
+    raw: num(-1e30, 1e30),
+    display: str(120),
+    physical: obj(
+      {
+        value: num(-1e10, 1e10),
+        unit: choice("Hz", "kHz", "ms", "s", "dB", "gain", "percent", "ratio", "BPM", "beats"),
+      },
+      ["value", "unit"],
+    ),
+  },
+  [],
+  ["units", "logic", "effects", "probe", "convert"],
+  ["units", "logic", "effects"],
+);
+const scoreTick = int(0, 380000000);
+const eventProperties = {
+  type: choice("note", "cc", "program", "bend", "pressure", "polyPressure"),
+  tick: scoreTick,
+  channel: int(1, 16),
+  pitch: int(0, 127),
+  duration: int(1, 380000000),
+  velocity: int(1, 127),
+  controller: int(0, 127),
+  value: int(-8192, 8191),
+};
+const editSpec = obj(
+  {
+    preset: str(64),
+    presetName: str(160),
+    presetDigest: str(64),
+    enabled: bool,
+    keepManual: bool,
+    destination: str(32),
+    op: choice(
+      "shareChannel",
+      "removeLane",
+      "bypass",
+      "merge",
+      "preset",
+      "send",
+      "pilotMidi",
+      "audioFile",
+      "trimAudio",
+      "insert",
+      "replacePlugin",
+      "removePlugin",
+      "orderPlugin",
+      "parameters",
+      "restorePlugin",
+      "trackName",
+      "order",
+      "mix",
+      "regionName",
+      "move",
+      "resize",
+      "create",
+      "duplicate",
+      "split",
+      "join",
+      "loop",
+      "delete",
+      "replace",
+      "append",
+      "patch",
+      "perform",
+      "automation",
+      "restoreNotes",
+      "restoreRegion",
+      "restoreLane",
+      "restoreMix",
+    ),
+    track: str(32, "Exact target track UUID. For create, move or duplicate, destination track."),
+    region: str(48, "Current region ID, or MIDI seed for create."),
+    other: str(48),
+    name: str(96),
+    tick: scoreTick,
+    length: scoreTick,
+    row: int(1, 255),
+    audioPath: file,
+    startFrame: int(0, 24000000),
+    frames: int(1, 24000000),
+    midiPath: file,
+    trackIndex: int(1, 4096),
+    events: array(obj(eventProperties, ["type", "tick", "channel"]), 8192),
+    patches: array(obj({ key: str(40), remove: bool, set: obj(eventProperties) }, ["key"]), 1024, 1),
+    grid: int(1, 15360),
+    strength: num(0, 1),
+    swing: num(-0.49, 0.49),
+    humanize: int(0, 240),
+    velocityRange: int(0, 60),
+    seed: int(1, 2147483646),
+    transpose: int(-127, 127),
+    volumeDb: num(-96, 6),
+    pan: int(-64, 63),
+    parameter: choice("volume", "pan", "mute", "send", "plugin"),
+    send: int(1, 8),
+    slot: int(1, 15),
+    index: int(0, 255),
+    expectedPluginDigest: str(64),
+    plugin: str(80),
+    toSlot: int(2, 15),
+    tag: int(1, 999),
+    snapshot: str(100),
+    recipe: obj(recipeFields, ["name", "wave", "style", "controls", "changes", "notes", "tailMs"]),
+    moves: array(
+      obj({ index: int(0, 8191), field: str(160), expected: num(-1e10, 1e10), value: num(-1e10, 1e10) }, [
+        "expected",
+        "value",
+      ]),
+      96,
+      1,
+    ),
+    points: array(obj({ tick: scoreTick, value: num(-144, 63) }, ["tick", "value"]), 4096),
+  },
+  ["op"],
+);
+add(
+  "score",
+  "Inspect and revise a saved .logicx in a new folder, with native MIDI, automation, maps and track order. 960 PPQ from 0. Region event ticks are source-relative. Use inspect digest as expectedDigest. Preview then commit with identical inputs, plan and confirm. No in-place edits or automatic opening. Verify the sole matching open project, optionally one unique visible Event List region with division. from is a saved restore/compare version.",
+  {
+    source: file,
+    from: file,
+    directory: file,
+    name: str(96),
+    diskOnly: bool,
+    query,
+    project,
+    slot: int(1, 15),
+    region: str(48),
+    track: str(32),
+    confirm,
+    plan: str(80),
+    expectedDigest: str(64),
+    ...page,
+    division: int(1, 128),
+    bar: int(1, 99999),
+    beat: int(1, 64),
+    subTick: int(0, 3839),
+    edits: array(editSpec, 256, 1),
+    tempos: array(obj({ tick: scoreTick, bpm: num(5, 990) }, ["tick", "bpm"]), 1024, 1),
+    meters: array(
+      obj({ tick: scoreTick, numerator: int(1, 64), denominator: int(1, 64) }, [
+        "tick",
+        "numerator",
+        "denominator",
+      ]),
+      1024,
+      1,
+    ),
+    markers: array(obj({ tick: scoreTick, name: str(128) }, ["tick", "name"]), 1024),
+  },
+  ["source"],
+  ["inspect", "events", "parameters", "automation", "compare", "preview", "commit", "exportMidi", "verify"],
+  ["inspect", "events", "parameters", "automation", "compare", "preview", "verify"],
+);
+add(
+  "production",
+  "Plan from a brief, channels and optional authorized reference file. source is a saved .logicx, defaults to the local standard template. Render no music implicitly. Supply native edits or midiPath/mixSource mappings and digest for preview/build. Use feedback with a retained targeted receipt for a gain trial. resume checks a recorded candidate. audit checks dependencies, routing, automation, optionally an open project and a retained actual output receipt. previewDelivery/deliver copy to a new folder and report unresolved checks. No automatic playback, import or publish.",
+  {
+    ...Object.fromEntries(
+      Object.entries(descriptors.find((t) => t.name === "logic_score")!.inputSchema.properties as Input).filter(
+        ([k]) =>
+          [
+            "source",
+            "directory",
+            "from",
+            "name",
+            "project",
+            "division",
+            "diskOnly",
+            "confirm",
+            "plan",
+            "expectedDigest",
+            "edits",
+            "meters",
+            "markers",
+            "tempos",
+          ].includes(k),
+      ),
+    ),
+    midiPath: file,
+    midiAssignments: array(obj({ trackIndex: int(1, 4096), region: str(48) }, ["trackIndex", "region"]), 48, 1),
+    mixSource: file,
+    mixAssignments: array(obj({ trackIndex: int(1, 48), track: str(32) }, ["trackIndex", "track"]), 48, 1),
+    intensity: num(0.2, 1),
+    brief: str(4096),
+    style: choice("balanced", "warm", "open"),
+    referencePath: file,
+    start: num(0, 86400),
+    seconds: num(0.4, 180),
+    receipt: str(64),
+    targetLUFS: num(-70, 0),
+    ceilingDbTP: num(-20, 0),
+  },
+  [],
+  ["plan", "preview", "build", "resume", "audit", "feedback", "previewDelivery", "deliver"],
+  ["plan", "preview", "resume", "audit", "feedback", "previewDelivery"],
+);
 const ajv = new Ajv({ strict: true, allErrors: true, ownProperties: true });
 const validators = new Map<string, ReturnType<Ajv["compile"]>>();
 export function validate(name: string, a: Args): string | undefined {
@@ -1531,6 +1801,25 @@ export function validate(name: string, a: Args): string | undefined {
       " " +
       JSON.stringify(fn.errors?.[0]?.params ?? {})
     );
+  if (
+    name === "logic_events" &&
+    ["audition", "previewInsert", "previewDelete", "insert", "delete"].includes(String(a.action))
+  ) {
+    if (!a.window || !a.project || !a.track || !a.region || !a.regionName)
+      return "Identify the whole current Event List context.";
+    if (a.action === "audition")
+      return a.confirm && typeof a.expectedEnabled === "boolean" && typeof a.enabled === "boolean"
+        ? undefined
+        : "Confirm the old and requested MIDI Out state.";
+    if (["insert", "delete"].includes(String(a.action)) && (!a.plan || !a.confirm))
+      return "Preview the latest list before confirming.";
+    if (
+      ["previewInsert", "insert"].includes(String(a.action))
+        ? a.absoluteTick === undefined || a.event || a.row
+        : !a.event || !a.row || a.note || a.absoluteTick !== undefined
+    )
+      return "Use current absoluteTick to insert or an exact event and row to remove.";
+  }
   if (name === "logic_notes" && ["previewSync", "applySync"].includes(String(a.action))) {
     if (!a.path || !a.targetPath || !a.trackIndex || !a.track || !a.region || a.output)
       return "Provide both MIDI paths, the exact track and region and matching SMF trackIndex.";
@@ -1586,7 +1875,8 @@ export function validate(name: string, a: Args): string | undefined {
   if (name === "logic_template") {
     if (a.layout && a.action !== "blueprint")
       return "Use layout only in blueprint. Confirm its exact profile before capture.";
-    if (a.action !== "blueprint" && !a.source) return "Choose a saved .logicx or a template folder.";
+    if (a.action !== "blueprint" && a.action !== "standard" && !a.source)
+      return "Choose a saved .logicx or a template folder.";
     if (
       ["preview", "capture", "previewInstance", "instantiate"].includes(String(a.action)) &&
       (!a.directory || !a.name)
@@ -1629,13 +1919,19 @@ export function validate(name: string, a: Args): string | undefined {
       return "Attest and identify this controller mapping before use.";
     if (!cc && (a.binding || a.destination || a.learned || a.expectedTitle))
       return "Specify route=assignment when providing a controller binding.";
-    if (
-      !cc &&
-      ["duplicate", "duplicateContents", "nameFromTrack", "newInstrument", "newAudio"].includes(
-        String(a.operation),
-      )
-    )
+    if (!cc && assignmentOnly.includes(String(a.operation)))
       return "This operation needs a named Logic controller assignment.";
+    if (stackOperations.includes(String(a.operation)) && !a.checkpoint)
+      return "Stack or empty-track changes need a fresh checkpoint.";
+    if (a.operation === "deleteEmptyTrack" && a.allowDelete !== true)
+      return "Explicitly confirm deleting this empty track.";
+    if (
+      ["folderStack", "summingStack"].includes(String(a.operation)) &&
+      (!Array.isArray(a.stackTracks) ||
+        a.stackTracks[0] !== a.track ||
+        new Set(a.stackTracks).size !== a.stackTracks.length)
+    )
+      return "Supply the selected consecutive stackTracks, starting at the target.";
     if (a.operation === "moveToBar" && cc) return "Absolute positions use only the direct route.";
     if ((!cc && ["moveToBar", "trimStart", "trimEnd"].includes(String(a.operation))) !== (a.bar !== undefined))
       return "Only moveToBar and direct trims require an absolute new bar.";
@@ -1698,6 +1994,10 @@ export function validate(name: string, a: Args): string | undefined {
   if (name === "logic_hear") {
     if (a.action === "forget")
       return !a.confirm || !a.receipt || !a.project ? "Confirm the retained receipt to clear." : undefined;
+    if (a.absoluteTick !== undefined && (!a.bar || !a.beat))
+      return "A precise audition needs bar, beat and absoluteTick.";
+    if (!!a.soloTrack !== !!a.expectedName || (a.beat && !a.bar))
+      return "Use both soloTrack and expectedName. A beat requires an audition bar.";
     if (!a.durationMs) return "Specify the excerpt duration.";
     if (!a.project) return "Provide one fresh named project token.";
     if (
@@ -1739,7 +2039,26 @@ export function validate(name: string, a: Args): string | undefined {
       return "Use an exact preview, plan, unused directory and confirm. For inline audio use preview only.";
     if (a.action === "preview" && a.directory) return "The output directory is needed only for render.";
   }
+  if (
+    name === "logic_project" &&
+    a.action === "loadVersion" &&
+    (!a.confirm || !a.allowSwitch || !a.project || !a.checkpoint || !a.path || !a.expectedDigest)
+  )
+    return "Confirm a named saved project, checkpoint, target path and package digest with allowSwitch.";
+  if (
+    name === "logic_project" &&
+    a.action === "acknowledgeMissingUnit" &&
+    (!a.confirm || !a.missingUnit || !a.expectedPID || !a.button || !a.window)
+  )
+    return "Review the exact single informational warning first.";
   if (name === "logic_listen") {
+    if (
+      a.allowVersions === true &&
+      (!Array.isArray(a.clips) ||
+        a.clips.length !== 2 ||
+        !a.clips.every((t: Args) => t.receipt && t.project && !t.path))
+    )
+      return "Supply exactly two retained project receipts with their project tokens.";
     if (a.action === "reveal") {
       if (!a.ticket || !a.listener || !a.preference || !a.observations || a.clips)
         return "Reveal needs the ticket and actual timestamped listening notes, without sending the files again.";

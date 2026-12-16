@@ -14,3 +14,11 @@ struct DisplayPacket {
     char message[8192]{};
 };
 } // namespace pilot
+
+namespace pilot {
+// Editor-to-processor requests, never render commands or persisted parameters.
+constexpr AudioUnitPropertyID requestProperty = 0x506c5271;
+struct UserRequest {
+    uint32_t version{1}, revision{}, command{}, sequence{};
+};
+}

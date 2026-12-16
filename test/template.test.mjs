@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, existsSync
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { compareProfile, profiles } from "../src/template.ts";
-import { Engine } from "../src/engine.ts";
+import { Engine, native } from "../src/engine.ts";
 import { connect } from "./client.mjs";
 const dir = mkdtempSync(join(tmpdir(), "Logic Pilot template "));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -64,7 +64,15 @@ test(
     try {
       const source = project("Closed");
       const call = (a) => c.call("template", a);
-      const args = { name: "三轨起点", source, directory: join(dir, "Template A"), profile: channels };
+      const diskSnapshot = (await native("template", { action: "inspect", source })).digest;
+      assert.match(diskSnapshot, /^[0-9a-f]{64}$/);
+      const args = {
+        diskSnapshot,
+        name: "三轨起点",
+        source,
+        directory: join(dir, "Template A"),
+        profile: channels,
+      };
       const p = await call({ ...args, action: "preview" });
       assert.equal(p.status, "observed", p.message);
       assert.equal(p.package.files, 2);
@@ -72,7 +80,12 @@ test(
       const captured = await call({ ...args, action: "capture", plan: p.plan, confirm: true });
       assert.equal(captured.status, "verified", captured.message);
       assert.equal(captured.opened, false);
-      const cfg = { source: captured.directory, directory: join(dir, "Instance B"), name: "测试工程" };
+      const cfg = {
+        diskSnapshot,
+        source: captured.directory,
+        directory: join(dir, "Instance B"),
+        name: "测试工程",
+      };
       const next = await call({ ...cfg, action: "previewInstance" });
       const made = await call({ ...cfg, action: "instantiate", plan: next.plan, confirm: true });
       assert.equal(made.status, "verified", made.message);
@@ -98,8 +111,14 @@ test("stale, linked, missing and protected template sources never create output"
   try {
     const source = project("Stale"),
       directory = join(dir, "Not created");
-    const args = { source, directory, name: "Preview" };
+    const args = {
+      source,
+      directory,
+      name: "Preview",
+      diskSnapshot: (await native("template", { action: "inspect", source })).digest,
+    };
     const p = await c.call("template", { action: "preview", ...args });
+    assert.ok(p.plan);
     writeFileSync(join(source, "Media/sample"), Buffer.from([2, 8, 9, 3]));
     const changed = await c.call("template", { ...args, action: "capture", plan: p.plan, confirm: true });
     assert.equal(changed.status, "refused");
@@ -128,3 +147,34 @@ test("stale, linked, missing and protected template sources never create output"
     await c.close();
   }
 });
+
+test(
+  "Unpinned capture always checks live visibility. Disk snapshots reject pending autosaves",
+  mac,
+  async () => {
+    const source = project("Pending");
+    const preview = { source, directory: join(dir, "Pending result"), name: "Pending", action: "preview" };
+    const c = await connect();
+    try {
+      const r = await c.call("template", preview);
+      if (r.status === "refused") assert.match(r.message, /template_visibility|gui_unavailable/);
+      else assert(r.status === "observed" && r.diskOnly === false);
+      const pending = join(source, "Alternatives", "000", "Autosave");
+      mkdirSync(pending);
+      writeFileSync(join(pending, "pending.songData"), "not saved");
+      const d = await native("template", { action: "inspect", source });
+      const copy = await native("template", {
+        action: "capture",
+        source,
+        diskSnapshot: d.digest,
+        expectedDigest: d.digest,
+        confirm: true,
+        destination: join(dir, "bad.logicx"),
+      });
+      assert.equal(copy.code, "disk_autosave");
+      assert.deepEqual(copy.dispatched, []);
+    } finally {
+      await c.close();
+    }
+  },
+);

@@ -154,6 +154,18 @@ enum VitalWorkbench {
                 "relativeTolerance": 0.1,
             ])
         }
+        if args.flag("_package") {
+            let bytes = try json(best.state)
+            guard action == "render", args.str("snapshot") == id,
+                let settings = best.state["settings"] as? Obj, settings.number("sample_on") == 0,
+                bytes.count <= 1024 * 1024
+            else {
+                throw Problem(
+                    "vital_package", "Use a fresh, rendered, sample-free Vital recipe and matching snapshot.")
+            }
+            result["_preset"] = bytes.base64EncodedString()
+            result["presetSHA256"] = sha(bytes)
+        }
         if args.flag("includeAudio") { result["_audio"] = best.samples.audio().base64EncodedString() }
         if action == "export" {
             let bytes = try json(best.state)

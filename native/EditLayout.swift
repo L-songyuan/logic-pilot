@@ -60,7 +60,10 @@ struct EditLayout: Codable, Equatable {
     /// Positions in these checks are whole quarter notes from zero.
     func predict(_ op: String, lane: Int, index: Int, at: Int?) throws -> [Clip] {
         guard lanes.indices.contains(lane) else { throw Problem("edit_track", "Refresh the track reference.") }
-        if ["duplicateTrack", "duplicateContents", "newInstrument", "newAudio", "captureMIDI"].contains(op) {
+        if [
+            "duplicateTrack", "duplicateContents", "newInstrument", "newAudio", "captureMIDI", "sameInstrument",
+            "nextInstrument", "folderStack", "summingStack", "flattenStack", "deleteEmptyTrack",
+        ].contains(op) {
             return []
         }
         guard lanes[lane].clips.indices.contains(index) else {
@@ -115,7 +118,26 @@ struct EditLayout: Codable, Equatable {
     }
     func proof(_ after: Self, op: String, lane: Int, index: Int, expected: [Clip], selectedLane: Int?) -> Obj? {
         guard lanes.indices.contains(lane), meter == after.meter else { return nil }
-        if ["duplicateTrack", "duplicateContents", "newInstrument", "newAudio"].contains(op) {
+        if ["flattenStack", "deleteEmptyTrack"].contains(op) {
+            guard lanes.count > 1, lanes[lane].clips.isEmpty else { return nil }
+            var remaining = lanes
+            remaining.remove(at: lane)
+            guard remaining == after.lanes else { return nil }
+            return [
+                "removedHeader": lanes[lane].name, "unchangedHeaders": remaining.count,
+                "scope": "Selected empty header absent, other visible lanes and clips preserved.",
+            ]
+        }
+        if ["folderStack", "summingStack"].contains(op) {
+            guard after.lanes.count == lanes.count + 1, after.lanes.indices.contains(lane) else { return nil }
+            var remaining = after.lanes
+            let parent = remaining.remove(at: lane)
+            guard parent.clips.isEmpty, remaining == lanes else { return nil }
+            return ["parent": parent.name, "visibleChildLayoutPreserved": true, "routingVerified": false]
+        }
+        if ["duplicateTrack", "duplicateContents", "newInstrument", "newAudio", "sameInstrument", "nextInstrument"]
+            .contains(op)
+        {
             guard after.lanes.count == lanes.count + 1, let i = selectedLane, i == lane + 1,
                 after.lanes.indices.contains(i)
             else { return nil }

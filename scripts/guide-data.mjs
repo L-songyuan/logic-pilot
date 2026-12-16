@@ -1,6 +1,27 @@
 // Short, operator-facing examples. A row is a route, not a claim that every subcommand is validated.
 export const rows = [
   [
+    "production",
+    "工程",
+    "制作和交付核对",
+    "根据需求和参考音频读取真实轨道配置。生成版本、接续、检查依赖并交付独立工程和检查报告。",
+    "查看当前版本还有哪些素材、路由或声音需要核对。",
+  ],
+  [
+    "dictionary",
+    "音色",
+    "效果器和 AU 参数字典",
+    "按已安装版本读取 Logic 目录。经授权在独立宿主枚举 AU 参数并转换显示值。",
+    "列出压缩器和延迟效果器的参数类别。",
+  ],
+  [
+    "score",
+    "工程",
+    "原生工程版本",
+    "在新目录编辑已保存的 Logic 工程，保留原件。支持音符、自动化和时间地图。另行加载并核对事件列表。",
+    "列出已保存工程里的音符和自动化，预览把目标乐句延后 120 Tick。",
+  ],
+  [
     "workspace",
     "工程",
     "增量同步与接续",

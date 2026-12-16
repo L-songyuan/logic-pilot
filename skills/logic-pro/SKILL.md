@@ -12,6 +12,20 @@ description: 需要在这台 Mac 上实际读取或控制 Logic Pro 时使用。
 - 后台模式通过受限接口操作现有窗口、本地文件、虚拟控制台及已经加载的 Pilot Bridge、Pilot MIDI。遇到 `background_only` 时，继续完成能静默处理的部分，直接说明受阻项。不要绕过限制或自行打开交互模式。只有用户另外明确要求可见操作时，才可使用已由用户启用的交互配置。
 - 播放、试听、录音和可能出声的实时 MIDI 需有相应的明确用户意图。音频预览只向会话返回数据，不在电脑上自动播放。不要改系统音量。
 
+## 3.0 原生制作
+
+- 接到完整制作指令后，优先用 `logic_production plan` 和用户授权的 `brief`、`source`、`referencePath` 核对轨道、音源和参考。已配置本机模板时，`logic_template standard` 返回实际模板包和摘要。模板缺失就从指定的已保存项目开始。编制中文声部和音色名。参考分析的 pitchSketch 是复音候选，需要结合实际听感判断。
+- `logic_score inspect` 读取保存的主版本，供 events、automation、parameters、compare、exportMidi 和 verify 使用。标识符来自磁盘，实时控件另取引用。按 960 PPQ，从 0 起算。读取带小数部分的原始事件时保留 subTick。扁平轨可重排，shareChannel 新建共享声道空轨，removeLane 只移除仍有兄弟轨的未选空轨。遇到未知布局、复杂自动化或歧义停止。
+- `logic_production preview` 可把同名空轨的 `midiPath`、指定的 midiAssignments、离线混音来源 mixSource 与显式 edits 合成一版。给出上一步的 expectedDigest、name 和新目录，复核后才用相同参数、plan 和 confirm 执行 build。重开会话用新候选的绝对 source 和 directory 调用 resume。单独改工程用 logic_score preview 和 commit。完整编辑方式见项目的《原生工程制作》。
+- 遇到人工改动，先对照先前 from 和最新 source。merge 可合并独立 MIDI 变更，保留冲突必须明确 keepManual。用 restoreNotes、restoreRegion、restoreMix、restoreLane 或 restorePlugin 建立恢复版。diskOnly 与 diskSnapshot 只适用于明确选择的已保存快照，不包含未保存工作。新版本保存在包外的独立新目录，禁止直接在已有工程内修改原始数据。
+- 操作打开的 Logic 前仍从 doctor 和 state 开始。只有授权切换时，用已保存的唯一当前工程和新 checkpoint，给路径、目标包 expectedDigest、allowSwitch 和 confirm 调用 logic_project loadVersion。不得在系统提示、临时工程、未保存、前台操作或目标不明时切换。切换后重取 project、窗口、轨道、片段和插件引用。遇到不完整加载、缺失插件、Logic 意外退出或弹窗，不自动重试、不改权限或插件验证结果。不要自动关闭任何提示。
+- `logic_transport get` 的 clock 有可核验标尺时，用 positionToken、absoluteTick、project、confirm 调用 seekTick。事件编辑只用于当前唯一选中的 MIDI 轨和片段，先确认事件列表已显示该片段和音符。必要时经授权用 transport panel 切换 lists，并记录原始状态。用 logic_events audition 在明确的 window、project、track、region、regionName 上核对 expectedEnabled 后暂时关闭 MIDI Out，操作完恢复。不要把处于片段层级的表格当作音符层级。
+- 4/4、整小节片段、无选中事件行、MIDI Out 已关时，可用 logic_events previewInsert 和 insert，在当前 absoluteTick 写入 note（pitch、velocity、channel、durationTicks），传实际 division。删除用 previewDelete 和 delete，带最新 row、event 和确认，只删除明确授权的那一行。修改已有演奏优先 logic_notes previewSync。不自动重试。事件对照后核对 Logic 保存状态。
+- 工程副本内的曲线用 logic_score automation 读取，edits 中用 automation 更新或传空数组清除。检查实际轨道 UUID、插件摘要、槽位与参数。logic_dictionary 的 AU 地址、Logic 目录编号、归一化值和界面单位不可混用。独立 AU 探测需获得载入指定本机插件的意图。普通 Vital 与 Pilot Rack 分开验证。插件注册、Logic 可用、实例匹配、发声和保存分别记录。
+- Bridge 可在 update 附 trackStatus、versionLabel 和 listeningNote。发现 editorRequest 或暂停时，暂停后续写入，check 并确认现场。继续、比较、接手和恢复均须核实意图。插件请求不会自行授权播放、丢弃或覆盖。
+- 实听时复核来源，指定单轨需要唯一独奏的 soloTrack 和 expectedName。精确起点同时给 bar、beat 和 absoluteTick。检查 tickRestored 及 reviewRequired。允许 reviewDirty 需要明确知晓本次试听可能把工程变为未保存，出现该状态先核对。跨版本盲听用两个明确保留的取音凭据和各自 project，另给 allowVersions=true。反馈试调用 logic_production feedback，核验摘要和实际听感后才建立候选。
+- 交付前使用 audit 并阅读全部 pending。用 previewDelivery 和 deliver 输出独立可编辑工程及 Delivery.json。不要因短时试听、音量计、插件回读、冷启动或文件校验成功而宣称整首工程已听完。检测到失联、部分写入、变更或哈希不符，先检查状态，保留可恢复版本。
+
 ## 协作进度
 
 - 需要展示制作进度时，在同一持久 MCP 连接中调用 `logic_progress begin`，提供标题和里程碑总数。编辑工程必须传入当前 project。用户希望查看进度时优先绑定插件。用 logic_au list 核对 progressUI、实例和 Bridge ID，带 instance、expectedTag 和 confirm=true 调用 bind。不要自动打开编辑器。独立面板仅在用户希望使用备用浮窗时用 show 和 confirm=true。用 update 更新实际完成数量及短说明。切勿伪造进度。暂停或发现用户接手时，先 check 并核对变化，只有在确认目标和最新改动后才 resume。结束时 finish。单次 CLI 调用之间不保留任务。

@@ -6,7 +6,7 @@ import type { Args } from "./catalog.ts";
 import { folderPath, insist, makeDir, nameOf, saveNew, sha, stable } from "./local.ts";
 
 declare const __LISTENING_ROOM__: string;
-export type AudioTake = { path?: string; receipt?: string; label?: string; start?: number };
+export type AudioTake = { project?: string; path?: string; receipt?: string; label?: string; start?: number };
 export type ClipReport = {
   id: string;
   label: string;
@@ -258,7 +258,9 @@ export class ListeningRoom {
           label: rows[source].label,
           start: rows[source].start,
           sha256: rows[source].sha256,
-          ...(input[source].receipt ? { receipt: input[source].receipt } : {}),
+          ...(input[source].receipt
+            ? { receipt: input[source].receipt, project: input[source].project ?? a.project }
+            : {}),
         }));
         if (this.trials.size >= 16) this.trials.delete(this.trials.keys().next().value!);
         this.trials.set(ticket, {

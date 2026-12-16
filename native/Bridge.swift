@@ -8,6 +8,7 @@ struct LogicBridge {
         let a = input["args"] as? Obj ?? [:]
         try ControlMode.policy(operation, a)
         try ControlMode.checkCooperation()
+        if operation == "dictionary" { return try UnitDictionary.handle(a) }
         if operation == "template" { return try TemplatePackage.handle(a) }
         if operation == "mode" { return ControlMode.status() }
         if operation == "mapping" && a.str("action") == "catalog" { return EditBinding.catalog(a) }

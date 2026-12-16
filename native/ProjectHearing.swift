@@ -17,6 +17,7 @@ enum ProjectHearing {
         let context: Obj
         let time: Obj
         let playing: Bool
+        let rulerTick: Int?
         init(_ s: Session, _ a: Obj) throws {
             s.refresh()
             try s.checkAccess()
@@ -43,6 +44,19 @@ enum ProjectHearing {
                 throw Problem("hear_input", "A visible track is armed or input-monitored. No excerpt requested.")
             }
             let solos = headers.filter { $0.flag("solo") }.map { $0.str("name") }
+            let target = a.str("soloTrack")
+            if !target.isEmpty {
+                let matches = headers.filter {
+                    $0.str("track") == target && $0.flag("solo") && $0.str("name") == a.str("expectedName")
+                }
+                guard matches.count == 1, solos.count == 1,
+                    headers.filter({ $0.str("name") == a.str("expectedName") }).count == 1
+                else {
+                    throw Problem(
+                        "hear_solo",
+                        "Use one uniquely named, already soloed track. Recheck target and routing before capture.")
+                }
+            }
             let identity: [Obj] = headers.map { row in
                 var c = row
                 for k in ["volume", "volumeDb", "pan", "panDisplay", "automation", "automationParameter"] {
@@ -53,8 +67,12 @@ enum ProjectHearing {
             }
             let regions = try view.regions()
             let key = EditLayout(view.tracks, regions: regions, meter: EditLayout.beats(clock.str("meter"))).key
+            let ruler = try? MusicalClock(w)
+            rulerTick = ruler?.tick
             let info: Obj = [
                 "layout": key, "tracks": headers.count, "regions": regions.count, "solo": solos,
+                "soloTrack": target, "diskSHA256": try SurfaceProjectFile.digest(path),
+                "positionPrecision": ruler != nil ? "tick" : (clock["position.tick"] == nil ? "beat" : "tick"),
                 "dirty": w.element.ref("AXCloseButton")?.bool("AXEdited") ?? true,
                 "selectedRegions": regions.filter { $0.selected }.map(\.ref),
             ]
@@ -63,7 +81,7 @@ enum ProjectHearing {
                 [
                     "process": s.processStamp, "window": w.key,
                     "project": w.projectRef, "path": path.path, "audioProcess": r.object, "device": r.device,
-                    "context": info,
+                    "context": info.filter { $0.key != "dirty" },
                     "tracks": identity,
                 ] as Obj)
             context = info
@@ -78,13 +96,15 @@ enum ProjectHearing {
         func plan(_ a: Obj) -> String {
             "hear_"
                 + hashKey(
-                    signature, String(a.int("durationMs")), String(a.int("bar")), String(playing),
+                    signature, String(a.int("durationMs")), String(a.int("bar")), String(a.int("beat", 1)),
+                    String(a.int("absoluteTick", -1)), String(context.flag("dirty")),
+                    String(!playing ? (rulerTick ?? -1) : -1), String(a.flag("reviewDirty")), String(playing),
                     playing ? "running" : ProjectHearing.key(time))
         }
         var publicState: Obj {
             [
                 "project": project, "document": file, "pid": route.pid, "audioProcess": route.object,
-                "outputDevice": route.device,
+                "outputDevice": route.device, "originalTick": rulerTick ?? -1,
                 "source": "logic_process_output", "playing": playing, "position": time, "context": context,
                 "scene": signature,
                 "scope":
@@ -122,6 +142,9 @@ enum ProjectHearing {
         let duration = a.int("durationMs")
         if op == "status" {
             var d = scene.publicState
+            if a["absoluteTick"] != nil && scene.rulerTick == nil {
+                throw Problem("hear_tick", "Cannot verify an absolute start or restore at tick precision.")
+            }
             d["plan"] = scene.plan(a)
             d["permissionChecked"] = false
             d["auditionReady"] = !scene.playing && !session.app.isActive && a.int("bar") > 0
@@ -215,6 +238,10 @@ enum ProjectHearing {
                             ["expected": scene.time])
                     }
                 }
+                if let tick = scene.rulerTick {
+                    let w = try session.checkProject(a)
+                    _ = try MusicalClock(w).change(to: tick, in: w, session: session)
+                }
                 guard key(try transport(session, a, play: false)) == key(scene.time) else {
                     throw Problem("hear_restore", "Check the project position.", ["expected": scene.time])
                 }
@@ -229,7 +256,7 @@ enum ProjectHearing {
                 let toolbar = try Toolbar(w)
                 _ = try toolbar.control("stop")
                 _ = try toolbar.control("play")
-                var pos: Obj = ["bar": a.int("bar"), "beat": 1]
+                var pos: Obj = ["bar": a.int("bar"), "beat": a.int("beat", 1)]
                 for k in ["division", "tick"] where scene.time[k] != nil { pos[k] = 1 }
                 if key(pos) != key(scene.time) {
                     moved = true
@@ -237,9 +264,20 @@ enum ProjectHearing {
                         throw Problem("hear_seek", "Cannot reach the requested bar.")
                     }
                 }
+                if a["absoluteTick"] != nil {
+                    moved = true
+                    let ruler = try MusicalClock(w)
+                    _ = try ruler.change(to: a.int("absoluteTick", -1), in: w, session: session)
+                }
                 start = try transport(session, a, play: false)
-                guard key(start) == key(pos) else {
-                    throw Problem("hear_seek", "Playhead does not match the requested visible bar.")
+                if let clock = try? MusicalClock(w) { start["absoluteTick"] = clock.tick }
+                guard
+                    a["absoluteTick"] != nil
+                        ? start.int("absoluteTick", -1) == a.int("absoluteTick", -2)
+                            && start.int("bar") == a.int("bar") && start.int("beat") == a.int("beat", 1)
+                        : key(start) == key(pos)
+                else {
+                    throw Problem("hear_seek", "Bar, beat or tick does not match the requested position.")
                 }
                 try alive()
                 try tap.check()
@@ -264,6 +302,15 @@ enum ProjectHearing {
                     throw Problem("hear_changed", "Audio source changed.")
                 }
                 try tap.check()
+                if !a.str("soloTrack").isEmpty && checks % 3 == 0 {
+                    let now = try Arrangement(session.checkProject(a)).tracks.filter {
+                        $0.controls["solo"]?.number == 1
+                    }
+                    guard now.count == 1, now[0].ref == a.str("soloTrack"), now[0].name == a.str("expectedName")
+                    else {
+                        throw Problem("hear_solo_changed", "Solo target changed. Discard audio.")
+                    }
+                }
                 checks += 1
                 if tap.complete { break }
                 ms(42)
@@ -276,7 +323,10 @@ enum ProjectHearing {
         let (audio, clock) = try tap.finish()
         guard tap.close() else { throw Problem("hear_cleanup", "Could not confirm private stream teardown.") }
         let after = try Scene(session, a)
+        let dirtyChanged = after.context.flag("dirty") != scene.context.flag("dirty")
         guard after.signature == scene.signature, after.route == scene.route, after.playing == scene.playing,
+            !pass || after.rulerTick == scene.rulerTick,
+            !dirtyChanged || (pass && a.flag("reviewDirty") && after.context.flag("dirty")),
             !pass || key(after.time) == key(scene.time), checks > 0
         else {
             throw Problem(
@@ -298,6 +348,10 @@ enum ProjectHearing {
         audio.right.withUnsafeBytes { h.update(bufferPointer: $0) }
         out["float32PlanarSHA256"] = h.finalize().map { String(format: "%02x", $0) }.joined()
         out["method"] = op
+        out["editedAfter"] = after.context.flag("dirty")
+        out["reviewRequired"] = dirtyChanged
+        out["tickRestored"] = pass && scene.rulerTick != nil && after.rulerTick == scene.rulerTick
+        out["restoredTick"] = after.rulerTick ?? -1
         out["observedStart"] = start
         out["observedEnd"] = last
         out["clockChecks"] = checks

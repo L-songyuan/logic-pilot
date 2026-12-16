@@ -1,6 +1,6 @@
 {
   "name": "logic-pilot-mcp",
-  "version": "2.9.0",
+  "version": "3.0.0",
   "description": "Local MCP control for Logic Pro",
   "type": "module",
   "private": true,
@@ -18,7 +18,7 @@
     "start": "node dist/main.mjs",
     "test:surface": "bash scripts/test-surface.sh",
     "test:variants": "node test/variants.integration.mjs",
-    "test:match":"node test/match.integration.mjs",
+    "test:match": "node test/match.integration.mjs",
     "test:rack": "bash scripts/test-rack.sh",
     "test:vital": "node test/vital.integration.mjs",
     "test:install": "node test/installer.integration.mjs",
@@ -33,7 +33,9 @@
     "check": "npm run build && npm test && npm run test:native && npm run test:surface && npm run test:midi-fx && npm run test:editor && npm run test:curves && npm run guide",
     "format": "xcrun swift-format format --in-place --parallel native/*.swift test/*.swift && prettier --write src/*.ts scripts/*.mjs test/*.mjs assets/*.js",
     "au": "node scripts/component.mjs",
-    "package:local": "node scripts/pack.mjs"
+    "package:local": "node scripts/pack.mjs",
+    "test:production": "node test/production.integration.mjs",
+    "test:private": "npm run test:au -- --private && npm run test:vital && npm run test:match && npm run test:variants && npm run test:install"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

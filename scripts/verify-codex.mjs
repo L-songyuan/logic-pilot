@@ -95,6 +95,9 @@ try {
     "logic_mapping",
     "logic_template",
     "logic_workspace",
+    "logic_score",
+    "logic_dictionary",
+    "logic_production",
   ]) {
     assert.ok(names.includes(required), "Missing tool " + required);
   }
@@ -127,6 +130,10 @@ try {
       assert.ok(data.readActions.ear.includes("challenge"));
       assert.ok(data.readActions.match.includes("fit"));
       assert.ok(data.backgroundActions.workspace.includes("restore"));
+      assert.ok(data.backgroundActions.score.includes("commit"));
+      assert.ok(data.backgroundActions.transport.includes("seekTick"));
+      assert.ok(data.readActions.production.includes("audit"));
+      assert.ok(data.readActions.dictionary.includes("effects"));
       assert.ok(data.readActions.template.includes("inspect"));
       assert.ok(data.backgroundActions.notes.includes("applySync"));
     }

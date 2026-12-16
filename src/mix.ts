@@ -25,6 +25,14 @@ function renderInputs(a: Args, source: string, p: Project, dir?: string) {
     changes.length === byID.size && changes.every((t) => Number(t.track) <= p.tracks.length),
     "Use a single strip per existing track.",
   );
+  for (const t of [...changes, (a.master ?? {}) as Args]) {
+    if (t.sidechainTrack !== undefined)
+      insist(
+        t.compressor && t.sidechainTrack !== t.track && Number(t.sidechainTrack) <= p.tracks.length && !t.mute,
+        "Choose another detector track and enable compression on the destination.",
+      );
+    if (t.driveDb !== undefined) insist(Number(t.saturation) > 0, "Set saturation above 0 to use drive.");
+  }
   const stems = a.includeStems === true;
   const stemDir = dir && stems ? join(dir, "Stems") : undefined;
   const prints: Print[] = [];

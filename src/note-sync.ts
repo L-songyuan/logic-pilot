@@ -8,6 +8,13 @@ import { convertEvents, type Context, type EventData, type LiveNote } from "./no
 type Note = LiveNote & { row?: number };
 type Step = { row: number; field: "pitch" | "velocity"; expected: number; value: number };
 const ticks = (n: number) => Math.round(960 * n);
+// SMF summaries round quarter-note beats to eight decimal places. Compare
+// the actual Logic grid, otherwise e.g. 247/960 is falsely reported as partial.
+export function sameGrid(left: Note[], right: Note[]) {
+  const canonical = (rows: Note[]) =>
+    stable(rows.map((n) => ({ ...n, start: ticks(n.start), duration: ticks(n.duration) })));
+  return canonical(left) === canonical(right);
+}
 function groups(notes: Note[]) {
   const blocks = new Map<string, Note[]>();
   for (const n of notes) {
@@ -226,7 +233,7 @@ export async function syncNotes(a: Args, signal?: AbortSignal, run: typeof nativ
     );
     if (changed.status !== "verified") return changed;
     insist(
-      stable(liveNotes(changed, ctx)) === stable(final),
+      sameGrid(liveNotes(changed, ctx), final),
       "The final visible notes differ. Review the current list.",
     );
     return {

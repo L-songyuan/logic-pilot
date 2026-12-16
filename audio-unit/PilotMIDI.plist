@@ -6,8 +6,8 @@
  <key>CFBundleExecutable</key><string>PilotMIDI</string>
  <key>CFBundleName</key><string>Logic Pilot MIDI</string>
  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
- <key>CFBundleShortVersionString</key><string>2.1.0</string>
- <key>CFBundleVersion</key><string>2.1.0</string>
+ <key>CFBundleShortVersionString</key><string>3.0.0</string>
+ <key>CFBundleVersion</key><string>3.0.0</string>
  <key>CFBundlePackageType</key><string>BNDL</string>
  <key>LSMinimumSystemVersion</key><string>14.0</string>
  <key>AudioComponents</key>
@@ -19,7 +19,7 @@
    <key>description</key><string>MIDI note transposition and velocity processor</string>
    <key>name</key><string>Logic Pilot: Pilot MIDI</string>
    <key>factoryFunction</key><string>PilotMIDIFactory</string>
-   <key>version</key><integer>131328</integer>
+   <key>version</key><integer>196608</integer>
    <key>sandboxSafe</key><false/>
   </dict>
  </array>

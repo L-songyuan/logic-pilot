@@ -133,3 +133,12 @@ test("MIDI file pair through a simulated event list rejects stale plans, require
     "read_only",
   );
 });
+
+test("Exact nondecimal ticks round-trip without masking a real one-tick discrepancy", async () => {
+  const { sameGrid } = await import("../src/note-sync.ts");
+  const base = { channel: 1, row: 1, velocity: 42, pitch: 42, start: 486 / 960, duration: 247 / 960 };
+  const smf = { ...base, duration: 0.25729167 };
+  assert(sameGrid([base], [smf]));
+  assert(!sameGrid([base], [{ ...smf, duration: 248 / 960 }]));
+  assert(!sameGrid([base], [{ ...smf, velocity: 41 }]));
+});

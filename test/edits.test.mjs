@@ -158,11 +158,11 @@ test(
     const c = await connect({ env: { LOGIC_PILOT_READ_ONLY: "1" } });
     try {
       const r = await c.call("mapping", { action: "catalog" });
-      assert.equal(r.assignments.length, 11);
+      assert.equal(r.assignments.length, 17);
       assert.equal(r.automaticallyLearned, false);
       assert.deepEqual(
         r.assignments.map((x) => x.controller),
-        Array.from({ length: 11 }, (_, i) => i + 102),
+        Array.from({ length: 17 }, (_, i) => i + 102),
       );
       assert.ok(r.assignments.every((x) => x.channel === 15 && x.value === 127));
       const tools = (await c.client.listTools()).tools;

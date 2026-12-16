@@ -1,3 +1,5 @@
+import { production } from "./production.ts";
+import { score } from "./score.ts";
 import { Hearing } from "./hearing.ts";
 import { EarRoom } from "./ear.ts";
 import { Workspace } from "./workspace.ts";
@@ -60,6 +62,8 @@ export class Engine {
   }
   private async execute(name: string, a: Args, signal?: AbortSignal, guard = false): Promise<Outcome> {
     const op = name.slice(6);
+    if (op === "production") return production(a, this.hearing, signal);
+    if (op === "score") return score(a, signal);
     if (op === "edit") return this.edits.run(a, signal, guard);
     if (op === "workspace") return this.workspace.call(a, signal);
     if (op === "template") return template(a, signal);

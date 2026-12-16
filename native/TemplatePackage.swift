@@ -40,8 +40,25 @@ enum TemplatePackage {
         guard ["inspect", "capture", "instantiate"].contains(action) else {
             throw Problem("template_action", "Inspect or copy an intact project.")
         }
-        if a.flag("requireSaved") || action != "inspect" { try ensureSaved(source) }
+        // Only an immutable, digest-pinned disk copy may proceed independently
+        // of the GUI. It never reads/replaces live state or dismisses a prompt.
+        let archive = !a.str("diskSnapshot").isEmpty
+        if archive {
+            guard !a.flag("requireSaved"), a.str("diskSnapshot").count == 64 else {
+                throw Problem("disk_snapshot", "Pin the exact disk snapshot digest.")
+            }
+            let autosave = source.appendingPathComponent("Alternatives/000/Autosave")
+            if fm.fileExists(atPath: autosave.path),
+                try fm.contentsOfDirectory(atPath: autosave.path).contains(where: { $0 != ".dummy" })
+            {
+                throw Problem(
+                    "disk_autosave", "Pending autosave data. Use a clean saved version or verified checkpoint.")
+            }
+        } else if a.flag("requireSaved") || action != "inspect" {
+            try ensureSaved(source)
+        }
         let before = try Archive.digest(source)
+        if archive && a.str("diskSnapshot") != before.key { throw Problem("disk_changed", "Disk snapshot changed.") }
         let core = try SurfaceProjectFile.digest(source)
         var report: Obj = [
             "digest": before.key, "projectDataSHA256": core, "files": before.count, "bytes": before.bytes,
@@ -61,12 +78,12 @@ enum TemplatePackage {
         else {
             throw Problem("template_destination", "Use a new empty directory outside any package.")
         }
-        try ensureSaved(source)
+        if !archive { try ensureSaved(source) }
         Dispatch.mark("copy intact template")
         try fm.copyItem(at: source, to: target)
         let after = try Archive.digest(source)
         let copy = try Archive.digest(target)
-        try ensureSaved(source)
+        if !archive { try ensureSaved(source) }
         guard before.key == after.key, before.key == copy.key, try SurfaceProjectFile.digest(target) == core else {
             throw Problem("template_copy", "Project contents changed during duplication. Check the new folder.")
         }

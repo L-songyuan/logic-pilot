@@ -139,6 +139,17 @@ struct Toolbar {
         {
             throw Problem("invalid_beat", "Beat exceeds the current meter.", ["meter": meter])
         }
+        let fine = args["division"] != nil || args["tick"] != nil
+        if fine {
+            guard let d = values[group + ".division"], let k = values[group + ".tick"],
+                args.int("division") > 0, args.int("tick") > 0, d.number != nil, k.number != nil,
+                d.canSet(), k.canSet()
+            else {
+                throw Problem(
+                    "lcd_precision",
+                    "Exact positioning requires both division and tick plus all four readable, writable LCD fields.")
+            }
+        }
         let before = [Int(b.number ?? 0), Int(t.number ?? 0)]
         // Logic can expose the current value ±1 as the range. Always measure progress.
         func stepTo(_ el: Element, _ target: Int) throws {
@@ -170,16 +181,30 @@ struct Toolbar {
         try stepTo(t, beat)
         if let d = values[group + ".division"], args["division"] != nil { try stepTo(d, args.int("division")) }
         if let tick = values[group + ".tick"], args["tick"] != nil { try stepTo(tick, args.int("tick")) }
-        let actual = [Int(b.number ?? -1), Int(t.number ?? -1)]
-        let d: Obj = ["group": group, "before": before, "after": actual, "requested": [bar, beat]]
-        return actual == [bar, beat] ? verified(d, "LCD bar and beat read back.") : sent(d, "LCD position differs.")
+        var actual = [Int(b.number ?? -1), Int(t.number ?? -1)]
+        var wanted = [bar, beat]
+        if fine {
+            actual += [Int(values[group + ".division"]?.number ?? -1), Int(values[group + ".tick"]?.number ?? -1)]
+            wanted += [args.int("division"), args.int("tick")]
+        }
+        let d: Obj = [
+            "group": group, "before": before, "after": actual, "requested": wanted,
+            "precision": fine ? "tick" : "beat",
+        ]
+        return actual == wanted ? verified(d, "Requested LCD fields read back.") : sent(d, "LCD position differs.")
     }
 }
 
 extension Session {
     func transport(_ args: Obj) throws -> Obj {
         let action = try args.require("action")
-        if action == "get" { return observed(try Toolbar(tracksWindow()).snapshot()) }
+        if action == "get" {
+            let w = try tracksWindow()
+            var data = try Toolbar(w).snapshot()
+            if let clock = try? MusicalClock(w) { data["clock"] = clock.info }
+            return observed(data)
+        }
+        if action == "seekTick" { return try seekTick(args) }
         let isStop = action == "stop"
         let w = try allowProjectWrite(
             args, stopRequired: ["seek", "tempo", "range", "locators", "record"].contains(action),

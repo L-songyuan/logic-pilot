@@ -101,12 +101,44 @@ struct NativeChecks {
         for cut in [-1, 0, 8, 23] {
             try fails("edit_boundary") { _ = try main.predict("split", lane: 0, index: 0, at: cut) }
         }
+        var grouped = main
+        grouped.lanes.insert(.init(name: "Group", clips: []), at: 0)
+        for method in ["folderStack", "summingStack"] {
+            try check(
+                "requires added empty parent " + method,
+                main.proof(grouped, op: method, lane: 0, index: -1, expected: [], selectedLane: 0) != nil)
+            try check(
+                "unchanged is not grouped " + method,
+                main.proof(main, op: method, lane: 0, index: -1, expected: [], selectedLane: 0) == nil)
+        }
+        try check(
+            "flatten preserves contents",
+            grouped.proof(main, op: "flattenStack", lane: 0, index: -1, expected: [], selectedLane: nil) != nil)
+        try check(
+            "never remove a populated lane",
+            grouped.proof(main, op: "deleteEmptyTrack", lane: 1, index: -1, expected: [], selectedLane: nil) == nil)
+        let a: Obj = ["pitch": 65, "velocity": 42, "event": "id1", "row": 1, "selected": false]
+        let again: Obj = ["pitch": 65, "velocity": 42, "event": "id2", "row": 2, "selected": true]
+        let b: Obj = ["pitch": 60, "velocity": 50, "row": 1]
+        let delta = try EventMutation.difference([a], [b, again])
+        try check("note delta tolerates row identities changing", delta == 0)
+        try fails("note_identity") { _ = try EventMutation.difference([a], [again, a]) }
+        try fails("note_count") { _ = try EventMutation.difference([a], [b]) }
+        try fails("note_identity") { _ = try EventMutation.difference([a], [b, b]) }
+        let sec = try UnitDictionary.convert(4, 250, "ms")
+        try check("AU milliseconds", sec == 0.25 && UnitDictionary.physical(4, sec)["ms"] == 250)
+        let hz = try UnitDictionary.convert(8, 1.7, "kHz")
+        try check("AU frequency", hz == 1700)
+        let gain = try UnitDictionary.convert(14, -6, "dB")
+        try check("AU level round trip", abs((UnitDictionary.physical(14, gain)["dB"] ?? 0) + 6) < 1e-7)
+        try fails("dictionary_unit") { _ = try UnitDictionary.convert(0, 50, "percent") }
+        try fails("dictionary_unit") { _ = try UnitDictionary.convert(4, -2, "dB") }
         let assigned = EditBinding.all
         try check("unique assignments", Set(assigned.map(\.cc)).count == assigned.count)
         try check("unique operations", Set(assigned.map(\.operation)).count == assigned.count)
         for cmd in assigned {
             try check(
-                "fixed CC " + cmd.operation, cmd.message == [0xbe, cmd.cc, 127] && (102...112).contains(cmd.cc))
+                "fixed CC " + cmd.operation, cmd.message == [0xbe, cmd.cc, 127] && (102...118).contains(cmd.cc))
             try check("no fuzzy action " + cmd.operation, cmd.recognizes(cmd.zh) && !cmd.recognizes(cmd.zh + "?"))
         }
         try fails("edit_operation") { _ = try EditBinding.find("open") }

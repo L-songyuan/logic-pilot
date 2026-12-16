@@ -27,6 +27,12 @@ struct EditBinding {
         .init("captureMIDI", 110, "闪回采集为录音", "Flashback Capture as Recording"),
         .init("newInstrument", 111, "新建软件乐器轨道", "New Software Instrument Track"),
         .init("newAudio", 112, "新音频轨道", "New Audio Track"),
+        .init("sameInstrument", 113, "使用同一个通道条/乐器新建轨道", "New Track with Same Channel Strip/Instrument"),
+        .init("nextInstrument", 114, "使用下一个通道/乐器新建轨道", "New Track with Next Channel/Instrument"),
+        .init("folderStack", 115, "创建文件夹堆栈", "Create Folder Stack"),
+        .init("summingStack", 116, "创建总和堆栈", "Create Summing Stack"),
+        .init("flattenStack", 117, "展平堆栈", "Flatten Stack"),
+        .init("deleteEmptyTrack", 118, "删除轨道", "Delete Track"),
     ]
     static func find(_ op: String) throws -> Self {
         guard let match = all.first(where: { $0.operation == op }) else {
@@ -114,7 +120,7 @@ struct EditBinding {
                 "assignments": controls.map(\.info), "destinations": LogicEndpoint.available().map(\.item),
                 "cachedCommandCount": entries?["commands"], "automaticallyLearned": false,
                 "scope":
-                    "Assign one button to the matching command in Logic first. Channel 15 CC 102–112, one value 127, no release. Review conflicts. A keyboard command cache is not a MIDI binding.",
+                    "Assign one button to the matching command in Logic first. Channel 15 CC 102–118, one value 127, no release. Review conflicts. A keyboard command cache is not a MIDI binding.",
             ]))
     }
 }

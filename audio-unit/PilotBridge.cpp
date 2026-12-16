@@ -99,6 +99,11 @@ class PilotBridge final : public ausdk::AUEffectBase {
     // Deliberately not part of presets, project state or render resources.
     std::mutex uiLock;
     std::string job, display;
+    pilot::UserRequest pending{};
+    std::string requestJSON() const {
+        return ",\"requestsUI\":true,\"requestSequence\":" + std::to_string(pending.sequence) +
+            ",\"requestCommand\":" + std::to_string(pending.command) + ",\"requestJob\":\"" + job + "\"";
+    }
     std::atomic<uint32_t> displayRevision{0}, editorRead{0};
     std::chrono::steady_clock::time_point lastUpdate{};
     std::string progress(const std::string &line) {
@@ -120,11 +125,12 @@ class PilotBridge final : public ausdk::AUEffectBase {
         if (!job.empty() && job != key && now - lastUpdate < std::chrono::minutes(5))
             return R"({"status":"refused","code":"progress_busy","message":"Another job is attached to this editor."})";
         lastUpdate = now;
+        if (job != key || finished) pending = {};
         job = finished ? "" : key;
         display = payload;
         const auto rev = ++displayRevision;
         return "{\"status\":\"verified\",\"instance\":\"" + local.id +
-               "\",\"revision\":" + std::to_string(rev) + "}";
+               "\",\"revision\":" + std::to_string(rev) + requestJSON() + "}";
     }
     static OSStatus cocoa(void *out) {
         Dl_info location{};
@@ -152,6 +158,10 @@ class PilotBridge final : public ausdk::AUEffectBase {
           << "\",\"pid\":" << getpid();
         o << ",\"sampleAPI\":1,\"sampling\":" << (audition.active() ? "true" : "false");
         o << ",\"curveAPI\":1,\"curveMask\":" << moving.load();
+        {
+            std::lock_guard guard(uiLock);
+            o << requestJSON();
+        }
         o << ",\"progressUI\":true,\"activityUI\":true,\"progressRevision\":" << displayRevision.load()
           << ",\"editorReadRevision\":" << editorRead.load();
         o << ",\"bypass\":" << (bypass.load() ? "true" : "false") << ",\"parameters\":{";
@@ -259,8 +269,30 @@ class PilotBridge final : public ausdk::AUEffectBase {
     }
 
   public:
+    OSStatus SetProperty(AudioUnitPropertyID prop, AudioUnitScope scope, AudioUnitElement element,
+                         const void *data, UInt32 size) override {
+        if (prop != pilot::requestProperty)
+            return AUEffectBase::SetProperty(prop, scope, element, data, size);
+        if (scope != kAudioUnitScope_Global || element != 0 || !data || size != sizeof(pilot::UserRequest))
+            return kAudioUnitErr_InvalidPropertyValue;
+        pilot::UserRequest request;
+        std::memcpy(&request, data, size);
+        std::lock_guard guard(uiLock);
+        if (request.version != 1 || request.command < 1 || request.command > 5 || job.empty() ||
+            request.revision != displayRevision.load() || request.sequence != pending.sequence ||
+            std::chrono::steady_clock::now() - lastUpdate > std::chrono::minutes(5))
+            return kAudioUnitErr_InvalidPropertyValue;
+        pending = request;
+        ++pending.sequence;
+        return noErr;
+    }
     OSStatus GetPropertyInfo(AudioUnitPropertyID prop, AudioUnitScope scope, AudioUnitElement element,
                              UInt32 &size, bool &writable) override {
+        if (scope == kAudioUnitScope_Global && element == 0 && prop == pilot::requestProperty) {
+            size = sizeof(pilot::UserRequest);
+            writable = true;
+            return noErr;
+        }
         if (scope == kAudioUnitScope_Global && element == 0 &&
             (prop == kAudioUnitProperty_CocoaUI || prop == pilot::progressProperty)) {
             size = prop == kAudioUnitProperty_CocoaUI ? sizeof(AudioUnitCocoaViewInfo)
@@ -273,6 +305,11 @@ class PilotBridge final : public ausdk::AUEffectBase {
     OSStatus GetProperty(AudioUnitPropertyID prop, AudioUnitScope scope, AudioUnitElement element,
                          void *out) override {
         if (scope == kAudioUnitScope_Global && element == 0 && out) {
+            if (prop == pilot::requestProperty) {
+                std::lock_guard guard(uiLock);
+                std::memcpy(out, &pending, sizeof(pending));
+                return noErr;
+            }
             if (prop == kAudioUnitProperty_CocoaUI)
                 return cocoa(out);
             if (prop == pilot::progressProperty) {

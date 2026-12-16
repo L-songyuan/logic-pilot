@@ -7,7 +7,7 @@
   "markers": [{"beat": 0, "name": "Opening"}, {"beat": 8, "name": "Answer"}],
   "tracks": [
     {
-      "name": "Pilot Glass",
+      "name": "玻璃质感电钢琴",
       "channel": 1,
       "program": 4,
       "notes": [
@@ -31,7 +31,7 @@
       "cc": [{"beat":0,"controller":11,"value":92},{"beat":8,"controller":11,"value":100}]
     },
     {
-      "name":"Pilot Floor",
+      "name":"柔和低音贝斯",
       "channel":2,
       "program":33,
       "notes":[

@@ -39,6 +39,8 @@ const base = [
   "dist/logic-bridge",
   "dist/THIRD-PARTY.txt",
   "docs/开发与接口.md",
+  "docs/原生工程制作.md",
+  "docs/操作手册.html",
   "docs/参数映射.md",
   "assets/PilotTargets.js",
   "skills/logic-pro/SKILL.md",
@@ -128,6 +130,8 @@ try {
       if (digest(join(stage, item)) !== digest(join(result, item))) throw Error("Archive changed " + item);
     }
     const tools = JSON.parse(run(join(result, "logic-pilot"), ["tools"], { cwd: extracted }));
+    if (run(join(result, "logic-pilot"), ["--version"], { cwd: extracted }).trim() !== product.version)
+      throw Error("Stale MCP server");
     run("/usr/bin/codesign", ["--verify", "--strict", join(result, "dist/logic-bridge")]);
     for (const { folder } of components)
       run("/usr/bin/codesign", ["--verify", "--strict", join(result, folder)]);
@@ -155,6 +159,9 @@ try {
       "logic_mapping",
       "logic_template",
       "logic_workspace",
+      "logic_score",
+      "logic_production",
+      "logic_dictionary",
     ])
       if (!tools.some((t) => t.name === key)) throw Error("Missing tool " + key);
     renameSync(building, out);

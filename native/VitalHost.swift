@@ -14,7 +14,7 @@ final class VitalHost {
     let parameters: [AUParameter]
     let catalog: String
     private var unit: AUAudioUnit { node.auAudioUnit }
-    private final class Loader {
+    final class Loader {
         private let lock = NSLock()
         private var finished = false
         private var loaded: AVAudioUnit?
@@ -37,7 +37,7 @@ final class VitalHost {
                 if complete {
                     guard let item else {
                         throw Problem(
-                            "vital_open", "Vital could not be loaded in a separate host.", ["detail": detail])
+                            "unit_open", "Audio Unit could not be loaded in a separate host.", ["detail": detail])
                     }
                     return item
                 }

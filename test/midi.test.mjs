@@ -36,8 +36,8 @@ test("example song round trip: tempos, markers, notes, CC, track lengths", () =>
   assert.deepEqual(
     summary.tracks.slice(1).map((t) => [t.name, t.notes, t.length]),
     [
-      ["Pilot Glass", 16, 16],
-      ["Pilot Floor", 4, 16],
+      ["玻璃质感电钢琴", 16, 16],
+      ["柔和低音贝斯", 4, 16],
     ],
   );
   assert.deepEqual(

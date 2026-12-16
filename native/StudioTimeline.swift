@@ -48,7 +48,7 @@ struct MixRange {
         let at: Int, source: Int
         var length: Int
     }
-    func assemble(_ track: Obj, original: inout StudioPCM) throws -> StudioPCM {
+    func assemble(_ track: Obj, original: inout StudioPCM, addToOriginal: Bool = true) throws -> StudioPCM {
         let file = try track.require("path")
         let sourceFrames = track.int("sourceFrames")
         let channelCount = track.int("channels")
@@ -109,13 +109,17 @@ struct MixRange {
                 let l = Double(pcm.left[j]) * level
                 let r = mono ? l : Double(pcm.right[j]) * level
                 if mono {
-                    original.left[i] += Float(l * sqrt(0.5 * (1 - a)))
-                    original.right[i] += Float(r * sqrt(0.5 * (1 + a)))
+                    if addToOriginal {
+                        original.left[i] += Float(l * sqrt(0.5 * (1 - a)))
+                        original.right[i] += Float(r * sqrt(0.5 * (1 + a)))
+                    }
                     post.left[i] = Float(l * sqrt(0.5 * (1 - b)))
                     post.right[i] = Float(r * sqrt(0.5 * (1 + b)))
                 } else {
-                    original.left[i] += Float(l * min(1, 1 - a))
-                    original.right[i] += Float(r * min(1, 1 + a))
+                    if addToOriginal {
+                        original.left[i] += Float(l * min(1, 1 - a))
+                        original.right[i] += Float(r * min(1, 1 + a))
+                    }
                     post.left[i] = Float(l * min(1, 1 - b))
                     post.right[i] = Float(r * min(1, 1 + b))
                 }

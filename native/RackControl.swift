@@ -22,8 +22,18 @@ enum RackControl {
             var d = AudioComponentDescription(
                 componentType: kAudioUnitType_MusicDevice, componentSubType: 0x506c_526b,
                 componentManufacturer: 0x4c50_696c, componentFlags: 0, componentFlagsMask: 0)
+            let registered = AudioComponentFindNext(nil, &d)
+            var version: UInt32 = 0
+            if let component = registered { AudioComponentGetVersion(component, &version) }
+            let profile = CFPreferencesCopyAppValue("aumu-PlRk-LPil" as CFString, logicBundle as CFString) as? Obj
+            let cached = profile?.int("componentVersion") == Int(version) && version > 0
+            let issue = cached && profile?.int("ValidationResult") == 2 && profile?["ChannelConfigurations"] == nil
             return observed([
-                "registered": AudioComponentFindNext(nil, &d) != nil, "instances": rows, "count": rows.count,
+                "componentVersion": version, "logicProfileMatchesVersion": cached, "logicValidationIssue": issue,
+                "profileGuidance": issue
+                    ? "Logic reported an unavailable AU on this profile. Check Plug-in Manager and use the normal validation path. Do not override validation."
+                    : "Confirm the intended instance and tag separately.",
+                "registered": registered != nil, "instances": rows, "count": rows.count,
                 "scope":
                     "Only Pilot Rack instruments, across local hosts. Verify the nonzero Bridge ID, instance and PID. A normal Vital insert is not addressable.",
             ])

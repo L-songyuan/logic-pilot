@@ -18,6 +18,9 @@ type Log = { at: string; action: string; result: string };
 const labels: Record<string, string> = {
   workspace: "工程同步",
   template: "工程模板",
+  production: "制作与交付",
+  score: "原生工程",
+  dictionary: "参数字典",
   patch: "音色副本",
   rack: "乐器音色",
   match: "音色匹配",
@@ -186,7 +189,15 @@ export function liveCommand(op: string, action: string) {
   if (op === "notes" && action === "applySync") return true;
   if (op === "workspace") return action === "apply" || action === "restore";
   if (op === "sync") return action === "import";
-  if (op === "arrange" || op === "sample" || op === "template") return false;
+  if (
+    op === "production" ||
+    op === "dictionary" ||
+    op === "score" ||
+    op === "arrange" ||
+    op === "sample" ||
+    op === "template"
+  )
+    return false;
   if (
     [
       "vital",
@@ -226,6 +237,41 @@ export class Progress {
   private displayResult?: Outcome;
   private lastTime = timestamp();
   private evidence = "pending";
+  private request?: { sequence: number; command: string };
+  private details: Args = {};
+  private editorRequest(r: Outcome) {
+    const commands = ["", "pause", "continue", "takeover", "compare", "restore"];
+    const command = commands[Number(r.requestCommand)],
+      sequence = Number(r.requestSequence);
+    if (
+      !command ||
+      !Number.isSafeInteger(sequence) ||
+      r.requestJob !== this.id ||
+      sequence <= (this.request?.sequence ?? 0)
+    )
+      return;
+    this.request = { command, sequence };
+    this.paused = "editor_" + command;
+  }
+  private describe(a: Args) {
+    for (const field of ["trackStatus", "listeningNote", "versionLabel"])
+      if (a[field] !== undefined) this.details[field] = a[field];
+  }
+  private async pollEditor() {
+    const b = this.bridge;
+    if (!b || !this.displayResult?.requestsUI) return;
+    const r = await this.read("au", { action: "read", instance: b.instance });
+    if (
+      r.status !== "observed" ||
+      r.instance !== b.instance ||
+      (r.parameters as Args)?.tag !== b.expectedTag ||
+      r.requestJob !== this.id
+    ) {
+      this.paused = "editor_disconnected";
+      return;
+    }
+    this.editorRequest(r);
+  }
   private readonly read: Reader;
   constructor(read: Reader = native) {
     this.read = read;
@@ -237,6 +283,8 @@ export class Progress {
   private packet() {
     return {
       id: this.id,
+      ...this.details,
+      editorRequest: this.request,
       project: this.project,
       title: this.title,
       note: this.note,
@@ -264,6 +312,17 @@ export class Progress {
     if (this.panel?.stdin?.writable) this.panel.stdin.write(JSON.stringify(packet) + "\n");
     if (this.bridge) {
       const { project, recent, ...info } = packet;
+      // Keep the panel within the AU protocol's fixed base64 frame.
+      const view: Args = info;
+      if (Array.isArray(view.trackStatus)) {
+        let list = view.trackStatus.slice();
+        while (list.length && Buffer.byteLength(JSON.stringify({ ...view, trackStatus: list })) > 4050)
+          list.pop();
+        view.trackStatus = list;
+        view.moreTracks =
+          view.trackStatus instanceof Array ? (this.details.trackStatus as Args[]).length - list.length : 0;
+      }
+      const wasBound = this.displayResult?.status === "verified";
       const receipt = await this.read("progress", {
         action: "update",
         ...this.bridge,
@@ -279,6 +338,10 @@ export class Progress {
         },
       });
       this.displayResult = receipt;
+      if (!release && !packet.finished) {
+        if (receipt.status === "verified") this.editorRequest(receipt);
+        else if (wasBound) this.paused = "editor_disconnected";
+      }
       if (release || packet.finished || receipt.status !== "verified") this.bridge = undefined;
     }
   }
@@ -335,6 +398,9 @@ export class Progress {
         binding = this.bridge;
       if (binding) {
         const observed = await this.read("au", { action: "read", instance: binding.instance });
+        this.editorRequest(observed);
+        result.paused = this.paused;
+        result.editorRequest = this.request;
         const delivered = this.displayResult?.revision;
         const sameTarget =
           (observed.parameters as Args | undefined)?.tag === binding.expectedTag &&
@@ -343,6 +409,7 @@ export class Progress {
           available: observed.status === "observed" && observed.progressUI === true,
           sameTarget,
           activityUI: observed.activityUI === true,
+          requestsUI: observed.requestsUI === true,
           received: observed.progressRevision,
           read: observed.editorReadRevision,
           upToDate:
@@ -368,6 +435,9 @@ export class Progress {
         );
       }
       this.id = randomUUID();
+      this.request = undefined;
+      this.details = {};
+      this.describe(a);
       this.title = String(a.title).trim();
       this.note = String(a.note ?? "");
       this.total = Number(a.total);
@@ -388,11 +458,14 @@ export class Progress {
     if (!this.id || this.finished)
       return problem("job_missing", "Begin a job on this persistent MCP connection.");
     if (action === "check" || action === "resume") {
+      await this.pollEditor();
       const current = this.project ? await this.probe() : undefined;
       const changed = current?.hash !== this.baseline?.hash;
       const key =
         "review_" +
-        sha(stable([this.id, current?.hash, this.baseline?.hash, this.paused, this.lastTime])).slice(0, 24);
+        sha(
+          stable([this.id, current?.hash, this.baseline?.hash, this.paused, this.request, this.lastTime]),
+        ).slice(0, 24);
       if (action === "check") return { ...this.status(), review: key, changed, current, before: this.baseline };
       if (a.review !== key || !a.confirm || (current && !current.ready))
         return problem(
@@ -405,9 +478,11 @@ export class Progress {
       if (this.bridge) return problem("already_bound", "Unbind the previous Bridge first.");
       if (!a.confirm || typeof a.instance !== "string" || typeof a.expectedTag !== "number")
         return problem("display_identity", "Confirm the current Pilot Bridge ID and instance.");
+      this.request = undefined;
+      this.displayResult = undefined;
       this.bridge = { instance: a.instance, expectedTag: a.expectedTag };
       await this.notify();
-      if (this.displayResult?.status !== "verified")
+      if ((this.displayResult as Outcome | undefined)?.status !== "verified")
         return this.displayResult ?? problem("display_missing", "No response.");
       return { ...this.status(), status: "verified" };
     } else if (action === "unbind") {
@@ -424,6 +499,7 @@ export class Progress {
         });
         this.activity = this.activity.slice(-10);
       }
+      this.describe(a);
       if (a.done !== undefined) this.done = Number(a.done);
       if (a.note !== undefined) this.note = String(a.note);
     } else if (action === "pause") this.paused = "manual";
@@ -454,6 +530,16 @@ export class Progress {
       (this.paused || (this.bridge && this.bridge.instance !== a.instance))
     )
       return problem("sample_job", "Check the paused job or the attached instance before sampling.");
+    const stateful =
+      isLive ||
+      (["score", "template", "production", "mix", "sync", "arrange"].includes(op) && !safe("logic_" + op, a));
+    if (stateful) {
+      await this.pollEditor();
+      if (this.paused && this.request) {
+        await this.notify();
+        return problem("job_paused", "Review the editor request before continuing.", { request: this.request });
+      }
+    }
     if (isLive) {
       if (!this.project)
         return problem(
@@ -486,7 +572,15 @@ export class Progress {
     await this.notify();
     let outcome: Outcome = { status: "uncertain" };
     try {
+      if (stateful && this.paused)
+        return problem("job_paused", "The editor or job requested a pause.", { request: this.request });
       outcome = await execute(isLive);
+      if (op === "score" && outcome.status === "verified")
+        this.evidence = action === "verify" ? "visible" : "package";
+      if (op === "hear" && outcome.sourceVerified === true) {
+        this.evidence = "captured";
+        if (outcome.reviewRequired === true) this.paused = "audition_review";
+      }
       if (op === "workspace" && isLive && outcome.status === "verified" && Number(outcome.steps) > 0)
         this.evidence = "visible";
       if (op === "arrange" && action === "commit" && outcome.status === "verified") this.evidence = "staged";

@@ -40,6 +40,8 @@ func launchLogic() throws -> Obj {
 extension Session {
     func project(_ args: Obj) throws -> Obj {
         let action = try args.require("action")
+        if action == "acknowledgeMissingUnit" { return try acknowledgeMissingUnit(args) }
+        if action == "loadVersion" { return try loadVersion(args) }
         if action == "hide" {
             _ = try checkProject(args)
             try verifyPID()

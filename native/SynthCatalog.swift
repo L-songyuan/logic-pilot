@@ -39,6 +39,9 @@ struct SynthParameterIndex {
     /// Require both numeric correspondence and matching labels. A discrepancy,
     /// missing name, or duplicate is deliberately left unmapped.
     init(_ name: SynthName, order: Obj, layout: Any) {
+        self.init(identity: name.rawValue, order: order, layout: layout)
+    }
+    init(identity: String, order: Obj, layout: Any) {
         func visit(_ object: Any, _ parents: [String], _ depth: Int) {
             guard depth < 28, editor.count < 24000 else { return }
             if let list = object as? [Any] {
@@ -92,7 +95,7 @@ struct SynthParameterIndex {
         smart = parse("SmartControlsParameterOrder")
         let serial =
             (try? JSONSerialization.data(withJSONObject: [surface, editor, smart], options: [.sortedKeys])) ?? Data()
-        catalog = "cat_" + hashKey(name.rawValue, serial.base64EncodedString())
+        catalog = "cat_" + hashKey(identity, serial.base64EncodedString())
     }
 
     static func read(_ name: SynthName, app: URL?) throws -> Self {

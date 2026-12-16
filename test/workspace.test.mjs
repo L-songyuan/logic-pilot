@@ -8,7 +8,7 @@ import { Workspace } from "../src/workspace.ts";
 import { Progress } from "../src/progress.ts";
 import { append, readJournal } from "../src/journal.ts";
 import { fromRevision, suggestLinks, bindings, goals } from "../src/workspace-model.ts";
-import { Engine } from "../src/engine.ts";
+import { Engine, native } from "../src/engine.ts";
 import { sha, stable } from "../src/local.ts";
 import { connect } from "./client.mjs";
 import { stage, wave } from "./studio-fixtures.mjs";
@@ -392,6 +392,7 @@ test(
       const template = join(f.folder, "Template");
       const a = {
         source: other,
+        diskSnapshot: (await native("template", { action: "inspect", source: other })).digest,
         directory: template,
         name: "Reference",
         profile: [{ id: "bass", name: "Bass", pan: -4, volumeDb: -12, instrument: "vital" }],

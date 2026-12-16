@@ -15,6 +15,10 @@ export function checkOutput(s: Outcome, r: Outcome, a: Args) {
       r.plan === s.plan &&
       r.scene === s.scene &&
       r.project === a.project &&
+      stable(s.context) === stable(r.context) &&
+      (!a.soloTrack ||
+        ((r.context as Args)?.soloTrack === a.soloTrack &&
+          stable((r.context as Args).solo) === stable([a.expectedName]))) &&
       r.document === s.document &&
       r.pid === a.expectedPID &&
       r.pid === s.pid &&
@@ -40,7 +44,11 @@ export function checkOutput(s: Outcome, r: Outcome, a: Args) {
         r.transportTouched === true &&
         r.playheadRestored === true &&
         r.requestedMuteDuringTap === true &&
-        (r.observedStart as Args)?.bar === a.bar,
+        (r.reviewRequired !== true || a.reviewDirty === true) &&
+        (Number(s.originalTick ?? -1) < 0 || (r.tickRestored === true && r.restoredTick === s.originalTick)) &&
+        (a.absoluteTick === undefined || (r.observedStart as Args)?.absoluteTick === a.absoluteTick) &&
+        (r.observedStart as Args)?.bar === a.bar &&
+        (!a.beat || (r.observedStart as Args)?.beat === a.beat),
       "The exact audition was not restored.",
     );
   else
@@ -82,6 +90,9 @@ export function checkOutput(s: Outcome, r: Outcome, a: Args) {
   return sha(
     stable([
       r.project,
+      r.context,
+      r.document,
+      r.method,
       r.pid,
       r.scene,
       r.audioProcess,
@@ -119,7 +130,23 @@ export class Hearing {
       bytes: Buffer.from(wav, "base64"),
       until: Date.now() + 300000,
       timer,
-      meta: { receipt, project, pid, sha256, observedStart, frames, sampleRate, method, scene },
+      meta: {
+        receipt,
+        project,
+        pid,
+        sha256,
+        observedStart,
+        frames,
+        sampleRate,
+        method,
+        scene,
+        document: r.document,
+        context: r.context,
+        outputDevice: r.outputDevice,
+        sourceLevels: r.sourceLevels,
+        source: r.source,
+        reviewRequired: r.reviewRequired,
+      },
     });
   }
   private take(key: unknown, project: unknown) {
@@ -129,6 +156,9 @@ export class Hearing {
       "No intact, explicitly retained Logic excerpt for this receipt, project and MCP connection. Never record or import a replacement automatically.",
     );
     return item;
+  }
+  proof(receipt: unknown, project: unknown): Args {
+    return structuredClone(this.take(receipt, project).meta);
   }
   async analyze(op: string, a: Args, signal?: AbortSignal) {
     try {
@@ -164,13 +194,26 @@ export class Hearing {
       clips.every((t) => t.receipt && !t.path) && a.project && a.action !== "export",
       "Compare only project excerpts from the same session.",
     );
-    const items = clips.map((t) => this.take(t.receipt, a.project));
+    const versions = a.allowVersions === true;
+    insist(
+      versions
+        ? clips.length === 2 && clips.every((t) => t.project) && clips.some((t) => t.project === a.project)
+        : clips.every((t) => !t.project || t.project === a.project),
+      "Cross-version listening needs explicit allowVersions, two exact project tokens and a matching project.",
+    );
+    const items = clips.map((t) => this.take(t.receipt, versions ? t.project : a.project));
     const first = items[0].meta;
     if (items.length > 1)
       insist(
         items.every(
           (t) =>
             t.meta.pid === first.pid &&
+            (!versions ||
+              (t.meta.method === "audition" &&
+                t.meta.outputDevice === first.outputDevice &&
+                !!t.meta.context &&
+                !!(t.meta.context as Args).diskSHA256 &&
+                stable((t.meta.context as Args).solo) === stable((first.context as Args).solo))) &&
             t.meta.sampleRate === first.sampleRate &&
             stable(t.meta.observedStart) === stable(first.observedStart) &&
             t.meta.frames === first.frames,
@@ -199,7 +242,17 @@ export class Hearing {
           "Only the server-side excerpt buffer was cleared. Audio already delivered to the client is outside this store.",
       };
     }
-    const query = stable([project, bar, durationMs, a.retain === true]);
+    const query = stable([
+      project,
+      bar,
+      a.beat,
+      a.absoluteTick,
+      a.reviewDirty,
+      a.soloTrack,
+      a.expectedName,
+      durationMs,
+      a.retain === true,
+    ]);
     for (const [id, item] of this.pending) if (Date.now() - item.stamp >= 90000) this.pending.delete(id);
     if (a.action === "status") {
       const state = await this.driver("hear", a, signal, guard);

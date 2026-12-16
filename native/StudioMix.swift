@@ -18,7 +18,8 @@ enum StudioMix {
             if let s = $0["settings"] as? Obj { return s["reverbSendDb"] != nil && !s.flag("mute") }
             return false
         }
-        guard total * tracks.count <= 240_000_000 else {
+        let keyed = tracks.filter { ($0["settings"] as? Obj)?["sidechainTrack"] != nil }.count
+        guard total * (tracks.count + keyed) <= 240_000_000 else {
             throw Problem(
                 "mix_budget", "Use a shorter selection or fewer tracks. Maximum 240M stereo track-frames per render.")
         }
@@ -59,14 +60,24 @@ enum StudioMix {
                 continue
             }
             var strip = try StudioStrip(settings, rate: rate)
-            try strip.process(&material)
+            var key: StudioPCM?
+            if settings["sidechainTrack"] != nil {
+                let ref = settings.int("sidechainTrack")
+                guard ref != id, tracks.indices.contains(ref - 1), strip.dynamics != nil else {
+                    throw Problem("mix_key", "Choose another track and a compressor.")
+                }
+                key = try range.assemble(tracks[ref - 1], original: &original, addToOriginal: false)
+            }
+            try strip.process(&material, key: key)
+            key = nil
             let levels = try StudioMeasurement(material)
             let spectrum = try StudioSpectrum.analyze(material, step: masking.step, harmonic: false)
             masking.stems.append(.init(track: id, title: title, scan: spectrum))
             reports.append(
                 compact([
                     "track": id, "name": title, "postFader": levels.item, "spectrum": spectrum.full.summary,
-                    "compressor": strip.dynamics?.report,
+                    "compressor": strip.dynamics?.report, "sidechainTrack": settings["sidechainTrack"],
+                    "saturation": settings["saturation"],
                 ]))
             if settings["delaySendDb"] != nil {
                 let db = try studioValue(settings, "delaySendDb", -72...0, -20)

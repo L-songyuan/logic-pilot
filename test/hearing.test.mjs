@@ -293,3 +293,43 @@ test("A claimed preference on equal PCM cannot pick a winner", async () => {
   assert.equal(vote.review.verdict, "indistinguishable_pcm");
   assert.equal(vote.review.suggestedSource, undefined);
 });
+
+test("Two versions need separately identified takes, matching device and tick, and independent consent", async () => {
+  const base = { ...meta, originalTick: 17, context: { diskSHA256: "a".repeat(64), solo: [], dirty: false } };
+  let current = base;
+  const room = new Hearing(async (_op, a) => {
+    if (a.action === "status") return { status: "observed", ...current };
+    return {
+      ...sample(),
+      project: current.project,
+      scene: current.scene,
+      document: current.document,
+      context: current.context,
+      originalTick: 17,
+      restoredTick: 17,
+      tickRestored: true,
+      observedStart: { bar: 2, beat: 1, absoluteTick: 3840 },
+    };
+  });
+  async function take(project) {
+    current = { ...base, project, document: project + ".logicx", scene: "scene-" + project };
+    const q = { ...args, project, beat: 1, absoluteTick: 3840, retain: true };
+    const status = await room.call({ ...q, action: "status" });
+    const out = await room.call({ ...req, ...q, plan: status.plan });
+    assert(out.sourceVerified, JSON.stringify(out).slice(0, 120));
+    return { project, receipt: out.receipt };
+  }
+  const a = await take("p1"),
+    b = await take("p2");
+  const req2 = { action: "blind", allowVersions: true, project: "p2", clips: [a, b] };
+  assert.equal(room.comparison(req2).clips.length, 2);
+  assert.throws(() => room.comparison({ ...req2, allowVersions: false }));
+  assert.throws(() => room.comparison({ ...req2, clips: [{ ...a, project: "p2" }, b] }));
+  assert.throws(() => room.proof(a.receipt, "p2"));
+  assert.equal(room.proof(a.receipt, "p1").document, "p1.logicx");
+  const q = await room.call({ ...args, project: "p2", beat: 1, absoluteTick: 3840, action: "status" });
+  assert.equal(
+    (await room.call({ ...req, project: "p2", plan: q.plan, beat: 1, absoluteTick: 3841 })).code,
+    "hear_plan",
+  );
+});

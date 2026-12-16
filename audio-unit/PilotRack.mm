@@ -1,6 +1,7 @@
 #include <AudioUnitSDK/MusicDeviceBase.h>
 #include <CoreMIDI/CoreMIDI.h>
 #include <mach/mach_time.h>
+#include <os/log.h>
 #include <mutex>
 #include <sstream>
 #define LOGIC_PILOT_RACK 1
@@ -104,6 +105,7 @@ class PilotRack final : public ausdk::MusicDeviceBase {
         NSMutableDictionary *result = [@{
             @"status" : @"observed",
             @"api" : @1,
+            @"rackBuild" : @"3.0.1",
             @"instance" : [NSString stringWithUTF8String:local.id.c_str()],
             @"pid" : @(getpid()),
             @"tag" : @(int(param(0))),
@@ -225,34 +227,40 @@ class PilotRack final : public ausdk::MusicDeviceBase {
     }
     bool CanScheduleParameters() const noexcept AUSDK_RTSAFE override { return false; }
     OSStatus Initialize() override {
+        // Only the non-render initialization path logs. A registration or an
+        // auval pass alone does not mean the host accepted a usable instrument.
+        auto fail=[](const char *phase,OSStatus status) {
+            os_log_error(OS_LOG_DEFAULT, "Logic Pilot Rack init %{public}s, status %{public}d",phase,int(status));
+            return status;
+        };
         @autoreleasepool {
             auto rc = AUBase::Initialize();
             if (rc)
-                return rc;
+                return fail("base",rc);
             const auto fmt = GetStreamFormat(kAudioUnitScope_Output, 0);
             if (!ValidFormat(kAudioUnitScope_Output, 0, fmt))
-                return kAudioUnitErr_FormatNotSupported;
+                return fail("stereo-format",kAudioUnitErr_FormatNotSupported);
             AudioComponentDescription d{'aumu', 'Vita', 'Tyte', 0, 0};
             auto c = AudioComponentFindNext(nullptr, &d);
             if (!c || AudioComponentFindNext(c, &d))
-                return kAudioUnitErr_FailedInitialization;
+                return fail(c?"ambiguous-vital":"missing-vital",kAudioUnitErr_FailedInitialization);
             for (auto &v : voices) {
                 if ((rc = v.open(c, fmt, GetMaxFramesPerSlice())) || !v.macros()) {
                     release();
-                    return rc ? rc : kAudioUnitErr_FailedInitialization;
+                    return fail(rc?"vital-open":"macro-map",rc?rc:kAudioUnitErr_FailedInitialization);
                 }
             }
             NSData *initial = readState(voices[0].unit);
             defaults = parse(initial);
             if (!defaults) {
                 release();
-                return kAudioUnitErr_FailedInitialization;
+                return fail("vital-defaults",kAudioUnitErr_FailedInitialization);
             }
             live = 0;
             NSData *prepared = state ? prepare(state, 0) : initial;
             if (!prepared) {
                 release();
-                return kAudioUnitErr_InvalidPropertyValue;
+                return fail("restore-state",kAudioUnitErr_InvalidPropertyValue);
             }
             state = prepared;
             notes.reset();

@@ -159,7 +159,7 @@ struct StudioMeasurement {
         bins = power.prefix(n / hop).map { $0 / Double(hop) }
         let sorted = bins.sorted()
         let low = sorted.isEmpty ? 0 : sorted[Int(Double(sorted.count - 1) * 0.1)]
-        quietDb = low > 0 ? studioRound(-0.691 + 10 * log10(low)) : nil
+        quietDb = low > 1e-16 ? studioRound(-0.691 + 10 * log10(low)) : nil
         envelope = env.map { studioRound($0, 10000) }
     }
     var item: Obj {

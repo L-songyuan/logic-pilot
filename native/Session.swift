@@ -215,6 +215,9 @@ final class Session {
         throws -> Window
     {
         try checkAccess()
+        if !ControlMode.interactive && !allowTransport && app.isActive && args.str("action") != "checkpoint" {
+            throw Problem("user_in_logic", "Logic is in the foreground. Review human edits before continuing.")
+        }
         let w = try checkProject(args)
         guard modalWindow == nil else {
             throw Problem("dialog_open", "Inspect or finish the open Logic dialog first.")

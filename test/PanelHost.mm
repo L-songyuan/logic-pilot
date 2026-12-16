@@ -149,18 +149,18 @@ int main(int argc, char **argv) {
             } else {
                 auto factory = factoryFor(first);
                 require([factory interfaceVersion] == 0, "view version");
-                view = [factory uiViewForAudioUnit:first withSize:NSMakeSize(590, 344)];
+                view = [factory uiViewForAudioUnit:first withSize:NSMakeSize(590, 392)];
             }
         }
         require(view != nil, "Cocoa view");
         // A hidden parent supplies the responder chain and run loop, never a foreground window.
-        NSWindow *parent = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 590, 344)
+        NSWindow *parent = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 590, 392)
                                                        styleMask:NSWindowStyleMaskBorderless
                                                          backing:NSBackingStoreBuffered
                                                            defer:YES];
         [parent setReleasedWhenClosed:NO];
         NSViewController *container = [[NSViewController alloc] init];
-        container.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 590, 344)];
+        container.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 590, 392)];
         parent.contentViewController = container;
         if (remote)
             [container addChildViewController:controller];
@@ -217,13 +217,13 @@ int main(int argc, char **argv) {
                     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
                 require(![parent isVisible], "test host must stay hidden");
                 if (remote) {
-                    if (view.frame.size.width != 590 || view.frame.size.height != 344)
+                    if (view.frame.size.width != 590 || view.frame.size.height != 392)
                         NSLog(@"Unexpected size %@ host %@", NSStringFromRect(view.frame),
                               NSStringFromRect(parent.frame));
-                    require(view.frame.size.width == 590 && view.frame.size.height == 344,
+                    require(view.frame.size.width == 590 && view.frame.size.height == 392,
                             "Remote view size");
                 } else {
-                    require(view != nil && view.subviews.count == 5 && view.frame.size.width == 590,
+                    require(view != nil && view.subviews.count == 10 && view.frame.size.width == 590,
                             "native controls");
                     NSSegmentedControl *tabs = nil;
                     int sliders = 0;
@@ -233,15 +233,28 @@ int main(int argc, char **argv) {
                         if ([child isKindOfClass:NSSegmentedControl.class])
                             tabs = (NSSegmentedControl *)child;
                     }
-                    require(sliders == 4 && tabs.segmentCount == 2, "four sliders and activity page");
+                    require(sliders == 4 && tabs.segmentCount == 3, "four sliders and activity page");
+                    const bool tracks = !strncmp(line,"tracks",6);
+                    if (!strncmp(line,"user",4)) {
+                        int tag=atoi(line+4);
+                        bool hit=false;
+                        for(NSView *child in view.subviews) {
+                            if([child isKindOfClass:NSButton.class]&&((NSButton*)child).tag==tag) {
+                                NSButton *button=(NSButton*)child;
+                                require(button.enabled,"enabled editor request");
+                                [button sendAction:button.action to:button.target];hit=true;
+                            }
+                        }
+                        require(hit,"found editor request button");
+                    }
                     const bool activity = !strncmp(line, "history", 7);
-                    if (!strncmp(line, "draw", 4) || activity) {
-                        tabs.selectedSegment = activity ? 1 : 0;
+                    if (!strncmp(line, "draw", 4) || activity || tracks) {
+                        tabs.selectedSegment = tracks ? 2 : activity ? 1 : 0;
                         [tabs sendAction:tabs.action to:tabs.target];
                         NSBitmapImageRep *bmp = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
                         [view cacheDisplayInRect:view.bounds toBitmapImageRep:bmp];
                         NSData *png = [bmp representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-                        NSString *name = activity ? @".build/editor-activity.png" : @".build/editor.png";
+                        NSString *name = tracks ? @".build/editor-tracks.png" : activity ? @".build/editor-activity.png" : @".build/editor.png";
                         require([png writeToFile:name atomically:YES], "offscreen image");
                     }
                 }

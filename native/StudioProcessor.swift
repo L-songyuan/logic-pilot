@@ -113,11 +113,13 @@ struct StudioCompressor {
 struct StudioStrip {
     var left = [StudioFilter](), right = [StudioFilter]()
     var dynamics: StudioCompressor?
-    let gain: Double, width: Double
+    let gain: Double, width: Double, drive: Double, blend: Double
     init(_ a: Obj, rate: Int) throws {
         var filters = a["eq"] as? [Obj] ?? []
         guard filters.count <= 6 else { throw Problem("mix_bands", "Up to six EQ bands per strip.") }
         gain = studioAmplitude(try studioValue(a, "gainDb", -60...18, 0))
+        drive = studioAmplitude(try studioValue(a, "driveDb", 0...24, 0))
+        blend = try studioValue(a, "saturation", 0...1, 0)
         width = try studioValue(a, "widthPct", 0...200, 100) / 100
         if let hz = a.number("highPassHz") {
             filters.insert(["kind": "highPass", "hz": hz], at: 0)
@@ -133,7 +135,7 @@ struct StudioStrip {
     }
     // Process one channel at a time for cache locality and no per-frame
     // allocation. Width is applied after linked dynamics.
-    mutating func process(_ pcm: inout StudioPCM) throws {
+    mutating func process(_ pcm: inout StudioPCM, key: StudioPCM? = nil) throws {
         let n = pcm.count
         for j in left.indices {
             var l = left[j]
@@ -145,14 +147,29 @@ struct StudioStrip {
             left[j] = l
             right[j] = r
         }
+        if let key, key.count != n || key.rate != pcm.rate || key.channels != 2 {
+            throw Problem("mix_detector", "Key alignment differs.")
+        }
+        let shape = drive
+        let wet = blend
+        var prevL = 0.0
+        var prevR = 0.0
+        func color(_ value: Double, _ prev: inout Double) -> Double {
+            if wet == 0 { return value }
+            // Two samples per input interval, averaged before downsampling.
+            let colored = (tanh((prev + value) * 0.5 * shape) + tanh(value * shape)) / (2 * shape)
+            prev = value
+            return value + (colored - value) * wet
+        }
         for i in 0..<n {
             let l = Double(pcm.left[i])
             let r = Double(pcm.right[i])
-            let factor = gain * (dynamics?.step(max(abs(l), abs(r))) ?? 1)
+            let peak = key.map { Double(max(abs($0.left[i]), abs($0.right[i]))) } ?? max(abs(l), abs(r))
+            let factor = gain * (dynamics?.step(peak) ?? 1)
             let m = (l + r) * 0.5
             let s = (l - r) * 0.5 * width
-            let outputL = (m + s) * factor
-            let outputR = (m - s) * factor
+            let outputL = color((m + s) * factor, &prevL)
+            let outputR = color((m - s) * factor, &prevR)
             guard outputL.isFinite, outputR.isFinite, max(abs(outputL), abs(outputR)) < 1024 else {
                 throw Problem("mix_overflow", "Excessive gain in processing chain. Reduce EQ, gain or makeup.")
             }

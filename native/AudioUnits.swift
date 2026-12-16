@@ -42,6 +42,7 @@ enum PilotUnits {
                 guard let d = try? read(id) else { return nil }
                 return compact([
                     "instance": id, "progressUI": d["progressUI"], "activityUI": d["activityUI"],
+                    "requestsUI": d["requestsUI"],
                     "curveAPI": d["curveAPI"],
                     "sampleAPI": d["sampleAPI"], "sampling": d["sampling"],
                     "curveMask": d["curveMask"], "progressRevision": d["progressRevision"],

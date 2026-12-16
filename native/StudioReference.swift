@@ -119,6 +119,7 @@ struct StudioReference {
         [
             "start": start, "seconds": duration, "sampleRate": rate, "channels": channels, "levels": measurement.item,
             "spectrum": spectra.full.summary, "rhythm": rhythm,
+            "pitchSketch": spectra.voices.report(duration: duration, step: spectra.hopSeconds),
             "harmony": StudioHarmony.describe(spectra, duration: duration),
             "timeline": timeline(), "form": StudioForm.describe(spectra, start: start, duration: duration),
             "checks": checks(),

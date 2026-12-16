@@ -82,6 +82,7 @@ struct EventSurface {
 extension Session {
     func eventCommand(_ args: Obj) throws -> Obj {
         let action = try args.require("action")
+        if ["previewInsert", "insert", "previewDelete", "delete"].contains(action) { return try eventMutation(args) }
         if action == "open" {
             let w = try allowProjectWrite(args, stopRequired: true)
             let all = try Arrangement(w).regions()
@@ -107,7 +108,7 @@ extension Session {
                 : sent(data, "Check which region the current Event List displays.")
         }
         let w = try window(args.str("window"))
-        guard let table = EventSurface.find(w) else {
+        guard var table = EventSurface.find(w) else {
             throw Problem("not_event_list", "Open the Event List for the intended MIDI region.")
         }
         if action == "list" { return try table.list(args) }
@@ -132,6 +133,50 @@ extension Session {
         try assertWindow(w)
         guard main.document == w.document else {
             throw Problem("other_project", "Event window belongs to a different project.")
+        }
+        if action == "audition" {
+            let before = try args.require("regionName")
+            func checked() throws -> (Element, Bool) {
+                refresh()
+                let host = try allowProjectWrite(args, stopRequired: true, main: false)
+                let window = try self.window(w.key)
+                let map = try Arrangement(host)
+                let t = try map.target(args)
+                let clips = try map.regions()
+                let targets = clips.filter { r in
+                    r.kind == "midi"
+                        && [before, before + "，已静音", before + ", muted", before + ", Muted"].contains(r.name)
+                }
+                guard args.flag("confirm"), args["enabled"] is Bool, args["expectedEnabled"] is Bool,
+                    !ControlMode.interactive, !app.isActive, !app.isHidden, soleSurfaceProject(host),
+                    !host.temporaryProject,
+                    try Toolbar(host).toggle("record") == false, host.document == window.document,
+                    front?.key == window.key,
+                    t.selected, map.tracks.filter(\.selected).count == 1, targets.count == 1,
+                    targets[0].ref == args.str("region"),
+                    targets[0].track.ref == t.ref, let e = EventSurface.find(window), e.path == before,
+                    e.table.elements("AXSelectedRows").isEmpty, let toggle = e.output, let v = toggle.number
+                else {
+                    throw Problem(
+                        "event_audition_guard",
+                        "Check exact stopped background project, selected track, unique MIDI region, visible event list and empty row selection."
+                    )
+                }
+                return (toggle, v != 0)
+            }
+            let (button, initial) = try checked()
+            guard initial == args.flag("expectedEnabled") else {
+                throw Problem("event_audition_changed", "MIDI Out state changed.")
+            }
+            if initial != args.flag("enabled") {
+                try button.action()
+                ms(90)
+            }
+            let (_, after) = try checked()
+            let info: Obj = ["before": initial, "audition": after, "regionName": before]
+            return after == args.flag("enabled")
+                ? verified(info, "Event List MIDI Out read back. No note, recording or playback was triggered.")
+                : sent(info, "Check the MIDI Out switch before continuing.")
         }
         if action == "close" {
             guard !w.isTracks,
@@ -170,7 +215,7 @@ extension Session {
         }
         let components =
             timing ? NoteRevision.Edit.fields : ["lengthBeats": 1, "lengthDivisions": 2, "lengthTicks": 3]
-        let control: Element
+        var control: Element
         if let n = components[column] {
             let cells = source.children
             guard cells.count == 4, cells[n].role == "AXSlider", let units = entry[id] as? [Int], units.count == 4,
@@ -202,6 +247,11 @@ extension Session {
             ms(80)
             guard out.number == 0 else { throw Problem("audition_on", "MIDI audition did not switch off.") }
         }
+        func onlyEditedRow(_ list: EventSurface) -> Bool {
+            let rows = list.table.elements("AXSelectedRows")
+            return rows.isEmpty
+                || (rows.count == 1 && list.rows.indices.contains(index) && rows[0].same(list.rows[index]))
+        }
         var editError: Error?
         var steps = 0
         do {
@@ -214,8 +264,8 @@ extension Session {
                     try checkAccess()
                     guard w.element.title == w.title, main.projectRef == args.str("project"),
                         !args.flag("silentOnly")
-                            || (!app.isActive && !app.isHidden && out.number == 0
-                                && table.table.elements("AXSelectedRows").isEmpty)
+                            || (!app.isActive && !app.isHidden && table.output?.number == 0
+                                && onlyEditedRow(table))
                     else {
                         throw Problem("editor_changed", "The event context changed.")
                     }
@@ -230,8 +280,45 @@ extension Session {
                 }
                 try control.set(target)
                 steps += 1
-                guard let step = displayed(), abs(step - value) < abs(now - value) else { break }
-                now = step
+                if timing, let n = components[column] {
+                    // Logic can replace a component slider as soon as one tick
+                    // moves. Reacquire it and read the complete event before a
+                    // second step. Never carry a stale cell across a row reorder.
+                    ms(18)
+                    let seen = waitFor(0.42, step: 12) { () -> (EventSurface, Element)? in
+                        guard let fresh = EventSurface.find(w), fresh.path == table.path,
+                            fresh.rows.count == table.rows.count, let column = try? fresh.fields(index)[id]
+                        else { return nil }
+                        let cells = column.children
+                        return cells.count == 4 && cells[n].number == target ? (fresh, cells[n]) : nil
+                    }
+                    guard let (fresh, slider) = seen else {
+                        throw Problem(
+                            "timing_step", "The current event did not reach the next tick.",
+                            ["steps": steps, "target": target])
+                    }
+                    table = fresh
+                    guard slider.canSet(), !app.isActive, !app.isHidden,
+                        table.output?.number == 0, onlyEditedRow(table)
+                    else {
+                        throw Problem("timing_selection", "Editor or row selection changed.", ["steps": steps])
+                    }
+                    let live = try table.item(index)
+                    var pos = entry["Position"] as? [Int] ?? []
+                    var length = entry["Length"] as? [Int] ?? []
+                    guard pos.count == 4, length.count == 4 else { break }
+                    if id == "Position" { pos[n] = Int(target) } else { length[n] = Int(target) }
+                    guard live["Position"] as? [Int] == pos, live["Length"] as? [Int] == length,
+                        ["pitch", "velocity", "ChRaw"].allSatisfy({ entry.int($0, -1) == live.int($0, -1) })
+                    else {
+                        throw Problem("timing_shape", "Another event field changed during a time adjustment.")
+                    }
+                    control = slider
+                    now = target
+                } else {
+                    guard let step = displayed(), abs(step - value) < abs(now - value) else { break }
+                    now = step
+                }
             }
         } catch { editError = error }
         if audition != 0 {
@@ -256,7 +343,7 @@ extension Session {
         else {
             throw Problem("event_changed", "Event List changed during note edit.")
         }
-        let after = try final.item(index)
+        var after = try final.item(index)
         var actual: Double?
         if let n = components[column], let parts = after[id] as? [Int], parts.indices.contains(n) {
             actual = Double(parts[n])
@@ -264,6 +351,29 @@ extension Session {
             actual = decimal(after["ChRaw"])
         } else {
             actual = decimal(after[column])
+        }
+        // Logic 13 can select a just-edited row. Release exactly that one
+        // transient selection only when this batch began with none and MIDI
+        // preview remained off. Any other row or event change stops the batch.
+        if args.flag("silentOnly"), actual == value, selection.isEmpty, after.flag("selected") {
+            guard !app.isActive, !app.isHidden, projectKey == args.str("project"), modalWindow == nil,
+                final.output?.number == 0, onlyEditedRow(final), final.rows[index].canSet("AXSelected"),
+                try final.item(index).str("event") == after.str("event")
+            else {
+                throw Problem("note_selection", "Unexpected event selection. Inspect the current row.")
+            }
+            try final.rows[index].set(false, attr: "AXSelected")
+            ms(60)
+            refresh()
+            guard let same = try? window(w.key), let live = EventSurface.find(same), live.path == table.path,
+                live.output?.number == 0, live.rows.count == final.rows.count,
+                live.table.elements("AXSelectedRows").isEmpty,
+                let inspected = try? live.item(index), !inspected.flag("selected"),
+                inspected.str("event") == after.str("event")
+            else {
+                throw Problem("note_selection", "Event selection did not return to its initial state.")
+            }
+            after = inspected
         }
         let data = compact([
             "before": entry, "after": after, "steps": steps, "target": value, "actual": actual,
