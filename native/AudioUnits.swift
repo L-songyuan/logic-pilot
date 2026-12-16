@@ -1,3 +1,4 @@
+import AppKit
 import AudioToolbox
 import Foundation
 
@@ -33,6 +34,21 @@ enum PilotUnits {
         }
         return enrich(reply)
     }
+    // AUHostingService is launched by launchd, not with Logic as its PPID.
+    // Only consider the one Logic instance or an Apple AU service explicitly
+    // attributed to that host by macOS. An arbitrary DAW may load the same AU.
+    static func logicOwner(_ pid: pid_t) -> pid_t? {
+        let apps = Session.running
+        guard apps.count == 1, let logic = apps.first, pid > 0 else { return nil }
+        if pid == logic.processIdentifier { return pid }
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+            let bundle = app.bundleIdentifier, bundle.hasPrefix("com.apple.audio.AUHostingService"),
+            app.executableURL?.path.hasPrefix(
+                "/System/Library/Frameworks/AudioToolbox.framework/XPCServices/AUHostingService") == true,
+            let name = logic.localizedName, !name.isEmpty, app.localizedName == "AUHostingService (\(name))"
+        else { return nil }
+        return logic.processIdentifier
+    }
     static func instances(midi: Bool) -> [Obj] {
         let paths = (try? fm.contentsOfDirectory(atPath: LocalChannel.directory.path)) ?? []
         return paths.filter { $0.hasPrefix(midi ? "mf-" : "au-") && $0.hasSuffix(".sock") }.sorted().prefix(128)
@@ -47,7 +63,7 @@ enum PilotUnits {
                     "sampleAPI": d["sampleAPI"], "sampling": d["sampling"],
                     "curveMask": d["curveMask"], "progressRevision": d["progressRevision"],
                     "editorReadRevision": d["editorReadRevision"], "outputConnected": d["outputConnected"],
-                    "pid": d["pid"],
+                    "pid": d["pid"], "logicHostPID": logicOwner(pid_t(clamping: d.int("pid"))),
                     "parameters": d["parameters"], "bypass": d["bypass"],
                     "freshRender": d["freshRender"], "ageMs": d["ageMs"], "sequence": d["sequence"],
                 ])
@@ -62,6 +78,15 @@ enum PilotUnits {
             throw Problem("display_request", "Provide the current job and exact Pilot Bridge instance.")
         }
         let previous = try read(id)
+        if !args.str("project").isEmpty && !data.flag("finished") {
+            let host = try Session()
+            let window = try host.checkProject(args)
+            guard host.soleSurfaceProject(window), host.pid == logicOwner(pid_t(clamping: previous.int("pid"))),
+                previous.int("pid") == args.int("expectedPID"), host.modalWindow == nil
+            else {
+                throw Problem("display_host", "Logic document or display host changed; no update sent.")
+            }
+        }
         let tag = args.int("expectedTag")
         guard previous.flag("progressUI") else {
             throw Problem(
@@ -72,7 +97,9 @@ enum PilotUnits {
         guard (previous["parameters"] as? Obj)?.int("tag") == tag else {
             throw Problem("au_tag_changed", "Bridge ID changed. Re-bind the intended instance.")
         }
-        let encoded = try JSONSerialization.data(withJSONObject: data, options: .sortedKeys).base64EncodedString()
+        let encoded = try JSONSerialization.data(
+            withJSONObject: data, options: [.sortedKeys, .withoutEscapingSlashes]
+        ).base64EncodedString()
         guard encoded.count <= 8188 else { throw Problem("progress_size", "Shorten the task label.") }
         let wire = "PROGRESS \(id) \(tag) \(job) \(data.flag("finished") ? 1:0) \(encoded)"
         let reply = try LocalChannel.request(id, line: Data(wire.utf8), timeoutMs: 750, write: true)
@@ -159,7 +186,7 @@ enum PilotUnits {
                 "registered": registered(midi: midi), "instances": list, "count": list.count,
                 "scope": midi
                     ? "Pilot MIDI processors in local audio hosts. Confirm instance and Bridge ID on the target MIDI FX strip. No event data or source MIDI clips are read."
-                    : "Initialized Pilot Bridge effects only. progressUI identifies instances that support the built-in progress editor. Insert in an audio FX slot and use a different Bridge ID per strip. A silent, bypassed or suspended instance may have no recent render."
+                    : "Already loaded Pilot Bridge effects only. Existing progressUI editors can mirror the task. No insert is needed for collaboration. Render data may be stale while bypassed or suspended."
                     ,
             ])
         }

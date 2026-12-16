@@ -560,6 +560,20 @@ struct NativeChecks {
         try check(
             "hide panel when Logic is inactive",
             !ProgressPanel.shouldShow(panel, front: false, hidden: false, sameProject: true))
+        let auto: Obj = ["project": "named", "automaticWindow": true]
+        try check(
+            "auto-open over Codex for this named project",
+            ProgressPanel.shouldShow(auto, front: false, hidden: false, sameProject: true, codexFront: true))
+        try check(
+            "no auto panel over unrelated foreground apps",
+            !ProgressPanel.shouldShow(auto, front: false, hidden: false, sameProject: true))
+        try check(
+            "no auto panel during offline work",
+            !ProgressPanel.shouldShow(
+                ["automaticWindow": true], front: false, hidden: false, sameProject: true, codexFront: true))
+        try check(
+            "do not show another project's task over Codex",
+            !ProgressPanel.shouldShow(auto, front: false, hidden: false, sameProject: false, codexFront: true))
         try check(
             "no panel over another project",
             !ProgressPanel.shouldShow(panel, front: true, hidden: false, sameProject: false))

@@ -1,6 +1,15 @@
 import { homedir } from "node:os";
 import { join, dirname, basename, isAbsolute, resolve, extname } from "node:path";
 import { lstat, realpath } from "node:fs/promises";
+import {
+  directProfile,
+  directFolder,
+  pilotUnits,
+  prepareDirect,
+  installDirectCopy,
+  projectCore,
+} from "./direct-template.ts";
+import { projectModel } from "./score-format.ts";
 import { fileURLToPath } from "node:url";
 import type { Args } from "./catalog.ts";
 import { native, problem, type Outcome } from "./bridge.ts";
@@ -36,8 +45,7 @@ const studio: SlotProfile[] = [
     name: "电子鼓组",
     volumeDb: -8,
     pan: 0,
-    bridgeID: 11,
-    inserts: ["Channel EQ", "Compressor", "Pilot Bridge"],
+    inserts: ["Channel EQ", "Compressor"],
     sends: ["Bus 1"],
     output: "Stereo Out",
   },
@@ -47,9 +55,7 @@ const studio: SlotProfile[] = [
     instrument: "retro",
     volumeDb: -11,
     pan: 0,
-    bridgeID: 12,
-    midiID: 12,
-    inserts: ["Channel EQ", "Compressor", "Pilot Bridge"],
+    inserts: ["Channel EQ", "Compressor"],
     output: "Stereo Out",
   },
   {
@@ -58,9 +64,7 @@ const studio: SlotProfile[] = [
     instrument: "alchemy",
     volumeDb: -15,
     pan: -10,
-    bridgeID: 13,
-    midiID: 13,
-    inserts: ["Channel EQ", "Pilot Bridge"],
+    inserts: ["Channel EQ"],
     sends: ["Bus 1"],
     output: "Stereo Out",
   },
@@ -68,12 +72,9 @@ const studio: SlotProfile[] = [
     id: "lead",
     name: "波表主奏合成器",
     instrument: "vital",
-    rackID: 14,
     volumeDb: -12,
     pan: 0,
-    bridgeID: 14,
-    midiID: 14,
-    inserts: ["Channel EQ", "Compressor", "Pilot Bridge"],
+    inserts: ["Channel EQ", "Compressor"],
     sends: ["Bus 1", "Bus 2"],
     output: "Stereo Out",
   },
@@ -83,9 +84,7 @@ const studio: SlotProfile[] = [
     instrument: "alchemy",
     volumeDb: -14,
     pan: 10,
-    bridgeID: 15,
-    midiID: 15,
-    inserts: ["Channel EQ", "Pilot Bridge"],
+    inserts: ["Channel EQ"],
     sends: ["Bus 1"],
     output: "Stereo Out",
   },
@@ -93,12 +92,9 @@ const studio: SlotProfile[] = [
     id: "pluck",
     name: "拨弦合成器",
     instrument: "vital",
-    rackID: 16,
     volumeDb: -16,
     pan: 12,
-    bridgeID: 16,
-    midiID: 16,
-    inserts: ["Channel EQ", "Pilot Bridge"],
+    inserts: ["Channel EQ"],
     sends: ["Bus 2"],
     output: "Stereo Out",
   },
@@ -108,27 +104,21 @@ const trio: SlotProfile[] = [
     id: "pad",
     name: "合成弦乐铺底",
     instrument: "alchemy",
-    inserts: ["Channel EQ", "Pilot Bridge"],
+    inserts: ["Channel EQ"],
     sends: ["Bus 1"],
-    bridgeID: 1,
-    midiID: 1,
   },
   {
     id: "lead",
     name: "波表合成器主音",
     instrument: "vital",
-    inserts: ["Channel EQ", "Pilot Bridge"],
+    inserts: ["Channel EQ"],
     sends: ["Bus 1", "Bus 2"],
-    bridgeID: 2,
-    midiID: 2,
   },
   {
     id: "bass",
     name: "模拟合成贝斯",
     instrument: "retro",
-    inserts: ["Channel EQ", "Compressor", "Pilot Bridge"],
-    bridgeID: 3,
-    midiID: 3,
+    inserts: ["Channel EQ", "Compressor"],
   },
 ];
 type Fingerprint = { digest: string; projectDataSHA256: string; files: number; bytes: number };
@@ -349,15 +339,97 @@ export async function template(a: Args, signal?: AbortSignal, run: Driver = nati
   let created = false;
   try {
     const action = String(a.action);
+    const templates = join(homedir(), "Music", "Logic Pilot", "Templates");
+    if (action === "previewDirect" || action === "createDirect") {
+      const parent = await readTemplate(a.source, signal, run);
+      insist(parent.manifest.kind === "template", "Only a sealed starter template can be migrated.");
+      const root = await folderPath(a.directory);
+      insist(!root.startsWith(parent.root + "/"), "Choose a fresh directory outside the original template.");
+      const next = await prepareDirect(parent.source, parent.manifest.package.projectDataSHA256, signal);
+      const profile = profiles(directProfile(parent.manifest.profile));
+      const name = nameOf(a.name);
+      const plan =
+        "direct_" + sha(stable([root, parent.root, parent.checksum, name, profile, next.projectDataSHA256]));
+      const target = join(root, "Base.logicx");
+      const preview = {
+        plan,
+        profile,
+        directory: root,
+        projectPath: target,
+        removed: next.removed,
+        vitalProgramSHA256: next.replacements,
+        projectDataSHA256: next.projectDataSHA256,
+        opened: false,
+        display: "task_window",
+      };
+      if (action === "previewDirect") return { status: "observed", ...preview };
+      insist(
+        a.confirm === true && a.plan === plan,
+        "Review the unchanged direct-instrument template before creating a copy.",
+      );
+      signal?.throwIfAborted();
+      await makeDir(root);
+      created = true;
+      const d = parent.manifest.package.digest;
+      const copy = await run(
+        "template",
+        {
+          action: "instantiate",
+          source: parent.source,
+          destination: target,
+          expectedDigest: d,
+          diskSnapshot: d,
+          confirm: true,
+        },
+        signal,
+      );
+      insist(copy.status === "verified" && copy.digest === d, "Source clone verification failed.");
+      await installDirectCopy(target, next);
+      const verified = await packageProof(target, false, signal, run);
+      insist(
+        verified.projectDataSHA256 === next.projectDataSHA256 &&
+          (await readTemplate(parent.root, signal, run)).checksum === parent.checksum,
+        "Template readback or original seal changed.",
+      );
+      const manifest: Template = {
+        format: "logic-pilot-template/1",
+        kind: "template",
+        name,
+        file: "Base.logicx",
+        profile,
+        package: verified,
+        parent: parent.checksum,
+      };
+      const checksum = sha(stable(manifest));
+      await saveNew(join(root, "Template.json"), JSON.stringify({ manifest, checksum }, null, 2) + "\n");
+      insist((await readTemplate(root, signal, run)).checksum === checksum, "Verify copied template manifest.");
+      return { status: "verified", ...preview, checksum, package: verified, originalPreserved: true };
+    }
     if (action === "standard") {
-      const dir = join(homedir(), "Music", "Logic Pilot", "Templates", "电子制作");
-      const loaded = await readTemplate(dir, signal, run);
+      const direct = join(templates, directFolder);
+      const present = await lstat(direct).catch((e: NodeJS.ErrnoException) => {
+        if (e.code !== "ENOENT") throw e;
+        return null;
+      });
+      const loaded = await readTemplate(present ? direct : join(templates, "电子制作"), signal, run);
       insist(loaded.manifest.kind === "template", "Select a captured template.");
+      const bytes = await readLocal(join(loaded.source, projectCore), [""], 128 * 1024 * 1024, signal);
+      insist(
+        sha(bytes) === loaded.manifest.package.projectDataSHA256 && !pilotUnits(projectModel(bytes)).length,
+        "This template contains legacy Pilot devices. Use previewDirect and createDirect for an empty template first.",
+      );
+      insist(
+        stable(loaded.manifest.profile) === stable(directProfile(loaded.manifest.profile)),
+        "Select a direct-instrument template profile.",
+      );
       return {
         status: "observed",
         ...loaded,
         opened: false,
-        scope: "Locally captured template. Check current AU registrations and media before production.",
+        scope:
+          "Direct instruments and effects only. Collaboration uses the task window, no Pilot audio or MIDI insert.",
+        pilotDevices: 0,
+        display: "task_window",
       };
     }
     if (action === "blueprint") {
@@ -389,7 +461,7 @@ export async function template(a: Args, signal?: AbortSignal, run: Driver = nati
                 },
               ],
               sidechain: { source: "drums", target: "bass", processor: "Compressor", optional: true },
-              monitoring: { strip: "Stereo Out", insert: "Pilot Bridge", bridgeID: 20 },
+              collaboration: { display: "task_window", audioInsert: false },
             }
           : {}),
         buses: [

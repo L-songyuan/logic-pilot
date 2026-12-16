@@ -779,7 +779,7 @@ add(
 );
 add(
   "au",
-  "Find initialized Logic Pilot Bridge audio effects or read a specific instance. Only this utility's own trim (dB), balance (-100..100), stereo width (0..200%) and integer tag (0..999) are addressable. Require exact instance, expected current value and confirm. Use meter for short, sparse peak/RMS observations during existing playback. No fresh block is different from silence. A rendered value is stronger evidence than a parameter set. No activation, recording or playback. Instances may belong to another host. Only edit an identified instance.",
+  "Legacy maintenance for an existing Pilot Bridge. New projects use the automatic task window without an insert. Only this utility's own trim (dB), balance (-100..100), stereo width (0..200%) and integer tag (0..999) are addressable. Require exact instance, expected current value and confirm. Use meter for short, sparse peak/RMS observations during existing playback. No fresh block is different from silence. A rendered value is stronger evidence than a parameter set. No activation, recording or playback. Instances may belong to another host. Only edit an identified instance.",
   {
     instance: str(24),
     parameter: choice("trim", "balance", "width", "tag"),
@@ -797,7 +797,7 @@ add(
 );
 add(
   "midi_fx",
-  "Read or configure a loaded optional Pilot MIDI processor by exact instance and Bridge ID. Transpose (-24..24 semitones), velocity scale (1..200 percent) and tag (0..999) are integers. It transforms incoming MIDI 1 channel events only. It never starts playback or edits source notes. Read event counts with read or wait. Confirm the intended host and instance before set.",
+  "Legacy maintenance only. Read Pilot MIDI by exact instance and tag. Use native MIDI for production. Transpose (-24..24 semitones), velocity scale (1..200 percent) and tag (0..999) are integers. It transforms incoming MIDI 1 channel events only. It never starts playback or edits source notes. Read event counts with read or wait. Confirm the intended host and instance before set.",
   {
     instance: str(24),
     parameter: choice("transpose", "velocity", "tag"),
@@ -1019,7 +1019,7 @@ const recipeFields = {
 };
 add(
   "rack",
-  "Inspect optional Pilot Rack instruments (rk-…), or load a measured logic_vital recipe into one already inserted Rack. Never targets ordinary Vital instances. Preview using recipe, snapshot, instance, expectedPID, expectedTag and revision. Confirm apply using the fresh plan. Use previewRestore/restore to switch back. No transport, notes, editor or project save.",
+  "Legacy Pilot Rack maintenance only (rk-…). Production uses direct Vital. Never targets ordinary Vital instances. Preview using recipe, snapshot, instance, expectedPID, expectedTag and revision. Confirm apply using the fresh plan. Use previewRestore/restore to switch back. No transport, notes, editor or project save.",
   {
     instance: str(32),
     expectedPID: int(1, 2147483647),
@@ -1099,12 +1099,19 @@ add(
 );
 add(
   "progress",
-  "Job for one persistent MCP connection. Prefer bind with an exact AU instance, expectedTag and confirm to display in Pilot Bridge. unbind detaches it. Begin with title and total milestones. Provide a project token to enable cooperative edits. Otherwise the job is offline-only. The optional non-activating status panel is visible only with Logic in front. Live writes pause on foreground activity or detected drift. Check actual changes before explicit resume using review. Finish the job to close its panel. No auto-resume.",
+  "Start each real Logic production task with begin, current project, title and total. Automatically opens the non-activating task window and mirrors to a uniquely identified existing Logic Bridge when available. No AU insertion. Pass display=manual to opt out. Use update for milestones and per-track notes, finish at completion. Without project the job stays offline. Live edits pause on foreground activity or drift. Review check before resume. Bind is for explicit legacy selection only.",
   {
     project,
+    display: choice("auto", "manual"),
     versionLabel: str(48),
     listeningNote: str(120),
-    trackStatus: array(obj({ name: str(32), note: str(52) }, ["name", "note"]), 12),
+    trackStatus: array(
+      obj({ name: str(48), note: str(52), track: str(64, "Live track reference for duplicate names.") }, [
+        "name",
+        "note",
+      ]),
+      64,
+    ),
     title: str(80),
     total: int(1, 999),
     done: int(0, 999),
@@ -1211,7 +1218,7 @@ const templateProfile = obj(
 );
 add(
   "template",
-  "Reuse an intact, saved .logicx project as an offline template. standard checks the locally captured electronic template. Optional diskSnapshot pins the exact saved digest for offline copying only, excluding any live edits. blueprint suggests a trio or layout=studio for six channels, Rack IDs, effects and return buses. For capture use preview with source=.logicx, name, new directory and optional profile. For a new independent project use previewInstance with source=template folder. Repeat with capture/instantiate, plan, confirm. inspect rechecks the sealed folder. compare reads visible channel labels against an existing project. Preserves preconfigured inserts and buses, never installs or opens anything. External assets may be needed.",
+  "Reuse an intact, saved .logicx project as an offline template. standard verifies a direct-instrument starter. previewDirect/createDirect migrates an empty captured source template into a new directory without Pilot audio/MIDI units. Optional diskSnapshot pins the exact saved digest for offline copying only, excluding any live edits. blueprint suggests a trio or layout=studio for six channels, direct instruments, effects and returns. For capture use preview with source=.logicx, name, new directory and optional profile. For a new independent project use previewInstance with source=template folder. Repeat with capture/instantiate, plan, confirm. inspect rechecks the sealed folder. compare reads visible channel labels against an existing project. Preserves preconfigured inserts and buses, never installs or opens anything. External assets may be needed.",
   {
     diskSnapshot: str(64),
     project,
@@ -1224,8 +1231,19 @@ add(
     confirm,
   },
   [],
-  ["standard", "blueprint", "preview", "capture", "inspect", "previewInstance", "instantiate", "compare"],
-  ["standard", "blueprint", "preview", "inspect", "previewInstance", "compare"],
+  [
+    "standard",
+    "blueprint",
+    "preview",
+    "capture",
+    "inspect",
+    "previewInstance",
+    "instantiate",
+    "compare",
+    "previewDirect",
+    "createDirect",
+  ],
+  ["standard", "blueprint", "preview", "inspect", "previewInstance", "compare", "previewDirect"],
 );
 const stackOperations = ["folderStack", "summingStack", "flattenStack", "deleteEmptyTrack"];
 const assignmentOnly = [
@@ -1572,7 +1590,7 @@ add(
 );
 add(
   "curve",
-  "Read, preview, arm or clear a temporary beat-based lane in a Pilot Bridge supporting curveAPI. Strictly increasing host beats from zero, 2–48 points. An empty list clears. Require expectedTag, expected base, revision, plan and confirmation. Does not start transport. Only affects this plug-in while playing with known recording status. This does not edit native Logic automation.",
+  "Legacy Pilot Bridge curveAPI only. Use native automation for production. Strictly increasing host beats from zero, 2–48 points. An empty list clears. Require expectedTag, expected base, revision, plan and confirmation. Does not start transport. Only affects this plug-in while playing with known recording status. This does not edit native Logic automation.",
   {
     instance: str(24),
     parameter: choice("trim", "balance", "width"),
@@ -2064,14 +2082,16 @@ export function validate(name: string, a: Args): string | undefined {
     if (a.action !== "blueprint" && a.action !== "standard" && !a.source)
       return "Choose a saved .logicx or a template folder.";
     if (
-      ["preview", "capture", "previewInstance", "instantiate"].includes(String(a.action)) &&
+      ["preview", "capture", "previewInstance", "instantiate", "previewDirect", "createDirect"].includes(
+        String(a.action),
+      ) &&
       (!a.directory || !a.name)
     )
       return "Use a unique new directory and name.";
     if (a.action === "compare" && !a.project) return "Identify one project for the read-only comparison.";
     if (a.profile !== undefined && !["preview", "capture"].includes(String(a.action)))
       return "Specify profile requirements when capturing a template.";
-    if (["capture", "instantiate"].includes(String(a.action)) && (!a.plan || !a.confirm))
+    if (["capture", "instantiate", "createDirect"].includes(String(a.action)) && (!a.plan || !a.confirm))
       return "Confirm the unchanged preview.";
   }
   if (name === "logic_mapping" && a.action !== "catalog") {

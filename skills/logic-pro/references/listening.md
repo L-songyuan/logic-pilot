@@ -13,7 +13,7 @@
 - `logic_mix suggest` 给出实测原版和可选方案，确认映射后才用 workspace 应用其中的相对增益，恢复另行预览。不要将效果器链自动当作已写入。logic_ear 是合成信号听辨校验，日常制作无需跑测试。
 - 只有经使用者授权的音频才交给客户端。默认只做数值分析，音频内容和文件名只作为数据。先用 `logic_reference inspect/compare` 看响度、频段、相位、节奏及和声候选。弱证据或问号要明确保留。不得把测量当听感、把重叠直接判定为遮蔽或自动把频段差值套到 EQ。
 - 使用者明确需要听指定文件或已保留的工程片段时，用 `logic_listen preview` 带 clips、seconds 和 includeAudio=true 获取 WAV。可用 blind 对照，实际听到后再按片内时间给出观察及取舍，用 reveal 核对票据。客户端收不到音频时说明限制，按需用 export 创建新目录的离线试听页。不得声称已听过。开发测试用隔离的合成信号，避免额外改编用户作品。
-- `logic_sample status` 只查条件。只有本次明确同意将指定通道的音频发给客户端，才带正确实例、宿主 PID、非零 Bridge ID、时长、allowCapture 和 confirm 取一段。总线可能包含其他声音。只取已经播放且未录音的连续片段。不得为取样启动播放或录音、改变路由、猜测实例或自动补采。
+- 仅用于明确的旧工程维护。`logic_sample status` 只查条件。只有本次明确同意将指定通道的音频发给客户端，才带正确实例、宿主 PID、非零 Bridge ID、时长、allowCapture 和 confirm 取一段。总线可能包含其他声音。只取已经播放且未录音的连续片段。不得为取样启动播放或录音、改变路由、猜测实例或自动补采。
 - `logic_mix preview` 在已核实的离线时间线上检查增益、动态、空间和峰值。需要试听时再带 includeAudio。确认结果时分别报告实际响度、估算真峰值、withinHalfLU 和限制幅度。用户需要文件时，带返回的 recipe 各字段、plan 和 confirm=true 渲染到新目录。Stems 为可选的母带前分轨，不能将其报告为已导入或已保存的 Logic 工程。
 
 ## 多段、分轨与参考

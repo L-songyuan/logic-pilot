@@ -3,10 +3,10 @@
 - 优先使用走带、轨道、片段和混音器专用工具。片段编辑会改变选择。轨道列表仅反映已显示的轨头。设备和轨道隐藏状态可能影响输出。保存用户原先的面板、定位符、选择和参数，临时改动在完成后恢复并核验。
 - 虚拟控制台用 `logic_surface status`、`compare`。两者只读。启动端口可能使 Logic 显示设备设置，须先征得同意。有双向反馈且 `linkFresh` 为真才可发送控制。轨道名截断、空白、重复、灯态闪烁、仅有选择提示时，不按序号猜测。使用已确认的轨头引用走 `logic_tracks`。
 - 后台保存仅限使用者明确指定的已命名工程。确认单工程、未播放、未录音、无弹窗，先用 `logic_project checkpoint` 核验磁盘备份。带最新 project、session 和 checkpoint 调用 `logic_surface save`。核对文件内容和未保存标记。弹窗、未命名或验证失败时停止，不自动重发、另存或退出。
-- `logic_au` 只控制已插入的 Pilot Bridge，列表可能来自其他宿主。以当前 instance 和用户指定的 Bridge ID 确认目标，写入携带 expected、expectedTag、confirm。meter 只抽取正在渲染的电平，不能把停播或过期数据当作静音。参数回读、音频生效和工程已保存需分别核实。
-- `logic_midi_fx` 只处理已插入 Pilot MIDI 的通道。注册成功不保证工程已加载。先列实例核对 Bridge ID 和输出连接，用 instance、expected、expectedTag 和 confirm 调整半音或力度比例。仅后续通过的消息受影响。改写原片段要用事件列表。避免把效果器参数变化报告为音符已改写。
+- 仅用于明确的旧工程维护。`logic_au` 只控制已插入的 Pilot Bridge，列表可能来自其他宿主。以当前 instance 和用户指定的 Bridge ID 确认目标，写入携带 expected、expectedTag、confirm。meter 只抽取正在渲染的电平，不能把停播或过期数据当作静音。参数回读、音频生效和工程已保存需分别核实。
+- 仅用于明确的旧工程维护。`logic_midi_fx` 只处理已插入 Pilot MIDI 的通道。注册成功不保证工程已加载。先列实例核对 Bridge ID 和输出连接，用 instance、expected、expectedTag 和 confirm 调整半音或力度比例。仅后续通过的消息受影响。改写原片段要用事件列表。避免把效果器参数变化报告为音符已改写。
 - `logic_patch` 可为本机 Alchemy 或 Vital 预设建立不覆盖原件的参数副本。先用 fields 读数值和边界，preview 后确认 export。它不会加载预设。
-- `logic_rack` 只控制已经插入的 Pilot Rack 乐器。先 list、read 核对宿主、非零编号和版本。用 logic_vital 的完整 recipe 与 snapshot 预览。只有已确认目标宿主停止、未录音且无演奏时才带 plan 和 confirm 执行。用最新状态预览回退。普通 Vital 插槽不会跟随变化。
+- 仅用于明确的旧工程维护。`logic_rack` 只控制已经插入的 Pilot Rack 乐器。先 list、read 核对宿主、非零编号和版本。用 logic_vital 的完整 recipe 与 snapshot 预览。只有已确认目标宿主停止、未录音且无演奏时才带 plan 和 confirm 执行。用最新状态预览回退。普通 Vital 插槽不会跟随变化。
 - 对已在 IN 名称页的控制台，可以用 instrumentPage 确认两行，再按唯一参数名、显示和新票据 pageStep，最后 endPage。不要自动选层、重连或重发。显示不能证明后续渲染。
 - 合成器先查 `logic_synth list`。用 parameters、presets、inspectPreset、comparePresets 核对本机可用内容。Alchemy 和 Retro Synth 的目录编号不能用于直接修改。bindings 为建议映射。真实编辑器须已暴露，先 snapshot 和 preview，确认原值及目标后再 apply，检查结果，恢复前重新预览 restoreChanges。
 - `logic_vital` 在独立宿主离线设计新音色。先 render 或 refine，核实 withinTolerance 和削波。仅用户需要时返回 includeAudio。允许保存文件时，传回 recipe 的所有字段和 snapshot，使用 export 创建新目录。生成的预设并未自动加载到 Logic。用户提供 MIDI 时核对 trackIndex、通道和节拍范围。

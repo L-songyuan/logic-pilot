@@ -75,7 +75,7 @@ binaries.add(ui + "/MacOS/PilotEditor");
 base.push(ui + "/Info.plist", ui + "/MacOS/PilotEditor", ui + "/_CodeSignature/CodeResources");
 for (const folder of ["scripts", "native", "src", "test", "audio-unit"]) {
   for (const entry of readdirSync(join(root, folder))) {
-    if (entry.startsWith(".") || !/\.(?:ts|swift|mjs|sh|html|cpp|hpp|plist|mm)$/.test(entry)) continue;
+    if (entry.startsWith(".") || !/\.(?:ts|swift|mjs|sh|html|cpp|h|hpp|plist|mm)$/.test(entry)) continue;
     base.push(folder + "/" + entry);
   }
 }

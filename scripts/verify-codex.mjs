@@ -141,6 +141,8 @@ try {
       assert.ok(data.readActions.production.includes("audit"));
       assert.ok(data.readActions.dictionary.includes("effects"));
       assert.ok(data.readActions.template.includes("inspect"));
+      assert.ok(data.readActions.template.includes("previewDirect"));
+      assert.ok(data.backgroundActions.template.includes("createDirect"));
       assert.ok(data.backgroundActions.notes.includes("applySync"));
     }
   }

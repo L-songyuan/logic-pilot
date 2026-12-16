@@ -1,3 +1,4 @@
+import { pilotUnits } from "./direct-template.ts";
 import { reconcile } from "./score-merge.ts";
 import { cloneChannel, adjustTableSize } from "./score-channels.ts";
 import { stackEdit } from "./score-stacks.ts";
@@ -358,6 +359,7 @@ export async function editScore(input: Buffer, a: Args, restore?: Buffer) {
     m.format.version === 2514,
     "Native writes require a Logic 13.0.1-format source. Re-save a copy in Logic first.",
   );
+  const direct = pilotUnits(m).length === 0;
   const changes: Args[] = [],
     changed = new Set<Clip>(),
     media: MediaChange[] = [];
@@ -850,6 +852,10 @@ export async function editScore(input: Buffer, a: Args, restore?: Buffer) {
   m.arrangement.p = Buffer.concat([...m.clips.map((c) => c.placement), endWord]);
   const bytes = pack(m.format);
   insist(media.length || !bytes.equals(input), "No effective change.");
+  insist(
+    !direct || !pilotUnits(m).length,
+    "Do not introduce Pilot audio or MIDI devices into a direct project.",
+  );
   const loaded = projectModel(bytes),
     after = summarizeScore(loaded);
   insist(stable(after) === stable(summarizeScore(m)), "Package failed semantic verification.");

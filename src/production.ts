@@ -1,3 +1,4 @@
+import { pilotUnits } from "./direct-template.ts";
 import { bus, returns } from "./score-plugins.ts";
 import { presetBlock } from "./score-presets.ts";
 import { mapPerformance, fromTake, mapMix } from "./production-plan.ts";
@@ -400,6 +401,12 @@ export async function production(a: Args, h: Hearing, signal?: AbortSignal): Pro
     insist(source, "Choose a saved project or capture the standard template on this Mac.");
     const input = await packageInfo(source, false, signal),
       m = projectModel(input.bytes);
+    if (["preview", "build", "previewDelivery", "deliver"].includes(task)) {
+      insist(
+        pilotUnits(m).length === 0,
+        "Production requires direct instruments, native or third-party effects and no Pilot processors. Preserve the previous project and use a direct template.",
+      );
+    }
     const brief = requested(a),
       id = { source: input.source, digest: input.digest, projectDataSHA256: input.projectDataSHA256 };
     if (task === "audit" || task === "previewDelivery" || task === "deliver") {

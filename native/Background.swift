@@ -19,7 +19,7 @@ enum ControlMode {
         "dictionary": ["logic", "effects", "units"],
         "score": ["inspect", "events", "parameters", "automation", "compare", "preview", "verify", "verifyVersion"],
         "workspace": ["suggest", "previewLinks", "status", "history", "check", "preview", "previewRestore"],
-        "template": ["standard", "inspect", "blueprint", "preview", "previewInstance", "compare"],
+        "template": ["standard", "inspect", "blueprint", "preview", "previewInstance", "compare", "previewDirect"],
         "edit": ["inspect", "preview"], "mapping": ["catalog"],
         "match": ["fit", "recommend"], "ear": ["challenge", "answer", "summary"], "mix": ["preview", "suggest"],
         "reference": ["inspect", "compare"], "listen": ["preview", "blind", "reveal"],
@@ -46,7 +46,7 @@ enum ControlMode {
     static let allowed: [String: Set<String>] = [
         "session": ["commit", "checkpoint"],
         "workspace": ["relink", "create", "update", "attach", "apply", "restore", "accept"],
-        "template": ["capture", "instantiate"],
+        "template": ["capture", "instantiate", "createDirect"],
         "edit": ["apply", "restore"], "mapping": ["learn", "attest"],
         "hear": ["prepare", "listen", "audition", "forget", "auditionSet", "readTake"], "mix": ["render"],
         "listen": ["export"],

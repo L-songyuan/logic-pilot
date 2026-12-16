@@ -140,14 +140,18 @@ test("Rack instruments, preset copies, and numeric MCU edits have independent gu
   ])
     assert.equal((await readonly.call("logic_" + tool, a)).code, "read_only");
 });
-test("Studio blueprint distinguishes an actual Rack candidate, MIDI and audio registrations", async () => {
+test("Studio blueprint uses direct instruments; legacy comparisons still distinguish Rack and MIDI registrations", async () => {
   const result = await template({ action: "blueprint", layout: "studio" }, undefined, async (op) => {
     assert.equal(op, "synth");
     return { status: "observed", instruments: [] };
   });
   assert.equal(result.profile.length, 6);
   assert.equal(result.returns.length, 2);
-  const p = result.profile.find((x) => x.id === "lead");
+  assert.equal(result.collaboration.audioInsert, false);
+  assert(!JSON.stringify(result).match(/bridgeID|rackID|midiID|Pilot Bridge|Pilot Rack|Pilot MIDI/));
+  const lead = result.profile.find((x) => x.id === "lead");
+  assert.equal(lead.instrument, "vital");
+  const p = { ...lead, rackID: 14, bridgeID: 14, midiID: 14 };
   assert.throws(() => profiles([{ ...p, instrument: "retro" }]));
   const found = compareProfile(
     [p],

@@ -1,4 +1,4 @@
-# Logic Pilot 3.1
+# Logic Pilot 3.1.1
 
 让 Codex 在 macOS 上通过 MCP 操作 Logic Pro。模型负责音乐判断，Logic Pilot 负责本地读取、批量执行和结果核对。
 
@@ -7,15 +7,15 @@
 - 从已保存版本建立独立通道、添加 WAV、连接发送和压缩器侧链，创建或解除总和堆栈。
 - 在独立工程副本里修改乐器、处理链、发送和自动化，逐项比较并恢复。
 - 经授权，从 Logic 进程取回多个区间、独奏或连续音频。与参考文件等响度对照，保留来源和校验信息。
-- 在 Pilot Bridge 中看任务进度、分轨和记录，随时请求暂停或接手。
+- 开始制作时，协作窗口自动显示任务进度、操作记录和分轨状态。可随时请求暂停、接手、比较或恢复。正式工程直接使用 Logic 乐器、效果器和普通第三方 AU。
 
 [3.1 会话、批量请求与实测边界](docs/原生工程制作.md) · [下载最新版](https://github.com/L-songyuan/logic-pilot/releases/latest)
 
 ## 开始
 
 1. 在 Apple Silicon Mac 上安装 Node.js 22.13+ 和 Codex CLI。下载并解压 [macOS 安装包](https://github.com/L-songyuan/logic-pilot/releases/latest)。
-2. 双击「安装或更新.command」安装 MCP 和技能。需要全部自研组件时，保存并退出 Logic，在解压目录执行 `./安装或更新.command --studio`。Pilot Rack 还需本机 Vital AU。
-3. 从 3.0.1 升级只需更新 MCP 与技能。打开一个具名 Logic 工程，在新的 Codex 本地对话里使用 `$logic-pro`。
+2. 双击「安装或更新.command」安装 MCP 和技能。协作窗口由服务提供，无需安装 AU、添加轨道或调整路由。
+3. 打开具名 Logic 工程，在新 Codex 本地对话里使用 `$logic-pro`。旧工程如需更新内嵌的 Bridge 界面，可在保存并退出 Logic 后从解压目录执行 `./安装或更新.command --with-au`。
 
 > $logic-pro 先只读检查当前工程，找出贝斯、主奏和效果返回。为副歌准备一个保留原版的混音方案，告诉我哪些操作需要实际试听。
 

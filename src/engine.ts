@@ -33,6 +33,7 @@ export class Engine {
   private readonly listening = new ListeningRoom();
   private queue = Promise.resolve();
   private waiting = 0;
+  private polling = false;
   stopped = false;
   readonly readOnly: boolean;
   constructor(readOnly = process.env.LOGIC_PILOT_READ_ONLY === "1") {
@@ -79,6 +80,7 @@ export class Engine {
     const invalid = validate(name, a);
     if (invalid) return problem("invalid_arguments", invalid);
     if (this.readOnly && !safe(name, a)) return problem("read_only", "Read-only mode. No action dispatched.");
+    if (this.polling && safe(name, a)) return this.execute(name, a, signal);
     return this.progress.around(op, a, (guard) =>
       this.execute(name, a, signal, guard || (session && !safe(name, a))),
     );
@@ -92,7 +94,15 @@ export class Engine {
   }
   pollSession(id: string): Promise<boolean> {
     if (this.stopped || this.waiting) return Promise.resolve(false);
-    const work = this.queue.then(() => (this.stopped || this.waiting ? false : this.sessions.poll(id)));
+    const work = this.queue.then(async () => {
+      if (this.stopped || this.waiting) return false;
+      this.polling = true;
+      try {
+        return await this.sessions.poll(id);
+      } finally {
+        this.polling = false;
+      }
+    });
     this.queue = work.then(
       () => {},
       () => {},

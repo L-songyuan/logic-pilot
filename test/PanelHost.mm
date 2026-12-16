@@ -177,7 +177,7 @@ int main(int argc, char **argv) {
             require(lib != nullptr, "load local AU");
             auto entry = (AudioComponentFactoryFunction)dlsym(lib, "PilotBridgeFactory");
             require(entry, "AU factory");
-            component = AudioComponentRegister(&desc, CFSTR("Logic Pilot: Pilot Bridge"), 0x30001, entry);
+            component = AudioComponentRegister(&desc, CFSTR("Logic Pilot: Pilot Bridge"), 0x30101, entry);
         }
         require(component, "component");
         AVAudioUnit *node = remote ? remoteUnit(desc) : nil;
@@ -192,18 +192,18 @@ int main(int argc, char **argv) {
             } else {
                 auto factory = factoryFor(first);
                 require([factory interfaceVersion] == 0, "view version");
-                view = [factory uiViewForAudioUnit:first withSize:NSMakeSize(590, 378)];
+                view = [factory uiViewForAudioUnit:first withSize:NSMakeSize(590, 322)];
             }
         }
         require(view != nil, "Cocoa view");
         // A hidden parent supplies the responder chain and run loop, never a foreground window.
-        NSWindow *parent = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 590, 378)
+        NSWindow *parent = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 590, 322)
                                                        styleMask:NSWindowStyleMaskBorderless
                                                          backing:NSBackingStoreBuffered
                                                            defer:YES];
         [parent setReleasedWhenClosed:NO];
         NSViewController *container = [[NSViewController alloc] init];
-        container.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 590, 378)];
+        container.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 590, 322)];
         parent.contentViewController = container;
         if (remote)
             [container addChildViewController:controller];
@@ -260,27 +260,22 @@ int main(int argc, char **argv) {
                     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
                 require(![parent isVisible], "test host must stay hidden");
                 if (remote) {
-                    if (view.frame.size.width != 590 || view.frame.size.height != 378)
+                    if (view.frame.size.width != 590 || view.frame.size.height != 322)
                         NSLog(@"Unexpected size %@ host %@", NSStringFromRect(view.frame),
                               NSStringFromRect(parent.frame));
-                    require(view.frame.size.width == 590 && view.frame.size.height == 378,
+                    require(view.frame.size.width == 590 && view.frame.size.height == 322,
                             "Remote view size");
                 } else {
-                    require(view != nil && view.frame.size.width == 590 && view.frame.size.height == 378,
+                    require(view != nil && view.frame.size.width == 590 && view.frame.size.height == 322,
                             "native editor dimensions");
                     NSSegmentedControl *tabs = nil;
                     int sliders = 0, buttons = 0;
                     for (NSView *child in view.subviews) {
-                        if ([child isKindOfClass:NSSlider.class]) {
-                            auto *slider = (NSSlider *)child;
-                            require(slider.tag >= 0 && slider.tag < 3, "only audible parameters on display");
-                            require(slider.frame.size.width == 168, "mix slider width");
-                            sliders++;
-                        }
+                        if ([child isKindOfClass:NSSlider.class]) sliders++;
                         if ([child isKindOfClass:NSButton.class]) buttons++;
                         if ([child isKindOfClass:NSSegmentedControl.class]) tabs = (NSSegmentedControl *)child;
                     }
-                    require(sliders == 3 && tabs.segmentCount == 3 && buttons == 5, "mix sliders, tabs and actions");
+                    require(sliders == 0 && tabs.segmentCount == 3 && buttons == 5, "no sliders, collaboration tabs and actions");
                     AudioUnitParameterValue bridgeID = 0;
                     ok(AudioUnitGetParameter(first, 3, kAudioUnitScope_Global, 0, &bridgeID), "stored tag");
                     require(bridgeID == 917, "hiding the instance tag must preserve its value");

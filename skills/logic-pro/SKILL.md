@@ -13,6 +13,12 @@ description: 通过 Logic Pilot MCP 读取或操作本机 Logic Pro 工程、收
 - 保持后台。不要为了补足能力激活应用、更改权限、发送全局键鼠、绕过后台限制或自动回答提示。用户正在操作、接手或暂停时停止写入。先检查人工修改再继续。保留用户改动。
 - 播放、录音、取音、切换工程、保存和破坏性操作须符合用户明确意图。每次按最新目标和预期旧值执行。遇到 partial、uncertain、unverified 或连接中断，先查现场和记录，禁止盲目重放。
 
+## 制作任务默认开启协作
+
+- 确认具名工程后，在本次制作开始就调用 `logic_progress begin`，传 project、简短中文 title 和按实际计划确定的 total，不等用户提醒。服务会自动打开非激活式协作窗口。每到一个里程碑，用 update 上报 done、note 和必要的 trackStatus。结束用 finish。只读问答和检查不启动任务。若第一项写入已创建临时任务，可在同项目用 begin 补齐里程碑。
+- 正式工程直接使用 Logic 原生乐器、效果器和普通第三方 AU，如 Alchemy、Retro Synth、普通 Vital。用 `logic_template standard` 获取直连模板。Logic Pilot 只做指令与状态中转、进度展示和用户请求。不要为进度添加音轨、插入自研 AU，或用 Pilot Rack、Pilot MIDI、Pilot Bridge 处理音乐。旧工程保持原路由，不能擅自删除设备。需要确认协作窗口时读 status 的 window 和 autoBinding。
+- 用户关闭窗口时尊重选择，不反复弹出。暂停、接手或比较请求需先核对工程，继续前用 check 获取最新 review。新建任务不跨进程借用旧绑定。
+
 ## 少量往返完成操作
 
 1. 持久连接用 `logic_session open`。选择实时 `project`、已保存 `source` 或 `standard:true` 之一。按需加 `mixer`、`events`、`piano`。短编号如 `@t1`、`@r2` 只在本会话内有效。隐藏内容可能不可见。

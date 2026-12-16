@@ -1,186 +1,163 @@
 import AppKit
 import Foundation
 
-/// The status window has no controls and never becomes key. Its only input
-/// is a pipe from the current MCP server. No log or launch agent is installed.
-final class PilotStatusView: NSView {
-    override var isFlipped: Bool { true }
-    var info: Obj = [:] { didSet { needsDisplay = true } }
-    static let size = NSSize(width: 314, height: 160)
-    static func color(_ rgb: Int) -> NSColor {
-        NSColor(
-            srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
-            blue: CGFloat(rgb & 255) / 255, alpha: 1)
-    }
-    override func draw(_ dirtyRect: NSRect) {
-        let dark = Self.color(0x222429)
-        let edge = Self.color(0x55575b)
-        let pale = Self.color(0xe9ebef)
-        let muted = Self.color(0xb2b6bf)
-        let green = Self.color(0x77db86)
-        let blue = Self.color(0x64b7ff)
-        let amber = Self.color(0xffc763)
-        func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat, _ paint: NSColor) {
-            let p = NSBezierPath(roundedRect: NSRect(x: x, y: y, width: w, height: h), xRadius: r, yRadius: r)
-            paint.setFill()
-            p.fill()
-        }
-        func label(
-            _ s: String, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ size: CGFloat, _ paint: NSColor,
-            _ weight: NSFont.Weight = .regular, _ mono: Bool = false, right: Bool = false
-        ) {
-            let style = NSMutableParagraphStyle()
-            style.lineBreakMode = .byTruncatingTail
-            style.alignment = right ? .right : .left
-            let f =
-                mono
-                ? NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
-                : NSFont.systemFont(ofSize: size, weight: weight)
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: f, .foregroundColor: paint, .paragraphStyle: style,
-            ]
-            let name = String(s.prefix(140)).components(separatedBy: .newlines).joined(separator: " ")
-            (name as NSString).draw(in: NSRect(x: x, y: y, width: w, height: 23), withAttributes: attributes)
-        }
-        box(0, 0, 314, 160, 12, edge)
-        box(1, 1, 312, 158, 11, dark)
-        box(1, 1, 312, 29, 11, Self.color(0x37393f))
-        box(1, 17, 312, 14, 0, Self.color(0x37393f))
-        box(1, 31, 312, 1, 0, Self.color(0x101215))
-        let paused = !info.str("paused").isEmpty
-        let mode = info.str("mode") == "project"
-        let tag = paused ? "写入已暂停" : mode ? "协作保护" : "离线制作"
-        let running = info.str("running")
-        let color = paused ? amber : mode ? green : blue
-        for (i, h) in [6, 12, 16, 10, 6].enumerated() {
-            box(14 + CGFloat(i) * 4, 16 - CGFloat(h) * 0.5, 2.6, CGFloat(h), 1.2, color)
-        }
-        label("Logic Pilot", 42, 8, 135, 12, pale, .semibold)
-        label(tag, 176, 8, 122, 11, color, .medium, false, right: true)
-        let done = info.int("done")
-        let total = max(1, info.int("total"))
-        label(info.str("title"), 14, 41, 202, 15, pale, .semibold)
-        label("\(done) / \(total)", 217, 42, 81, 14, color, .medium, true, right: true)
-        box(14, 65, 284, 5, 2.5, Self.color(0x121419))
-        let fraction = min(1, max(0, CGFloat(done) / CGFloat(total)))
-        if fraction > 0 { box(14, 65, 284 * fraction, 5, 2.5, color) }
-        box(14, 82, 284, 40, 5, Self.color(0x15191d))
-        let events = info["recent"] as? [Obj] ?? []
-        let last = events.last
-        let failed = ["refused", "partial", "uncertain", "unverified"].contains(last?.str("result") ?? "")
-        let primary =
-            running.isEmpty ? (paused ? "请先核对工程变化" : info.str("note").isEmpty ? "等待下一步" : info.str("note")) : running
-        let secondary = !running.isEmpty ? info.str("note") : (last?.str("action") ?? "")
-        label(primary, 23, 86, 258, 12, pale, .medium)
-        label(secondary.isEmpty ? "等待任务更新" : secondary, 23, 103, 260, 11, failed ? amber : muted)
-        let evidence = [
-            "staged": "分轨已就绪 · 待导入", "visible": "已核对可见轨道和片段", "pending": "工程尚未核对", "offline": "已离线生成 · 未导入",
-        ]
-        label(evidence[info.str("evidence")] ?? "等待核对", 14, 132, 226, 11, muted, .medium)
-        let update = info.str("updated")
-        if let date = ISO8601DateFormatter.withFractions.date(from: update) {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "HH:mm:ss"
-            label(formatter.string(from: date), 222, 132, 76, 11, muted, .medium, true, right: true)
-        }
-    }
-}
-extension ISO8601DateFormatter {
-    fileprivate static var withFractions: ISO8601DateFormatter {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }
-}
+/// The same display used by Pilot Bridge, without installing an effect on a
+/// track. This window lives for one MCP job, never becomes key and is not an
+/// audio host. No global input hook, accessibility actions or disk mailbox.
 private final class NonKeyPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
 
 enum ProgressPanel {
-    static func shouldShow(_ data: Obj, front: Bool, hidden: Bool, sameProject: Bool) -> Bool {
-        !data.isEmpty && !data.flag("finished") && front && !hidden && sameProject
+    static func shouldShow(
+        _ data: Obj, front: Bool, hidden: Bool, sameProject: Bool,
+        codexFront: Bool = false
+    ) -> Bool {
+        !data.isEmpty && !data.flag("finished") && !hidden && sameProject
+            && (front || (codexFront && data.flag("automaticWindow") && !data.str("project").isEmpty))
     }
     static func run() {
         let app = NSApplication.shared
+        let origin = NSWorkspace.shared.frontmostApplication?.processIdentifier
         app.setActivationPolicy(.accessory)
-        let size = PilotStatusView.size
+        let view = LPPilotTaskView()
         let panel = NonKeyPanel(
-            contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
+            contentRect: NSRect(origin: .zero, size: view.frame.size),
+            styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow],
             backing: .buffered, defer: false)
-        panel.hidesOnDeactivate = false
-        panel.ignoresMouseEvents = true
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.level = .floating
+        panel.appearance = NSAppearance(named: .darkAqua)
         panel.isReleasedWhenClosed = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .transient]
-        let view = PilotStatusView(frame: NSRect(origin: .zero, size: size))
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.isMovableByWindowBackground = true
+        panel.level = .floating
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle, .transient]
         panel.contentView = view
-        var last = ProcessInfo.processInfo.systemUptime
-        var targetPID: pid_t?
         var latest = Obj()
+        var targetPID: pid_t?
+        var last = ProcessInfo.processInfo.systemUptime
+        var sequence = 0
+        var placed = false
+        var visibility: String?
+        var ending = false
+        func send(_ event: String, _ data: Obj = [:]) {
+            var msg = data
+            msg["event"] = event
+            msg["job"] = latest.str("id")
+            guard let line = try? JSONSerialization.data(withJSONObject: msg) else { return }
+            FileHandle.standardOutput.write(line + Data([10]))
+        }
         func quit() {
+            if ending { return }
+            ending = true
             panel.orderOut(nil)
             app.terminate(nil)
         }
-        func update() {
-            let running = Session.running
-            if ProcessInfo.processInfo.systemUptime - last > 3600 {
+        func report(_ reason: String, force: Bool = false) {
+            guard force || reason != visibility else { return }
+            visibility = reason
+            send(
+                "window",
+                [
+                    "visible": panel.isVisible, "reason": reason, "key": panel.isKeyWindow,
+                    "pid": getpid(), "windowNumber": panel.windowNumber,
+                    "frontUnchanged": NSWorkspace.shared.frontmostApplication?.processIdentifier == origin,
+                ])
+        }
+        func refresh(force: Bool = false) {
+            if ending || latest.isEmpty { return }
+            if latest.flag("finished") || ProcessInfo.processInfo.systemUptime - last > 3600 {
                 quit()
                 return
             }
-            if let old = targetPID, !running.contains(where: { $0.processIdentifier == old }) {
+            let apps = Session.running
+            if let old = targetPID, !apps.contains(where: { $0.processIdentifier == old }) {
                 quit()
                 return
             }
-            guard running.count == 1, let logic = running.first else {
+            guard apps.count == 1, let logic = apps.first else {
                 panel.orderOut(nil)
+                report("no_logic", force: force)
                 return
             }
             targetPID = logic.processIdentifier
-            guard logic.isActive, !logic.isHidden,
-                NSWorkspace.shared.frontmostApplication?.processIdentifier == logic.processIdentifier
-            else {
-                panel.orderOut(nil)
-                return
-            }
+            let front = NSWorkspace.shared.frontmostApplication
+            let actualFront = logic.isActive && front?.processIdentifier == logic.processIdentifier
             let project = latest.str("project")
-            var target = NSWorkspace.shared.frontmostApplication?.processIdentifier == logic.processIdentifier
-            if !project.isEmpty {
-                let s = try? Session()
-                target = s?.projectKey == project && s?.modalWindow == nil && s?.windowsAccessible == true
-            }
-            guard shouldShow(latest, front: logic.isActive, hidden: logic.isHidden, sameProject: target),
-                let screen = NSScreen.main?.visibleFrame
-            else {
+            let permit = shouldShow(
+                latest, front: actualFront, hidden: logic.isHidden, sameProject: true,
+                codexFront: front?.bundleIdentifier == "com.openai.codex")
+            guard permit else {
                 panel.orderOut(nil)
+                report("background", force: force)
                 return
             }
-            panel.setFrameOrigin(NSPoint(x: screen.maxX - size.width - 20, y: screen.minY + 22))
-            if !panel.isVisible && logic.isActive { panel.orderFrontRegardless() }
+            var document = "Logic Pro"
+            if !project.isEmpty {
+                guard let current = try? Session(), current.pid == logic.processIdentifier,
+                    current.projectKey == project,
+                    current.windowsAccessible, current.modalWindow == nil, let w = current.arrange,
+                    current.soleSurfaceProject(w)
+                else {
+                    panel.orderOut(nil)
+                    report("project_unavailable", force: force)
+                    return
+                }
+                if let file = w.file { document = file.deletingPathExtension().lastPathComponent }
+                // Honor an AU editor the user already has open in Logic.
+                if actualFront && latest.flag("bridgeBound")
+                    && current.winList.contains(where: {
+                        !$0.isTracks && $0.pluginName == "Pilot Bridge" && $0.element.bool("AXMinimized") != true
+                    })
+                {
+                    panel.orderOut(nil)
+                    report("bridge_editor", force: force)
+                    return
+                }
+            }
+            if !placed, let screen = NSScreen.main?.visibleFrame {
+                panel.setFrameOrigin(
+                    NSPoint(
+                        x: max(screen.minX + 8, screen.maxX - panel.frame.width - 20),
+                        y: max(screen.minY + 8, screen.maxY - panel.frame.height - 34)))
+                placed = true
+            }
+            panel.title = document + " · 协作"
+            if !panel.isVisible { panel.orderFrontRegardless() }
+            report("shown", force: force)
         }
-        let notification = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main
-        ) { n in
-            if (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
-                == logicBundle
-            {
-                panel.orderOut(nil)
+        view.commandHandler = { command in
+            guard !ending, panel.isVisible, (1...5).contains(command), !latest.str("id").isEmpty,
+                !latest.flag("finished")
+            else { return false }
+            sequence += 1
+            send("request", ["command": command, "sequence": sequence])
+            return true
+        }
+        let closed = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: panel, queue: .main
+        ) { _ in
+            if !ending {
+                send("dismissed")
+                DispatchQueue.main.async { quit() }
             }
         }
-        _ = Timer.scheduledTimer(withTimeInterval: 0.65, repeats: true) { _ in update() }
+        let changed = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { _ in refresh() }
+        let pulse = Timer.scheduledTimer(withTimeInterval: 0.9, repeats: true) { _ in refresh() }
         DispatchQueue.global(qos: .utility).async {
             while let line = readLine() {
-                guard line.utf8.count < 65536,
+                guard line.utf8.count < 524288,
                     let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? Obj
                 else { break }
                 DispatchQueue.main.async {
+                    let first = latest.isEmpty
                     last = ProcessInfo.processInfo.systemUptime
                     latest = obj
-                    view.info = obj
-                    update()
+                    view.presentTask(obj, interactive: true)
+                    if first || obj.flag("finished") { refresh(force: true) }
                 }
             }
             DispatchQueue.main.async { quit() }
@@ -188,6 +165,8 @@ enum ProgressPanel {
         print("ready")
         fflush(stdout)
         app.run()
-        NSWorkspace.shared.notificationCenter.removeObserver(notification)
+        pulse.invalidate()
+        NotificationCenter.default.removeObserver(closed)
+        NSWorkspace.shared.notificationCenter.removeObserver(changed)
     }
 }

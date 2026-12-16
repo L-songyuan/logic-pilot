@@ -16,11 +16,11 @@
 
 ## 协作进度
 
-- 需要展示制作进度时，在同一持久 MCP 连接中调用 `logic_progress begin`，提供标题和里程碑总数。编辑工程必须传入当前 project。用户希望查看进度时优先绑定插件。用 logic_au list 核对 progressUI、实例和 Bridge ID，带 instance、expectedTag 和 confirm=true 调用 bind。不要自动打开编辑器。独立面板仅在用户希望使用备用浮窗时用 show 和 confirm=true。用 update 更新实际完成数量及短说明。切勿伪造进度。暂停或发现用户接手时，先 check 并核对变化，只有在确认目标和最新改动后才 resume。结束时 finish。单次 CLI 调用之间不保留任务。
+- 具名工程开始制作就用 logic_progress begin，携带当前 project、title 和 total。窗口自动打开，status.window.visible 表示当前原生协作窗口可见。已有唯一匹配的 Bridge 可以同步显示数据。没有自研音频单元时，窗口仍独立工作。每阶段 update，结束 finish。单纯查询不弹窗。
 - 为分轨指定简短的中文乐器名称和音色特征。用 `logic_sync preview`、stage 将对齐音频、可选 MIDI 和 XML 整理到独立新目录。交互导入需明确授权并核对工程备份。verify 比对同名轨道、音频片段和起点。把“文件已生成”“已进入 Logic”“已保存到磁盘”分开报告。不要仅凭名称推断已加载某个音源。
 
 - 离线改编用 `logic_arrange inspect` 检查源版本、固定 BPM 和片段 ID，preview 后在新目录 commit。Parts.mid 按音符和宏曲线重建。用 `logic_automation inspect/compare` 比较文件的音量、声像关键帧。不得声称已改写 Logic 自动化。
-- `logic_curve` 仅在已识别且支持 curveAPI 的 Pilot Bridge 上使用。先 read，再按用户意图用准确原值、Bridge ID 和 revision 预览并应用。临时曲线可用空数组预览并清除，不能当作持久轨道自动化。后台不自动播放验证。旋钮微调仅限明确的 PN、IN 层且两行显示与控件对应。映射过渡 targetRamp 要求已学习的独立目标和发声授权。发出后先核对，不自动重试。
+- 正式工程使用 logic_score 的原生 automation 和 patchAutomation。logic_curve 只供明确要求维护旧工程时检查已有 Bridge 的临时曲线。
 
 ## 跨会话工作
 
@@ -49,7 +49,7 @@
 - 在同一连接使用 `logic_session`。open 返回的 resource 可由支持订阅的客户端订阅，收到变化通知后读资源或 delta。没有通知能力的客户端在下一批改动前主动 delta。piano 只读暴露的界面项目，精确数值使用事件列表或已保存源。独奏可能掩盖其他轨道的静音读数。
 - live 批次使用不带 logic_ 前缀的工具名。tracks 的音量、声像、静音、独奏会合并；轨道开关须附 expectedName、expectedEnabled。mixer 的 bypass、level 需要打开时设置 mixer 且有唯一可见的槽位。plugins、synth、batch、edit 使用预览参数。notes 选 previewSync 或 previewPatch，events 选 previewInsert 或 previewDelete。结构和事件修改放在最后，不能夹带未确认的写入。
 - `logic_notes previewPatch` 直接指定 patches 中的 row、event 和要改的 pitch、velocity、channel、tick、duration。Tick 相对片段起点。核对唯一选中轨和片段、可见事件列表、拍号、速度、分格、空行选区和 MIDI Out 关闭状态。只支持不会重排或碰撞的修改。applyPatch 后 restorePatches 需要重新预览。
-- 磁盘步骤使用 score 或 production，服务端填入 source 与 expectedDigest。支持 cloneTrack、newReturn、addAudio、patchAutomation、sidechain。通过 as 分配 `$name` 供同批后续步骤引用。cloneTrack 创建独立通道，可指定 copyRegions；不要复制带 Pilot 编号的实例。addAudio 用已有音频片段作格式来源，源 WAV 与工程同采样率。sidechain 需唯一触发轨 sourceTrack、专用总线 bus、目标 Compressor 的 slot、expectedPluginDigest、enabled。不得自动替换共享总线。节点补丁要求最新 laneDigest，节点目标使用 tick。
+- 磁盘步骤使用 score 或 production，服务端填入 source 与 expectedDigest。支持 cloneTrack、newReturn、addAudio、patchAutomation、sidechain。通过 as 分配 `$name` 供同批后续步骤引用。cloneTrack 创建独立通道，可指定 copyRegions；正式工程不使用 Pilot 处理器。addAudio 用已有音频片段作格式来源，源 WAV 与工程同采样率。sidechain 需唯一触发轨 sourceTrack、专用总线 bus、目标 Compressor 的 slot、expectedPluginDigest、enabled。不得自动替换共享总线。节点补丁要求最新 laneDigest，节点目标使用 tick。
 - 受保护保存和版本切换分别使用唯一的 project 步骤。save 需要已配对且新鲜的 MCU。loadVersion 需要明确 allowSwitch、已保存的当前版本及目标 path 和 expectedDigest，也可用同连接刚生成的工程回执 ref。切换后重新打开会话，复核未保存状态。不会自动保存新工程。
 - checkpoint 在新目录启用会话日志，记录待执行、结果或部分完成。resume 只核对历史，对打开的工程还要提供新 project。发生中断先复核现场，再选择恢复或在新目录建立检查点。removeTrack 要精确名字、ID 和 expectedRegions；restoreTrack、recoverRegion 需要 from 的已保存同源版本及尚存的通道或素材。
 

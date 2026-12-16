@@ -104,7 +104,10 @@ try {
   }
   await call("pause");
   const stopped = await editor("reopen", 3);
-  if (!remote) { assert.equal(stopped.progress.paused, "manual"); await editor("paused",3); }
+  if (!remote) {
+    assert.equal(stopped.progress.paused, "manual");
+    await editor("paused", 3);
+  }
   await editor("recreate", 3);
   await call("update", { done: 4, note: "重新加载视图后核对状态" });
   const fresh = await editor("read", 4);
@@ -119,7 +122,7 @@ try {
   assert.deepEqual(end.parameters, main.parameters);
   console.log(
     remote ? "AUHostingService" : "Isolated AU",
-    "Cocoa editor, 3 mix sliders, audio integrity, progress after reopen and recreation, ID guard, lease and release passed.",
+    "Cocoa editor, no mix controls, audio integrity, progress after reopen and recreation, ID guard, lease and release passed.",
   );
 } finally {
   if (host.exitCode === null && !host.stdin.destroyed) host.stdin.end("exit\n");

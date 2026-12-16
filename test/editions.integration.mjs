@@ -17,6 +17,9 @@ const run = async (tool, args) => {
 try {
   const template = await run("template", { action: "standard" });
   const s = await run("score", { action: "inspect", source: template.source });
+  const devices = [...s.tracks, ...s.returns, s.output].flatMap((t) => t.plugins.map((p) => p.name));
+  assert(!devices.some((name) => /^Pilot (Bridge|Rack|MIDI)$/.test(name)));
+  assert(devices.includes("Retro Synth") && devices.includes("Vital"));
   const audio = s.tracks.find((t) => t.kind === "audio"),
     first = s.tracks.find((t) => t.plugins.some((p) => p.name === "Alchemy"));
   const r = s.regions.find((r) => r.kind === "audio"),
@@ -61,9 +64,7 @@ try {
     },
   ];
   for (const track of s.tracks) {
-    const synth = track.plugins.find(
-      (p) => p.slot === 1 && ["Vital", "Pilot Rack", "Retro Synth"].includes(p.name),
-    );
+    const synth = track.plugins.find((p) => p.slot === 1 && ["Vital", "Retro Synth"].includes(p.name));
     if (!synth) continue;
     const retro = synth.name === "Retro Synth";
     const info = await run("score", {
@@ -239,7 +240,8 @@ try {
   ]);
   assert.equal(released.tracks.at(-2).sends.length, 0);
   for (const invalid of [
-    [{ op: "cloneTrack", track: audio.id, name: "重复编号" }],
+    [{ op: "cloneTrack", track: audio.id, name: audio.name }],
+    [{ op: "insert", track: audio.id, slot: 2, plugin: "Pilot Bridge", tag: 345 }],
     [{ op: "newReturn", track: s.returns[0].id, name: "已占用", bus: 1 }],
     [{ op: "mix", track: "$missing", pan: 8 }],
     [{ op: "cloneTrack", track: first.id, name: first.name }],
@@ -249,7 +251,7 @@ try {
       "refused",
     );
   console.log(
-    "Independent audio + synth channels, WAV media, return, send, automation, effects, compact events, Vital, Rack, Retro Synth and version guard passed.",
+    "Independent audio + synth channels, WAV media, return, send, automation, effects, compact events, direct Vital, Retro Synth and version guard passed.",
   );
 } finally {
   await c.close();

@@ -2,8 +2,16 @@ import { native, problem, type Outcome } from "./bridge.ts";
 import { safe, type Args } from "./catalog.ts";
 import { sha, stable } from "./local.ts";
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { TaskWindow } from "./task-window.ts";
+import {
+  SavedTrackNames,
+  activityTracks,
+  trackLabel,
+  isProject,
+  logicDisplay,
+  startsProduction,
+  type Binding,
+} from "./task-routing.ts";
 type Reader = typeof native;
 type Stamp = {
   hash: string;
@@ -134,6 +142,29 @@ const ops: Record<string, string> = {
   move: "移动",
   tempo: "速度",
   seek: "定位",
+  seekTick: "按 Tick 定位",
+  range: "调整循环范围",
+  applySequence: "批量增删音符",
+  previewSequence: "核对音符批次",
+  previewPatch: "核对音符",
+  applyPatch: "修改音符",
+  bypass: "切换旁通",
+  level: "调整发送",
+  insert: "添加音符",
+  delete: "删除",
+  previewInsert: "核对插入位置",
+  previewDelete: "核对删除目标",
+  audition: "区间试听",
+  auditionSet: "分轨试听",
+  planSet: "核对试听范围",
+  build: "生成工程版本",
+  loadVersion: "载入版本",
+  verifyVersion: "检查保存差异",
+  audit: "交付核对",
+  deliver: "交付",
+  powerOn: "开启",
+  order: "调整顺序",
+  rename: "重命名",
 };
 const timestamp = () => new Date().toISOString();
 export function stamp(s: Outcome, project: string): Stamp {
@@ -232,8 +263,29 @@ export class Progress {
   private activity: Log[] = [];
   private baseline?: Stamp;
   private finished = false;
-  private panel?: ReturnType<typeof spawn>;
-  private bridge?: { instance: string; expectedTag: number };
+  private bridge?: Binding;
+  private snapshot?: Outcome;
+  private automatic = false;
+  private dismissed = false;
+  private implicit = false;
+  private operations = 0;
+  private autoBinding?: string;
+  private lastRequest = 0;
+  private byTrack = new Map<string, string>();
+  private trackNumbers = new Map<string, number>();
+  private diskNames = new SavedTrackNames();
+  private idle?: NodeJS.Timeout;
+  private recentlyActive = new Set<string>();
+  private unresolvedTracks: string[] = [];
+  private readonly window: Pick<TaskWindow, "open" | "update" | "close" | "status" | "active">;
+  private onRequest = (id: string, command: number, sequence: number) => {
+    if (this.finished || id !== this.id) return;
+    const name = ["", "pause", "continue", "takeover", "compare", "restore"][command];
+    if (!name) return;
+    this.request = { command: name, sequence };
+    this.paused = "editor_" + name;
+    this.window.update(this.packet());
+  };
   private displayResult?: Outcome;
   private lastTime = timestamp();
   private evidence = "pending";
@@ -243,18 +295,31 @@ export class Progress {
     const commands = ["", "pause", "continue", "takeover", "compare", "restore"];
     const command = commands[Number(r.requestCommand)],
       sequence = Number(r.requestSequence);
-    if (
-      !command ||
-      !Number.isSafeInteger(sequence) ||
-      r.requestJob !== this.id ||
-      sequence <= (this.request?.sequence ?? 0)
-    )
+    if (!command || !Number.isSafeInteger(sequence) || r.requestJob !== this.id || sequence <= this.lastRequest)
       return;
+    this.lastRequest = sequence;
     this.request = { command, sequence };
     this.paused = "editor_" + command;
   }
   private describe(a: Args) {
-    for (const field of ["trackStatus", "listeningNote", "versionLabel"])
+    if (Array.isArray(a.trackStatus)) {
+      if (!a.trackStatus.length) this.byTrack.clear();
+      const visible = (this.snapshot?.tracks ?? []) as Args[];
+      this.unresolvedTracks = [];
+      const touched = new Set<string>();
+      for (const row of a.trackStatus) {
+        const matches = visible.filter((t) => t.name === row.name && (!row.track || t.track === row.track));
+        if (matches.length > 1 || (row.track && matches.length !== 1)) {
+          this.unresolvedTracks.push(String(row.name));
+          continue;
+        }
+        const name = matches.length === 1 ? trackLabel(matches[0], visible) : String(row.name);
+        touched.add(name);
+        this.annotate([name], String(row.note));
+      }
+      this.recentlyActive = touched;
+    }
+    for (const field of ["listeningNote", "versionLabel"])
       if (a[field] !== undefined) this.details[field] = a[field];
   }
   private async pollEditor() {
@@ -273,17 +338,39 @@ export class Progress {
     this.editorRequest(r);
   }
   private readonly read: Reader;
-  constructor(read: Reader = native) {
+  constructor(
+    read: Reader = native,
+    windowFactory?: (
+      request: (id: string, command: number, sequence: number) => void,
+    ) => Pick<TaskWindow, "open" | "update" | "close" | "status" | "active">,
+  ) {
     this.read = read;
+    this.window = windowFactory ? windowFactory(this.onRequest) : new TaskWindow(this.onRequest);
   }
   private async probe() {
     const s = await this.read("snapshot", { project: this.project, regions: true, mixer: false, limit: 512 });
+    this.snapshot = s;
     return stamp(s, this.project);
   }
-  private packet() {
+  private packet(limit = 512) {
+    const active = [...this.byTrack].sort(
+      ([a], [b]) => Number(this.recentlyActive.has(b)) - Number(this.recentlyActive.has(a)),
+    );
     return {
       id: this.id,
+      ...(this.byTrack.size
+        ? {
+            trackStatus: active.slice(0, limit).map(([name, note]) => {
+              const index = this.trackNumbers.get(name);
+              return index ? { name, note, index } : { name, note };
+            }),
+          }
+        : {}),
+      ...(active.length > limit ? { moreTracks: active.length - limit } : {}),
       ...this.details,
+      implicit: this.implicit,
+      operations: this.operations,
+      bridgeBound: !!this.bridge,
       editorRequest: this.request,
       project: this.project,
       title: this.title,
@@ -309,82 +396,156 @@ export class Progress {
   private async notify(release = false) {
     this.lastTime = timestamp();
     const packet = this.packet();
-    if (this.panel?.stdin?.writable) this.panel.stdin.write(JSON.stringify(packet) + "\n");
+    this.window.update(packet);
     if (this.bridge) {
-      const { project, recent, ...info } = packet;
-      // Keep the panel within the AU protocol's fixed base64 frame.
-      const view: Args = info;
-      if (Array.isArray(view.trackStatus)) {
-        let list = view.trackStatus.slice();
-        while (list.length && Buffer.byteLength(JSON.stringify({ ...view, trackStatus: list })) > 4050)
-          list.pop();
+      const { project, recent, trackStatus, ...info } = packet;
+      // Budget the whole mirror frame, including multibyte action labels.
+      // The independent task window retains every visible track.
+      const view: Args = {
+        ...info,
+        finished: release || packet.finished,
+        recent: recent.slice(-4).map((t) => ({
+          ...t,
+          action: Array.from(t.action.replace(/[\x00-\x1f]/g, " "))
+            .slice(0, 68)
+            .join(""),
+        })),
+      };
+      if (trackStatus?.length) {
+        const list = [];
+        let free = 6020 - Buffer.byteLength(JSON.stringify(view));
+        for (const row of trackStatus) {
+          free -= Buffer.byteLength(JSON.stringify(row)) + 1;
+          if (free < 0) break;
+          list.push(row);
+        }
         view.trackStatus = list;
-        view.moreTracks =
-          view.trackStatus instanceof Array ? (this.details.trackStatus as Args[]).length - list.length : 0;
+        view.moreTracks = trackStatus.length - list.length;
       }
       const wasBound = this.displayResult?.status === "verified";
       const receipt = await this.read("progress", {
         action: "update",
         ...this.bridge,
-        display: {
-          ...info,
-          finished: release || packet.finished,
-          recent: recent.slice(-4).map((t) => ({
-            ...t,
-            action: Array.from(t.action.replace(/[\x00-\x1f]/g, " "))
-              .slice(0, 68)
-              .join(""),
-          })),
-        },
+        display: view,
       });
       this.displayResult = receipt;
       if (!release && !packet.finished) {
         if (receipt.status === "verified") this.editorRequest(receipt);
         else if (wasBound) this.paused = "editor_disconnected";
       }
-      if (release || packet.finished || receipt.status !== "verified") this.bridge = undefined;
+      if (release || packet.finished || receipt.status !== "verified") {
+        this.bridge = undefined;
+        if (this.automatic && !packet.finished) this.autoBinding = "window_only";
+        this.window.update(this.packet());
+      }
     }
   }
   private close() {
-    const p = this.panel;
-    this.panel = undefined;
-    if (p?.stdin?.writable) p.stdin.end();
+    this.window.close();
   }
   shutdown() {
+    clearTimeout(this.idle);
     this.close();
     if (this.bridge) void this.notify(true).catch(() => {});
+    this.finished = true;
   }
   private async show() {
-    if (this.panel) return;
-    const cmd = fileURLToPath(new URL("../dist/logic-bridge", import.meta.url));
-    const child = spawn(cmd, ["--progress-panel"], { stdio: ["pipe", "pipe", "ignore"] });
-    child.stdin.on("error", () => {});
-    child.on("exit", () => {
-      if (this.panel === child) this.panel = undefined;
-    });
-    await new Promise<void>((resolve, reject) => {
-      const fail = () => {
-        clearTimeout(timer);
-        child.kill();
-        reject(Error("The Logic-only panel was not ready."));
-      };
-      const timer = setTimeout(fail, 4500);
-      child.once("error", fail);
-      child.stdout.once("data", (buf) => {
-        clearTimeout(timer);
-        if (buf.toString().trim() === "ready") resolve();
-        else fail();
-      });
-    });
-    this.panel = child;
+    await this.window.open(this.packet(), !!this.project);
+  }
+  private async present() {
+    if (!this.automatic || !this.snapshot || !isProject(this.snapshot, this.project)) return;
+    // The collaboration view has no signal path. A confirmed legacy Bridge
+    // only mirrors the same messages and returns review requests.
+    try {
+      const units = await this.read("au", { action: "list" });
+      this.bridge = logicDisplay(this.snapshot, units, this.project);
+      if (this.bridge) {
+        await this.notify();
+        this.autoBinding = this.bridge ? "mirrored" : String(this.displayResult?.code ?? "unavailable");
+      } else this.autoBinding = "window_only";
+    } catch {
+      this.bridge = undefined;
+      this.autoBinding = "window_only";
+    }
+    if (this.dismissed) return;
+    try {
+      await this.show();
+    } catch {
+      this.autoBinding = "window_failed";
+    }
+  }
+  private trackNames(a: Args): string[] {
+    return this.snapshot ? activityTracks(a, this.snapshot) : [];
+  }
+  // A verified rename or insertion invalidates every track token. Carry
+  // notes only when the receipt and the complete new layout agree.
+  private refreshLayout(before: Args[], names: string[], op: string, a: Args, result: Outcome) {
+    const after = (this.snapshot?.tracks ?? []) as Args[];
+    if (before.length === after.length && before.every((t, i) => t.name === after[i].name)) return;
+    const target = (op === "tracks" && a.action === "rename" ? result.track : undefined) as Args | undefined;
+    const created = (op === "edit" ? result.result : undefined) as Args | undefined;
+    const renamed = before.findIndex(
+      (t, i) =>
+        t.track === a.track &&
+        t.name === result.previous &&
+        target?.track &&
+        after[i]?.track === target.track &&
+        target.name === after[i].name,
+    );
+    const added = after.findIndex(
+      (t) => t.index === created?.newTrackIndex && t.name === created?.newTrackName,
+    );
+    const insertion = added >= 0 && before.length + 1 === after.length;
+    const destination = (i: number) => (insertion && i >= added ? i + 1 : i);
+    const matched =
+      (insertion || (renamed >= 0 && before.length === after.length)) &&
+      before.every((row, i) => i === renamed || row.name === after[destination(i)].name);
+    const previous = new Map(this.byTrack);
+    for (const label of this.trackNumbers.keys()) this.byTrack.delete(label);
+    names.length = 0;
+    if (matched) {
+      for (const [i, row] of before.entries()) {
+        const note = previous.get(trackLabel(row, before));
+        const label = trackLabel(after[destination(i)], after);
+        if (note && !note.endsWith(" · 处理中")) this.annotate([label], note);
+      }
+      names.push(trackLabel(after[insertion ? added : renamed], after));
+    }
+    this.recentlyActive = new Set(names);
+    this.resetVisibleTracks();
+  }
+  private resetVisibleTracks() {
+    this.unresolvedTracks = [];
+    this.trackNumbers.clear();
+    if (this.project && this.snapshot?.project === this.project) {
+      const visible = (this.snapshot.tracks ?? []) as Args[];
+      for (const row of visible.slice(0, 512)) {
+        const label = trackLabel(row, visible);
+        if (!label) continue;
+        if (Number.isSafeInteger(row.index)) this.trackNumbers.set(label, Number(row.index));
+        if (!this.byTrack.has(label)) this.annotate([label], "尚无操作");
+      }
+    }
+  }
+  private annotate(names: string[], note: string) {
+    for (const value of names) {
+      const name = Array.from(value).slice(0, 48).join("");
+      this.byTrack.delete(name);
+      this.byTrack.set(name, Array.from(note).slice(0, 64).join(""));
+    }
+    while (this.byTrack.size > 512) this.byTrack.delete(this.byTrack.keys().next().value!);
   }
   private status(): Outcome {
     return {
       status: "observed",
       attached: !!this.id && !this.finished,
       project: this.project || undefined,
-      ...(this.id ? this.packet() : {}),
-      panelRequested: !!this.panel,
+      ...(this.id ? this.packet(64) : {}),
+      panelRequested: this.window.active,
+      window: this.window.status,
+      automatic: this.automatic,
+      autoBinding: this.autoBinding,
+      unresolvedTrackNames: this.unresolvedTracks.length ? [...new Set(this.unresolvedTracks)] : undefined,
       bridge: this.bridge,
       displayResult: this.displayResult,
       scope:
@@ -423,9 +584,21 @@ export class Progress {
       return result;
     }
     if (action === "begin") {
-      if (this.id && !this.finished)
+      if (this.id && !this.finished) {
+        if (this.implicit && a.project === this.project && !this.paused) {
+          this.implicit = false;
+          this.title = String(a.title).trim();
+          this.note = String(a.note ?? "");
+          this.total = Number(a.total);
+          this.done = 0;
+          this.describe(a);
+          await this.notify();
+          return { ...this.status(), status: "verified" };
+        }
         return problem("job_active", "Finish the existing job before beginning another.");
+      }
       this.project = String(a.project ?? "");
+      this.snapshot = undefined;
       const probe = this.project ? await this.probe() : undefined;
       if (probe?.reason === "project_unavailable" || probe?.reason === "incomplete_snapshot") {
         this.project = "";
@@ -435,6 +608,17 @@ export class Progress {
         );
       }
       this.id = randomUUID();
+      this.dismissed = false;
+      this.automatic = !!this.project && a.display !== "manual" && process.env.LOGIC_PILOT_AUTO_PANEL !== "0";
+      this.autoBinding = undefined;
+      this.implicit = a._implicit === true;
+      clearTimeout(this.idle);
+      this.diskNames.clear();
+      this.recentlyActive.clear();
+      this.byTrack.clear();
+      this.resetVisibleTracks();
+      this.lastRequest = 0;
+      this.operations = 0;
       this.request = undefined;
       this.details = {};
       this.describe(a);
@@ -448,11 +632,13 @@ export class Progress {
       this.evidence = "pending";
       this.paused = probe?.reason ?? "";
       this.baseline = probe;
-      await this.notify();
+      await this.present();
+      if (!this.automatic) await this.notify();
       return {
         ...this.status(),
         status: "verified",
-        evidence: "Job attached to this connection. Showing the panel is a separate choice.",
+        evidence:
+          "Task attached. Check window.visible for the collaboration window and displayResult for optional Bridge delivery.",
       };
     }
     if (!this.id || this.finished)
@@ -474,12 +660,16 @@ export class Progress {
         );
       this.baseline = current;
       this.paused = "";
+      this.request = undefined;
     } else if (action === "bind") {
+      if (this.bridge?.instance === a.instance && this.bridge?.expectedTag === a.expectedTag && a.confirm)
+        return { ...this.status(), status: "verified" };
       if (this.bridge) return problem("already_bound", "Unbind the previous Bridge first.");
       if (!a.confirm || typeof a.instance !== "string" || typeof a.expectedTag !== "number")
         return problem("display_identity", "Confirm the current Pilot Bridge ID and instance.");
       this.request = undefined;
       this.displayResult = undefined;
+      this.lastRequest = 0;
       this.bridge = { instance: a.instance, expectedTag: a.expectedTag };
       await this.notify();
       if ((this.displayResult as Outcome | undefined)?.status !== "verified")
@@ -508,11 +698,14 @@ export class Progress {
         return problem("confirmation_required", "Showing a Logic-only overlay requires confirmation.");
       try {
         await this.show();
+        this.dismissed = false;
       } catch (e) {
         return problem("panel_failed", String(e));
       }
-    } else if (action === "hide") this.close();
-    else if (action === "finish") {
+    } else if (action === "hide") {
+      this.dismissed = true;
+      this.close();
+    } else if (action === "finish") {
       this.finished = true;
       this.note = String(a.note ?? this.note);
       this.close();
@@ -521,7 +714,27 @@ export class Progress {
     return { ...this.status(), status: "verified" };
   }
   async around(op: string, a: Args, execute: (guard: boolean) => Promise<Outcome>): Promise<Outcome> {
+    if ((!this.id || this.finished) && startsProduction(op, a) && process.env.LOGIC_PILOT_AUTO_PANEL !== "0") {
+      const started = await this.control({
+        action: "begin",
+        project: a.project,
+        title: "工程协作",
+        total: 1,
+        _implicit: true,
+      });
+      if (started.status !== "verified") return started;
+    }
     if (!this.id || this.finished) return execute(false);
+    if (
+      this.project &&
+      ((op === "rack" && ["apply", "restore"].includes(String(a.action))) ||
+        (["au", "midi_fx"].includes(op) && a.action === "set") ||
+        (op === "curve" && a.action === "apply"))
+    )
+      return problem(
+        "display_only",
+        "Use a direct instrument, effect or native automation. Pilot components only relay task progress in production.",
+      );
     const action = String(a.action ?? "call"),
       isLive = liveCommand(op, action);
     if (
@@ -567,6 +780,13 @@ export class Progress {
     const detail = op === "edit" && typeof a.operation === "string" ? ops[a.operation] : undefined;
     const title =
       labels[op] + (action === "call" ? "" : " · " + (ops[action] ?? "处理")) + (detail ? " · " + detail : "");
+    const names = this.trackNames(a);
+    clearTimeout(this.idle);
+    if (isLive && names.length) {
+      this.recentlyActive = new Set(names);
+      this.annotate(names, title + " · 处理中");
+    }
+    if (this.implicit && isLive) this.done = 0;
     this.running = title;
     this.runningSince = timestamp();
     await this.notify();
@@ -575,7 +795,13 @@ export class Progress {
       if (stateful && this.paused)
         return problem("job_paused", "The editor or job requested a pause.", { request: this.request });
       outcome = await execute(isLive);
-      if (op === "score" && outcome.status === "verified")
+      const saved = this.diskNames.collect(op, outcome);
+      if (saved.length) {
+        this.recentlyActive = new Set(saved);
+        this.annotate(saved, "已写入副本 · 待载入");
+        names.push(...saved);
+      }
+      if ((op === "score" || op === "production") && outcome.status === "verified")
         this.evidence = action === "verify" ? "visible" : "package";
       if (op === "hear" && outcome.sourceVerified === true) {
         this.evidence = "captured";
@@ -590,21 +816,76 @@ export class Progress {
           this.evidence = outcome.matched === true ? "visible" : "pending";
       } else if (["midi", "vital", "mix"].includes(op) && outcome.status === "verified")
         this.evidence = "offline";
+      if (
+        isLive &&
+        op === "project" &&
+        a.action === "loadVersion" &&
+        outcome.status === "verified" &&
+        typeof outcome.project === "string" &&
+        this.automatic &&
+        outcome.project !== this.project
+      ) {
+        if (this.bridge) await this.notify(true);
+        if (this.window.status?.reason === "dismissed") this.dismissed = true;
+        this.close();
+        this.project = outcome.project;
+        this.displayResult = undefined;
+        this.lastRequest = 0;
+        this.byTrack.clear();
+        this.recentlyActive.clear();
+        this.baseline = await this.probe();
+        this.resetVisibleTracks();
+        if (!this.baseline.ready) this.paused = this.baseline.reason ?? "readback_needed";
+        await this.present();
+      }
       if (isLive) {
+        const before = (this.snapshot?.tracks ?? []) as Args[];
         const next = await this.probe();
-        if (outcome.status === "verified" && next.ready) this.baseline = next;
-        else this.paused = next.reason ?? "readback_needed";
+        if (outcome.status === "verified" && next.ready) {
+          this.baseline = next;
+          this.refreshLayout(before, names, op, a, outcome);
+        } else this.paused = next.reason ?? "readback_needed";
       }
       return outcome;
     } finally {
       if (isLive && outcome.status !== "verified" && !this.paused) this.paused = "readback_needed";
       const suffix =
         op === "workspace" && typeof outcome.steps === "number" ? " · " + outcome.steps + " 项" : "";
-      this.activity.push({ at: timestamp(), action: title + suffix, result: outcome.status });
+      const label =
+        title +
+        (names.length === 1 ? " · " + names[0] : names.length > 1 ? " · " + names.length + " 轨" : "") +
+        suffix;
+      this.activity.push({ at: timestamp(), action: label, result: outcome.status });
+      if (isLive) {
+        this.operations++;
+        if (this.implicit) {
+          this.done = outcome.status === "verified" ? 1 : 0;
+          this.note = label;
+        }
+        if (outcome.status === "verified" && op === "project" && action === "save") this.evidence = "saved";
+        else if (outcome.status === "verified" && op !== "hear") this.evidence = "visible";
+        this.annotate(
+          names,
+          title +
+            (outcome.status === "verified"
+              ? " · 已核对"
+              : outcome.status === "refused"
+                ? " · 未执行"
+                : " · 待复查"),
+        );
+      }
       this.activity = this.activity.slice(-10);
       this.running = "";
       this.runningSince = "";
       await this.notify();
+      if (this.implicit && !this.paused && !this.finished) {
+        const current = this.id;
+        this.idle = setTimeout(() => {
+          if (this.implicit && this.id === current && !this.paused && !this.finished && !this.running)
+            void this.control({ action: "finish", note: "本次操作结束" }).catch(() => {});
+        }, 90000);
+        this.idle.unref();
+      }
     }
   }
 }
