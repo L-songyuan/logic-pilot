@@ -5,6 +5,7 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <AudioToolbox/AUCocoaUIView.h>
 #include <dlfcn.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -120,6 +121,48 @@ static NSViewController *requestController(AVAudioUnit *node) {
     require(controller != nil, "hosted view controller");
     return controller;
 }
+// Measure both the dark capsule and the dot + visible text in the native render.
+// Pixel coordinates here use the bitmap's upper-left origin.
+static void checkStatus(NSView *view, int scale, const char *state) {
+    const NSInteger width = view.bounds.size.width * scale, height = view.bounds.size.height * scale;
+    NSBitmapImageRep *image = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+                                                                     pixelsWide:width
+                                                                     pixelsHigh:height
+                                                                  bitsPerSample:8
+                                                                samplesPerPixel:4
+                                                                       hasAlpha:YES
+                                                                       isPlanar:NO
+                                                                 colorSpaceName:NSDeviceRGBColorSpace
+                                                                    bytesPerRow:0
+                                                                   bitsPerPixel:0];
+    image.size = view.bounds.size;
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:image];
+    struct Bounds {
+        int left = 9999, right = -1, top = 9999, bottom = -1;
+        void add(int x, int y) {
+            left = std::min(x, left);
+            right = std::max(x, right);
+            top = std::min(y, top);
+            bottom = std::max(y, bottom);
+        }
+    } bg, ink;
+    for (int y = 6 * scale; y < 40 * scale; ++y) {
+        for (int x = 476 * scale; x < 578 * scale; ++x) {
+            NSColor *c = [[image colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+            if (c.alphaComponent < .99) continue;
+            if (c.greenComponent < .176) bg.add(x, y);
+            if (std::max({c.redComponent, c.greenComponent, c.blueComponent}) > .49) ink.add(x, y);
+        }
+    }
+    const double dx = (ink.left + ink.right - bg.left - bg.right) * .5;
+    const double dy = (ink.top + ink.bottom - bg.top - bg.bottom) * .5;
+    fprintf(stderr, "Badge %s %dx: center error (%+.1f, %+.1f) px\n", state, scale, dx, dy);
+    require(bg.right - bg.left > 70 * scale && ink.right - ink.left > 35 * scale &&
+            ink.bottom - ink.top > 6 * scale && ink.left > bg.left && ink.right < bg.right,
+            "status badge content and padding");
+    require(std::abs(dx) <= 1 && std::abs(dy) <= 1, "status badge centered within one pixel");
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyProhibited];
@@ -134,7 +177,7 @@ int main(int argc, char **argv) {
             require(lib != nullptr, "load local AU");
             auto entry = (AudioComponentFactoryFunction)dlsym(lib, "PilotBridgeFactory");
             require(entry, "AU factory");
-            component = AudioComponentRegister(&desc, CFSTR("Logic Pilot: Pilot Bridge"), 0x20700, entry);
+            component = AudioComponentRegister(&desc, CFSTR("Logic Pilot: Pilot Bridge"), 0x30001, entry);
         }
         require(component, "component");
         AVAudioUnit *node = remote ? remoteUnit(desc) : nil;
@@ -149,18 +192,18 @@ int main(int argc, char **argv) {
             } else {
                 auto factory = factoryFor(first);
                 require([factory interfaceVersion] == 0, "view version");
-                view = [factory uiViewForAudioUnit:first withSize:NSMakeSize(590, 392)];
+                view = [factory uiViewForAudioUnit:first withSize:NSMakeSize(590, 378)];
             }
         }
         require(view != nil, "Cocoa view");
         // A hidden parent supplies the responder chain and run loop, never a foreground window.
-        NSWindow *parent = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 590, 392)
+        NSWindow *parent = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 590, 378)
                                                        styleMask:NSWindowStyleMaskBorderless
                                                          backing:NSBackingStoreBuffered
                                                            defer:YES];
         [parent setReleasedWhenClosed:NO];
         NSViewController *container = [[NSViewController alloc] init];
-        container.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 590, 392)];
+        container.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 590, 378)];
         parent.contentViewController = container;
         if (remote)
             [container addChildViewController:controller];
@@ -217,44 +260,58 @@ int main(int argc, char **argv) {
                     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
                 require(![parent isVisible], "test host must stay hidden");
                 if (remote) {
-                    if (view.frame.size.width != 590 || view.frame.size.height != 392)
+                    if (view.frame.size.width != 590 || view.frame.size.height != 378)
                         NSLog(@"Unexpected size %@ host %@", NSStringFromRect(view.frame),
                               NSStringFromRect(parent.frame));
-                    require(view.frame.size.width == 590 && view.frame.size.height == 392,
+                    require(view.frame.size.width == 590 && view.frame.size.height == 378,
                             "Remote view size");
                 } else {
-                    require(view != nil && view.subviews.count == 10 && view.frame.size.width == 590,
-                            "native controls");
+                    require(view != nil && view.frame.size.width == 590 && view.frame.size.height == 378,
+                            "native editor dimensions");
                     NSSegmentedControl *tabs = nil;
-                    int sliders = 0;
+                    int sliders = 0, buttons = 0;
                     for (NSView *child in view.subviews) {
-                        if ([child isKindOfClass:NSSlider.class])
+                        if ([child isKindOfClass:NSSlider.class]) {
+                            auto *slider = (NSSlider *)child;
+                            require(slider.tag >= 0 && slider.tag < 3, "only audible parameters on display");
+                            require(slider.frame.size.width == 168, "mix slider width");
                             sliders++;
-                        if ([child isKindOfClass:NSSegmentedControl.class])
-                            tabs = (NSSegmentedControl *)child;
+                        }
+                        if ([child isKindOfClass:NSButton.class]) buttons++;
+                        if ([child isKindOfClass:NSSegmentedControl.class]) tabs = (NSSegmentedControl *)child;
                     }
-                    require(sliders == 4 && tabs.segmentCount == 3, "four sliders and activity page");
-                    const bool tracks = !strncmp(line,"tracks",6);
-                    if (!strncmp(line,"user",4)) {
-                        int tag=atoi(line+4);
-                        bool hit=false;
-                        for(NSView *child in view.subviews) {
-                            if([child isKindOfClass:NSButton.class]&&((NSButton*)child).tag==tag) {
-                                NSButton *button=(NSButton*)child;
-                                require(button.enabled,"enabled editor request");
-                                [button sendAction:button.action to:button.target];hit=true;
+                    require(sliders == 3 && tabs.segmentCount == 3 && buttons == 5, "mix sliders, tabs and actions");
+                    AudioUnitParameterValue bridgeID = 0;
+                    ok(AudioUnitGetParameter(first, 3, kAudioUnitScope_Global, 0, &bridgeID), "stored tag");
+                    require(bridgeID == 917, "hiding the instance tag must preserve its value");
+                    const bool request = !strncmp(line, "user", 4);
+                    if (request) {
+                        const int tag = atoi(line + 4);
+                        bool hit = false;
+                        for (NSView *child in view.subviews) {
+                            if ([child isKindOfClass:NSButton.class] && ((NSButton *)child).tag == tag) {
+                                NSButton *button = (NSButton *)child;
+                                require(button.enabled, "enabled editor request");
+                                [button sendAction:button.action to:button.target];
+                                hit = true;
                             }
                         }
-                        require(hit,"found editor request button");
+                        require(hit, "found editor request button");
                     }
-                    const bool activity = !strncmp(line, "history", 7);
-                    if (!strncmp(line, "draw", 4) || activity || tracks) {
+                    const bool activity = !strncmp(line, "history", 7), tracks = !strncmp(line, "tracks", 6);
+                    const char *state = tracks ? "tracks" : activity ? "activity" : request ? "request" :
+                        !strncmp(line, "idle", 4) ? "idle" : !strncmp(line, "done", 4) ? "done" :
+                        !strncmp(line, "paused", 6) ? "paused" : !strncmp(line, "draw", 4) ? "connected" : nullptr;
+                    if (state) {
                         tabs.selectedSegment = tracks ? 2 : activity ? 1 : 0;
                         [tabs sendAction:tabs.action to:tabs.target];
+                        checkStatus(view, 1, state);
+                        checkStatus(view, 2, state);
                         NSBitmapImageRep *bmp = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
                         [view cacheDisplayInRect:view.bounds toBitmapImageRep:bmp];
                         NSData *png = [bmp representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-                        NSString *name = tracks ? @".build/editor-tracks.png" : activity ? @".build/editor-activity.png" : @".build/editor.png";
+                        NSString *name = !strcmp(state, "connected") ? @".build/editor.png" :
+                            [NSString stringWithFormat:@".build/editor-%s.png", state];
                         require([png writeToFile:name atomically:YES], "offscreen image");
                     }
                 }

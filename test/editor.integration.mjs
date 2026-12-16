@@ -32,6 +32,7 @@ try {
   const main = live.find((x) => x.parameters.tag === 917);
   assert.ok(main.progressUI && main.activityUI);
   assert.ok(remote ? main.pid !== host.pid : main.pid === host.pid);
+  if (!remote) await next("idle");
   const call = (action, rest = {}) => first.call("progress", { action, ...rest });
   await call("begin", { title: "工程同步 · 校验版本", total: 5, note: "准备核对" });
   await call("update", { done: 1, note: "核对工程与轨道身份" });
@@ -103,13 +104,13 @@ try {
   }
   await call("pause");
   const stopped = await editor("reopen", 3);
-  if (!remote) assert.equal(stopped.progress.paused, "manual");
+  if (!remote) { assert.equal(stopped.progress.paused, "manual"); await editor("paused",3); }
   await editor("recreate", 3);
   await call("update", { done: 4, note: "重新加载视图后核对状态" });
   const fresh = await editor("read", 4);
   if (!remote) assert.equal(fresh.progress.done, 4);
   await call("finish", { note: "本轮检查结束" });
-  const received = await editor("read", 5);
+  const received = await editor("done", 5);
   if (!remote) assert.equal(received.progress.finished, true);
   const nextBind = await second.call("progress", { action: "bind", ...bind });
   assert.equal(nextBind.status, "verified");
@@ -118,7 +119,7 @@ try {
   assert.deepEqual(end.parameters, main.parameters);
   console.log(
     remote ? "AUHostingService" : "Isolated AU",
-    "Cocoa editor, 4 sliders, audio integrity, progress after reopen and recreation, ID guard, lease and release passed.",
+    "Cocoa editor, 3 mix sliders, audio integrity, progress after reopen and recreation, ID guard, lease and release passed.",
   );
 } finally {
   if (host.exitCode === null && !host.stdin.destroyed) host.stdin.end("exit\n");

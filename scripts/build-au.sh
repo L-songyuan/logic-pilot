@@ -59,7 +59,7 @@ for unit in PilotBridge PilotMIDI PilotRack; do
     mkdir -p "$ui/Contents/MacOS"
     cp audio-unit/PilotEditor.plist "$ui/Contents/Info.plist"
     xcrun clang++ -std=c++23 -fobjc-arc -fblocks -Wall -Wextra -Werror -mmacosx-version-min=14.0 -O2 \
-      audio-unit/PilotEditor.mm -framework AppKit -framework AudioToolbox -bundle -o "$ui/Contents/MacOS/PilotEditor"
+      audio-unit/PilotEditor.mm -framework AppKit -framework CoreText -framework AudioToolbox -bundle -o "$ui/Contents/MacOS/PilotEditor"
     codesign --force -s - --timestamp=none "$ui"
     codesign --verify --strict "$ui"
   fi

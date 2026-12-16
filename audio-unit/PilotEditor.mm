@@ -1,4 +1,5 @@
 #import <Cocoa/Cocoa.h>
+#import <CoreText/CoreText.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <AudioToolbox/AUCocoaUIView.h>
 #import "PilotDisplay.hpp"
@@ -41,7 +42,40 @@ int number(NSDictionary *d, NSString *key) {
     return [v isKindOfClass:[NSNumber class]] ? [v intValue] : 0;
 }
 constexpr unsigned fg = 0xf1f2f4, sub = 0xafb4bc, blue = 0x65b9ff, green = 0x81da71, amber = 0xffc061;
-const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
+// AU parameter 3 remains the persistent instance tag, outside the mixing controls.
+constexpr int mixCount = 3;
+constexpr float low[] = {-60, -100, 0}, high[] = {6, 100, 200};
+constexpr CGFloat margin = 19, panelWidth = 590, panelHeight = 378;
+constexpr CGFloat gap = 24, column = (panelWidth - 2 * margin - 2 * gap) / mixCount;
+constexpr CGFloat columnX(int i) { return margin + (column + gap) * i; }
+
+// Center the dot and the visible glyphs as one group. Font ascent and
+// advance width alone leave noticeably different margins for CJK labels.
+void statusBadge(NSString *title, NSRect frame, unsigned fill, unsigned ink) {
+    NSDictionary *style = @{
+        NSFontAttributeName : [NSFont systemFontOfSize:11 weight:NSFontWeightMedium],
+        NSForegroundColorAttributeName : tone(ink)
+    };
+    NSAttributedString *text = [[NSAttributedString alloc] initWithString:title attributes:style];
+    CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)text);
+    const CGRect bounds = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds);
+    const CGFloat dot = 6, space = 6;
+    const CGFloat left = NSMidX(frame) - (dot + space + CGRectGetWidth(bounds)) / 2;
+    box(frame, NSHeight(frame) / 2, fill);
+    box(NSMakeRect(left, NSMidY(frame) - dot / 2, dot, dot), dot / 2, ink);
+    CGContextRef cg = NSGraphicsContext.currentContext.CGContext;
+    CGContextSaveGState(cg);
+    const CGAffineTransform saved = CGContextGetTextMatrix(cg);
+    CGContextTranslateCTM(cg, left + dot + space - CGRectGetMinX(bounds),
+                          NSMidY(frame) + CGRectGetMidY(bounds));
+    CGContextScaleCTM(cg, 1, -1);
+    CGContextSetTextMatrix(cg, CGAffineTransformIdentity);
+    CGContextSetTextPosition(cg, 0, 0);
+    CTLineDraw(line, cg);
+    CGContextSetTextMatrix(cg, saved);
+    CGContextRestoreGState(cg);
+    CFRelease(line);
+}
 } // namespace
 
 @interface LPPilotChannelView : NSView
@@ -51,7 +85,7 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
 
 @implementation LPPilotChannelView {
     AudioUnit _unit;
-    NSSlider *_controls[4];
+    NSSlider *_controls[mixCount];
     NSSegmentedControl *_tabs;
     NSTimer *_clock;
     NSButton *_actions[5];
@@ -67,7 +101,7 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     float _effective[3];
 }
 - (instancetype)initWithUnit:(AudioUnit)unit {
-    if (!(self = [super initWithFrame:NSMakeRect(0, 0, 590, 392)]))
+    if (!(self = [super initWithFrame:NSMakeRect(0, 0, panelWidth, panelHeight)]))
         return nil;
     _unit = unit;
     _task = @{};
@@ -77,7 +111,7 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
                                               trackingMode:NSSegmentSwitchTrackingSelectOne
                                                     target:self
                                                     action:@selector(togglePage:)];
-    _tabs.frame = NSMakeRect(174, 11, 169, 24);
+    _tabs.frame = NSMakeRect(211, 11, 168, 24);
     _tabs.segmentStyle = NSSegmentStyleRounded;
     _tabs.controlSize = NSControlSizeSmall;
     _tabs.selectedSegment = 0;
@@ -88,7 +122,7 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
         NSButton *b = [NSButton buttonWithTitle:commands[i] target:self action:@selector(request:)];
         b.tag = i + 1;
         b.bezelStyle = NSBezelStyleRounded;
-        b.frame = NSMakeRect(19 + 112*i, 339, 104, 30);
+        b.frame = NSMakeRect(margin + 112 * i, 339, 104, 30);
         b.controlSize = NSControlSizeRegular;
         b.toolTip = @"向当前任务发送请求。继续或恢复需要核对工程。";
         b.accessibilityLabel = commands[i];
@@ -96,19 +130,19 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
         [self addSubview:b];
         _actions[i] = b;
     }
-    NSArray *keys = @[ @"Trim", @"Balance", @"Stereo Width", @"Bridge ID" ];
-    for (int i = 0; i < 4; i++) {
+    NSArray *keys = @[ @"增益", @"平衡", @"立体声宽度" ];
+    for (int i = 0; i < mixCount; i++) {
         NSSlider *control = [NSSlider sliderWithValue:i == 2 ? 100 : 0
                                              minValue:low[i]
                                              maxValue:high[i]
                                                target:self
                                                action:@selector(adjust:)];
-        control.frame = NSMakeRect(19 + 143 * i, 299, 124, 20);
+        control.frame = NSMakeRect(columnX(i), 299, column, 20);
         control.tag = i;
         control.controlSize = NSControlSizeSmall;
         control.continuous = YES;
         control.accessibilityLabel = keys[i];
-        control.trackFillColor = tone(i == 3 ? sub : blue);
+        control.trackFillColor = tone(blue);
         _controls[i] = control;
         [self addSubview:control];
     }
@@ -136,11 +170,9 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
 }
 - (void)adjust:(NSSlider *)sender {
     int i = int(sender.tag);
-    if (!_unit || i < 0 || i >= 4)
+    if (!_unit || i < 0 || i >= mixCount)
         return;
     float value = sender.floatValue;
-    if (i == 3)
-        value = std::round(value);
     AudioUnitParameter p{_unit, UInt32(i), kAudioUnitScope_Global, 0};
     if (AudioUnitSetParameter(_unit, i, kAudioUnitScope_Global, 0, value, 0) == noErr) {
         AUParameterListenerNotify(nullptr, nullptr, &p);
@@ -153,8 +185,9 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     pilot::UserRequest msg{1, _revision, uint32_t(sender.tag), _requestSequence};
     OSStatus result = AudioUnitSetProperty(_unit, pilot::requestProperty, kAudioUnitScope_Global, 0,
                                            &msg, sizeof(msg));
-    _notice = result == noErr ? [NSString stringWithFormat:@"已请求%@，等待任务核对", sender.title] : @"请求未送达，请检查任务连接";
-    _noticeUntil = NSDate.timeIntervalSinceReferenceDate + 4;
+    NSArray *ack = @[ @"已请求暂停", @"已请求继续", @"已请求接手", @"已请求比较", @"已请求恢复" ];
+    _notice = result == noErr ? ack[sender.tag - 1] : @"发送失败";
+    _noticeUntil = NSDate.timeIntervalSinceReferenceDate + 2;
     [self refresh];
 }
 - (void)refresh {
@@ -172,7 +205,12 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
                                                                                 length:n]
                                                          options:0];
         id parsed = body.length ? [NSJSONSerialization JSONObjectWithData:body options:0 error:nil] : nil;
-        _task = [parsed isKindOfClass:[NSDictionary class]] ? parsed : @{};
+        NSDictionary *next = [parsed isKindOfClass:[NSDictionary class]] ? parsed : @{};
+        if (![text(_task, @"id") isEqualToString:text(next, @"id")]) {
+            _noticeUntil = 0;
+            _firstTrack = 0;
+        }
+        _task = next;
     }
     pilot::UserRequest request{};
     UInt32 size=sizeof(request);
@@ -190,7 +228,7 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
         _effective[i] = frame.effective[i];
     _levels[0] = _live ? std::max(frame.left, _levels[0] * .74f) : 0;
     _levels[1] = _live ? std::max(frame.right, _levels[1] * .74f) : 0;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < mixCount; i++) {
         AudioUnitParameterValue v = 0;
         bool valid =
             AudioUnitGetParameter(_unit, i, kAudioUnitScope_Global, 0, &v) == noErr && std::isfinite(v);
@@ -279,8 +317,8 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     box(NSMakeRect(0, 0, 590, 46), 0, 0x35373d);
     box(NSMakeRect(0, 45, 590, 1), 0, 0x111318);
     const bool has = text(_task, @"id").length;
-    const bool paused = text(_task, @"paused").length;
     const bool done = number(_task, @"finished");
+    const bool paused = !done && text(_task, @"paused").length;
     const bool working = text(_task, @"running").length;
     const unsigned accent = paused ? amber : done ? green : blue;
     const int total = std::clamp(number(_task, @"total"), 1, 999),
@@ -290,29 +328,23 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
         box(NSMakeRect(21 + 5 * i, 23 - h[i] / 2., 3, h[i]), 1.5, green);
     }
     label(@"Pilot Bridge", NSMakeRect(58, 12, 182, 26), 17, fg, NSFontWeightSemibold);
-    if (!_audition) label([NSString stringWithFormat:@"ID   %03d", int(std::round(_controls[3].floatValue))],
-          NSMakeRect(358, 15, 62, 19), 12, sub, NSFontWeightMedium, false, true);
     if (_audition) {
-        box(NSMakeRect(362, 11, 111, 24), 12, 0x492d2d);
-        box(NSMakeRect(373, 20, 6, 6), 3, 0xff8880);
-        label([NSString stringWithFormat:@"试听取样  %u%%", _audition - 1], NSMakeRect(385, 15, 88, 19), 11,
-              0xffb4af, NSFontWeightMedium, false, true);
+        NSString *capture = [NSString stringWithFormat:@"取样 %u%%", _audition - 1];
+        statusBadge(capture, NSMakeRect(389, 11, 82, 24), 0x492d2d, 0xffb4af);
     }
     NSString *status = !has      ? @"等待连接"
                        : paused  ? @"写入暂停"
                        : done    ? @"任务结束"
                        : working ? @"处理中"
                                  : @"已连接";
-    box(NSMakeRect(483, 11, 88, 24), 12, 0x22252a);
-    box(NSMakeRect(493, 20, 6, 6), 3, has ? accent : sub);
-    label(status, NSMakeRect(505, 15, 61, 19), 11, has ? accent : sub, NSFontWeightMedium);
+    const BOOL feedback = has && !done && _noticeUntil > NSDate.timeIntervalSinceReferenceDate;
+    const CGFloat badgeWidth = feedback ? 92 : 80;
+    statusBadge(feedback ? _notice : status,
+                NSMakeRect(panelWidth - margin - badgeWidth, 11, badgeWidth, 24),
+                0x22252a, feedback && [_notice isEqualToString:@"发送失败"] ? amber : has ? accent : sub);
     box(NSMakeRect(18, 62, 554, 108), 7, 0x121519);
     box(NSMakeRect(19, 63, 552, 106), 6, 0x191e24);
     box(NSMakeRect(18,331,554,1),0,0x111318);
-    NSString *hint = !has ? @"在 Codex 中绑定这个 Bridge ID 以接收任务" :
-      done ? @"本次任务已结束" : @"在下一步操作前响应，恢复前需核对工程";
-    if (_noticeUntil>NSDate.timeIntervalSinceReferenceDate) hint=_notice;
-    label(hint,NSMakeRect(20,369,549,16),11,sub);
     if (_tabs.selectedSegment == 2) {
         [self drawTracks];
     } else if (_tabs.selectedSegment == 1) {
@@ -327,7 +359,7 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
             box(NSMakeRect(35, 107, 518. * count / total, 7), 3, accent);
         NSString *msg = working ? text(_task, @"running") : text(_task, @"note");
         if (!has)
-            msg = @"在 Logic Pilot 中选择此实例，连接进度显示。";
+            msg = @"等待 Codex 任务";
         else if (paused)
             msg = @"已暂停写入，请先核对工程状态。";
         else if (!msg.length)
@@ -341,7 +373,7 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
             @"offline" : @"离线制作 · 未导入工程",
             @"pending" : @"等待核对工程"
         };
-        NSString *state = has ? (states[text(_task, @"evidence")] ?: @"") : @"未绑定任务";
+        NSString *state = has ? (states[text(_task, @"evidence")] ?: @"") : @"";
         if (text(_task,@"listeningNote").length) state=text(_task,@"listeningNote");
         if (text(_task,@"versionLabel").length) state=[NSString stringWithFormat:@"%@  ·  %@", text(_task,@"versionLabel"),state];
         label(state, NSMakeRect(35, 144, 390, 17), 11, sub);
@@ -360,10 +392,7 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
         }
     }
     label(@"输出电平", NSMakeRect(21, 186, 86, 19), 12, fg, NSFontWeightMedium);
-    label(_bypassed     ? @"旁通"
-          : _automating ? @"自动化中"
-          : _live       ? @"渲染中"
-                        : @"无新音频块",
+    label(_bypassed ? @"旁通" : _automating ? @"自动化中" : _live ? @"实时" : @"待机",
           NSMakeRect(21, 207, 89, 16), 11, sub);
     for (int i = 0; i < 2; ++i) {
         int y = 184 + i * 21;
@@ -382,21 +411,20 @@ const float low[] = {-60, -100, 0, 0}, high[] = {6, 100, 200, 999};
     }
     box(NSMakeRect(18, 237, 554, 1), 0, 0x101114);
     box(NSMakeRect(18, 238, 554, 1), 0, 0x3a3d42);
-    NSArray *titles = @[ @"增益", @"平衡", @"立体声宽度", @"Bridge ID" ];
-    for (int i = 0; i < 4; i++) {
-        int x = 21 + i * 143;
-        label(titles[i], NSMakeRect(x, 252, 126, 21), 12, sub, NSFontWeightMedium);
-        const bool follows = i < 3 && (_mask & (1U << i));
-        float v = follows ? _effective[i] : _controls[i].floatValue;
+    for (int i = 0; i < mixCount; ++i) {
+        const CGFloat x = columnX(i);
+        label(_controls[i].accessibilityLabel, NSMakeRect(x + 2, 252, column - 12, 21), 12, sub,
+              NSFontWeightMedium);
+        const bool follows = _mask & (1U << i);
+        const float v = follows ? _effective[i] : _controls[i].floatValue;
         if (follows)
-            box(NSMakeRect(x + 110, 256, 7, 7), 3.5, amber);
-        NSString *s = i == 0   ? [NSString stringWithFormat:@"%+.1f dB", v]
-                      : i == 3 ? [NSString stringWithFormat:@"%03d", int(std::round(v))]
-                               : [NSString stringWithFormat:@"%.0f %%", v];
-        label(s, NSMakeRect(x, 273, 126, 21), 15, follows ? amber : (i == 3 ? fg : blue),
+            box(NSMakeRect(x + column - 9, 256, 7, 7), 3.5, amber);
+        NSString *s = i == 0 ? [NSString stringWithFormat:@"%+.1f dB", v]
+                             : [NSString stringWithFormat:@"%.0f %%", v];
+        label(s, NSMakeRect(x + 2, 273, column, 21), 15, follows ? amber : blue,
               NSFontWeightMedium, false, true);
-        if (i < 3)
-            box(NSMakeRect(x + 130, 255, 1, 63), 0, 0x404148);
+        if (i + 1 < mixCount)
+            box(NSMakeRect(x + column + gap / 2, 255, 1, 63), 0, 0x404148);
     }
 }
 @end
