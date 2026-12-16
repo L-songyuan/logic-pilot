@@ -216,7 +216,7 @@ final class LogicOutputTap {
         }
         rate = Int(fmt.mSampleRate)
         let frames = (rate * durationMs + 500) / 1000
-        guard (400...12000).contains(durationMs), frames <= 1_152_000 else {
+        guard (400...60000).contains(durationMs), frames <= 5_760_000 else {
             throw Problem("hear_length", "Shorten the project excerpt.")
         }
         let spec: [String: Any] = [

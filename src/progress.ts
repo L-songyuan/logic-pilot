@@ -185,8 +185,8 @@ export function stamp(s: Outcome, project: string): Stamp {
 }
 export function liveCommand(op: string, action: string) {
   if ((op === "transport" && action === "stop") || (op === "live_midi" && action === "release")) return false;
-  if (op === "hear" && action !== "audition") return false;
-  if (op === "notes" && action === "applySync") return true;
+  if (op === "hear" && !["audition", "auditionSet"].includes(action)) return false;
+  if (op === "notes" && (action === "applySync" || action === "applyPatch")) return true;
   if (op === "workspace") return action === "apply" || action === "restore";
   if (op === "sync") return action === "import";
   if (

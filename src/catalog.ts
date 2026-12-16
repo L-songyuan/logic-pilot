@@ -91,8 +91,8 @@ add(
 );
 add(
   "snapshot",
-  "Read transport, tracks, selected clips, arrangement and already-visible mixer in one pass. Does not open panels. Use the dedicated lists for a complete paginated inspection.",
-  { project, regions: bool, mixer: bool, limit: int(1, 100) },
+  "Read transport, track and region headers, optional visible mixer and optional piano=true Piano Roll labels and selection. Does not open panels. Use the dedicated lists for a complete paginated inspection.",
+  { project, regions: bool, mixer: bool, piano: bool, limit: int(1, 512) },
   [],
   [],
   ["*"],
@@ -308,7 +308,7 @@ add(
 );
 add(
   "events",
-  "Open an Event List for a fresh MIDI region, inspect live rows, or edit one note by exact row and event reference. Pitch and velocity use MIDI units. Duration fields use Logic display components. Refresh after every change. Editing temporarily disables MIDI preview. previewInsert/insert at current absoluteTick with optional note and division, or previewDelete/delete an exact row+event. Require sole selected MIDI region, track, regionName, stopped background project, visible Event List, MIDI Out off, no selected rows. Repeat plan and confirm. audition explicitly sets the Event List MIDI Out switch using track, region, regionName, window, expectedEnabled, enabled and confirm. Restore its initial state after a note sync.",
+  "Open an Event List for a fresh MIDI region, inspect live rows, or edit one note by exact row and event reference. Pitch and velocity use MIDI units. Duration fields use Logic display components. Refresh after every change. Editing temporarily disables MIDI preview. previewInsert/insert at current absoluteTick with optional note and division, or previewDelete/delete an exact row+event. Require sole selected MIDI region, track, regionName, stopped background project, visible Event List, MIDI Out off, no selected rows. Repeat plan and confirm. For 1–12 preflighted inserts/deletions in the same selected region use previewSequence/applySequence with relative noteRows [tick,pitch,duration,velocity,channel?], remove [{row,event}] and division. Recheck playheadRestored. audition explicitly sets the Event List MIDI Out switch using track, region, regionName, window, expectedEnabled, enabled and confirm. Restore its initial state after a note sync.",
   {
     ...common,
     region: str(64),
@@ -320,6 +320,8 @@ add(
     plan: str(80),
     absoluteTick: int(0, 380000000),
     event: str(64),
+    noteRows: array(array(int(0, 380000000), 5, 4), 12),
+    remove: array(obj({ row: int(1, 192), event: str(64) }, ["row", "event"]), 12),
     track: str(64),
     regionName: str(256),
     expectedEnabled: bool,
@@ -332,12 +334,24 @@ add(
     ...page,
   },
   [],
-  ["open", "list", "set", "audition", "close", "previewInsert", "insert", "previewDelete", "delete"],
-  ["list", "previewInsert", "previewDelete"],
+  [
+    "open",
+    "list",
+    "set",
+    "audition",
+    "close",
+    "previewInsert",
+    "insert",
+    "previewDelete",
+    "delete",
+    "previewSequence",
+    "applySequence",
+  ],
+  ["list", "previewInsert", "previewDelete", "previewSequence"],
 );
 add(
   "notes",
-  "Capture, compare, or rebuild the displayed Event List as MIDI. Requires its exact regionName and window. Supply a constant meter like 4/4, Logic display division (16 for /16), originBar and bpm. For compare supply file path and SMF trackIndex. Rebuild writes a new file, then compares every note. For an already exposed Event List, previewSync compares a base path and revised targetPath for the same trackIndex and applies at most 12 pitch/velocity field changes via applySync. Require the exact region and track, MIDI Out off, no selected event rows, plan and confirm. Optional allowTiming changes only start or duration on ordered, non-overlapping single lines with fixed pitch and channel. keepManual preserves conflicting notes.",
+  "Use previewPatch/applyPatch with patches [{row,event,pitch?,velocity?,channel?,tick?,duration?}] for exact note-only edits with no row crossing. Repreview restorePatches to revert. Capture, compare, or rebuild the displayed Event List as MIDI. Requires its exact regionName and window. Supply a constant meter like 4/4, Logic display division (16 for /16), originBar and bpm. For compare supply file path and SMF trackIndex. Rebuild writes a new file, then compares every note. For an already exposed Event List, previewSync compares a base path and revised targetPath for the same trackIndex and applies at most 12 pitch/velocity field changes via applySync. Require the exact region and track, MIDI Out off, no selected event rows, plan and confirm. Optional allowTiming changes only start or duration on ordered, non-overlapping single lines with fixed pitch and channel. keepManual preserves conflicting notes.",
   {
     ...common,
     regionName: str(256),
@@ -356,11 +370,27 @@ add(
     trackIndex: int(1, 512),
     noteOnly: bool,
     allowTiming: bool,
+    patches: array(
+      obj(
+        {
+          row: int(1, 192),
+          event: str(64),
+          pitch: int(0, 127),
+          velocity: int(1, 127),
+          channel: int(1, 16),
+          tick: int(0, 380000000),
+          duration: int(1, 380000000),
+        },
+        ["row", "event"],
+      ),
+      48,
+      1,
+    ),
     ...page,
   },
   ["project", "window", "regionName", "originBar", "division", "meter", "bpm"],
-  ["capture", "compare", "rebuild", "previewSync", "applySync"],
-  ["capture", "compare", "previewSync"],
+  ["capture", "compare", "rebuild", "previewSync", "applySync", "previewPatch", "applyPatch"],
+  ["capture", "compare", "previewSync", "previewPatch"],
 );
 add(
   "mixer",
@@ -1378,7 +1408,7 @@ add(
 );
 add(
   "hear",
-  "Hear actual current Logic output, never a preview file. On macOS 14.2+, status requires project and durationMs. For targeted output require one already soloed soloTrack and expectedName. Include a bar and optional beat only to plan a separate stopped-project audition. Reuse plan, expectedPID, confirm, allowCapture and allowSystemPrompt (macOS may request audio access). prepare checks private callbacks while stopped without copying PCM. listen takes only existing playback. audition also requires bar and allowSound and temporarily controls playback with per-process mute and playhead restoration. Both require includeAudio. Captures the entire Logic stereo output, including routed audio. Do not automatically repeat. Single use status plan on this connection. Optional retain=true on both calls keeps the excerpt for analysis or blind listening for 5 minutes. forget deletes the retained buffer.",
+  "Actual Logic process output only. Use status(project,durationMs) then audition at bar or listen to existing playback. A stopped audition restores the playhead. Durations over 12s need retain=true; fetch consecutive WAV parts with readTake(receipt,firstFrame). Retention is 5 minutes, forget clears one. For 1–6 approved stopped excerpts use planSet(clips), then auditionSet with its single-use plan and allowSolo if temporarily switching solos. Use exact PID, confirm, allowCapture, allowSystemPrompt (macOS may prompt), allowSound for playback and includeAudio. Solo may include sends and returns. Never repeat automatically.",
   {
     project,
     retain: bool,
@@ -1388,7 +1418,24 @@ add(
     reviewDirty: bool,
     soloTrack: str(80),
     expectedName: str(180),
-    durationMs: int(400, 12000),
+    durationMs: int(400, 60000),
+    firstFrame: int(0, 5759999),
+    allowSolo: bool,
+    clips: array(
+      obj(
+        {
+          bar: int(1, 9999),
+          beat: int(1, 64),
+          absoluteTick: int(0, 380000000),
+          durationMs: int(400, 12000),
+          soloTrack: str(80),
+          expectedName: str(180),
+        },
+        ["bar", "durationMs"],
+      ),
+      6,
+      1,
+    ),
     bar: int(1, 9999),
     expectedPID: int(1, 2147483647),
     plan: str(80),
@@ -1399,8 +1446,8 @@ add(
     includeAudio: bool,
   },
   ["project"],
-  ["status", "prepare", "listen", "audition", "forget"],
-  ["status"],
+  ["status", "prepare", "listen", "audition", "forget", "planSet", "auditionSet", "readTake"],
+  ["status", "planSet"],
 );
 add(
   "ear",
@@ -1453,11 +1500,22 @@ add(
 );
 add(
   "listen",
-  "Audition 1–3 authorized local audio excerpts (path), or up to two explicitly retained Logic takes (receipt per clip and project at top level, same start, duration and rate). Cross-version comparisons require allowVersions=true plus a project per clip and the current project at top level. Each with optional label and start in seconds. preview matches loudness by default for comparisons, meters the delivered WAVs and returns a plan. Use includeAudio=true only to send audio to the client. blind shuffles 2–3 same-rate matched WAVs, reveal takes that connection's ticket, listener, preference and timed impressions. Never invent listening evidence. export uses preview plan, confirm and a fresh directory for a self-contained offline comparison and WAV files. No autoplay.",
+  "For labeled mixed preview use one path with origin=reference_file or offline_render plus one retained receipt and project. See sources. Audition 1–3 authorized local audio excerpts (path), or up to two explicitly retained Logic takes (receipt per clip and project at top level, same start, duration and rate). Cross-version comparisons require allowVersions=true plus a project per clip and the current project at top level. Each with optional label and start in seconds. preview matches loudness by default for comparisons, meters the delivered WAVs and returns a plan. Use includeAudio=true only to send audio to the client. blind shuffles 2–3 same-rate matched WAVs, reveal takes that connection's ticket, listener, preference and timed impressions. Never invent listening evidence. export uses preview plan, confirm and a fresh directory for a self-contained offline comparison and WAV files. No autoplay.",
   {
     project,
     allowVersions: bool,
-    clips: array(obj({ path: file, project, receipt: str(64), label: str(80), start: num(0, 86400) }), 3, 1),
+    clips: array(
+      obj({
+        path: file,
+        project,
+        receipt: str(64),
+        origin: choice("reference_file", "offline_render"),
+        label: str(80),
+        start: num(0, 86400),
+      }),
+      3,
+      1,
+    ),
     title: str(80),
     seconds: num(0.4, 12),
     matchLoudness: bool,
@@ -1622,6 +1680,16 @@ const editSpec = obj(
     destination: str(32),
     op: choice(
       "shareChannel",
+      "cloneTrack",
+      "newReturn",
+      "removeSend",
+      "removeTrack",
+      "restoreTrack",
+      "recoverRegion",
+      "summingStack",
+      "unstack",
+      "sidechain",
+      "patchAutomation",
       "removeLane",
       "bypass",
       "merge",
@@ -1629,6 +1697,7 @@ const editSpec = obj(
       "send",
       "pilotMidi",
       "audioFile",
+      "addAudio",
       "trimAudio",
       "insert",
       "replacePlugin",
@@ -1658,7 +1727,19 @@ const editSpec = obj(
       "restoreLane",
       "restoreMix",
     ),
-    track: str(32, "Exact target track UUID. For create, move or duplicate, destination track."),
+    track: str(
+      32,
+      "Exact target UUID. For cloneTrack/newReturn choose an independent donor. Use a prior $name for new tracks.",
+    ),
+    as: str(28),
+    copyRegions: bool,
+    copyAutomation: bool,
+    blank: bool,
+    bus: int(1, 254),
+    preFader: bool,
+    sourceTrack: str(32),
+    expectedRegions: int(0, 10000),
+    members: array(str(32), 32, 2),
     region: str(48, "Current region ID, or MIDI seed for create."),
     other: str(48),
     name: str(96),
@@ -1671,6 +1752,11 @@ const editSpec = obj(
     midiPath: file,
     trackIndex: int(1, 4096),
     events: array(obj(eventProperties, ["type", "tick", "channel"]), 8192),
+    noteRows: {
+      ...array(array(int(0, 380000000), 5, 4), 8192),
+      description:
+        "MIDI rows [tick,pitch,duration,velocity,channel?] at 960 PPQ, default channel 1. Use instead of events or midiPath.",
+    },
     patches: array(obj({ key: str(40), remove: bool, set: obj(eventProperties) }, ["key"]), 1024, 1),
     grid: int(1, 15360),
     strength: num(0, 1),
@@ -1692,22 +1778,45 @@ const editSpec = obj(
     snapshot: str(100),
     recipe: obj(recipeFields, ["name", "wave", "style", "controls", "changes", "notes", "tailMs"]),
     moves: array(
-      obj({ index: int(0, 8191), field: str(160), expected: num(-1e10, 1e10), value: num(-1e10, 1e10) }, [
-        "expected",
-        "value",
-      ]),
+      obj(
+        {
+          index: int(0, 8191),
+          field: str(160),
+          unit: choice("raw", "Hz", "ms", "percent"),
+          expected: num(-1e10, 1e10),
+          value: num(-1e10, 1e10),
+        },
+        ["expected", "value"],
+      ),
       96,
       1,
     ),
     points: array(obj({ tick: scoreTick, value: num(-144, 63) }, ["tick", "value"]), 4096),
+    laneDigest: str(64),
+    nodes: array(
+      obj(
+        {
+          tick: scoreTick,
+          value: num(-144, 63),
+          expected: num(-144, 63),
+          toTick: scoreTick,
+          remove: bool,
+          insert: bool,
+        },
+        ["tick"],
+      ),
+      1024,
+      1,
+    ),
   },
   ["op"],
 );
 add(
   "score",
-  "Inspect and revise a saved .logicx in a new folder, with native MIDI, automation, maps and track order. 960 PPQ from 0. Region event ticks are source-relative. Use inspect digest as expectedDigest. Preview then commit with identical inputs, plan and confirm. No in-place edits or automatic opening. Verify the sole matching open project, optionally one unique visible Event List region with division. from is a saved restore/compare version.",
+  "Inspect and revise a saved .logicx in a new folder. 960 PPQ. Region ticks are source-relative. Supply source and inspect digest as expectedDigest. Use preview with reply=brief then commit with only plan and confirm on this connection. Full previews require identical inputs. verifyVersion compares saved values to Version.json. Read event rows with reply=brief. Use logic_session detail for ref. No opening or in-place edits. Verify against the sole open project. from selects a saved restore/compare version.",
   {
     source: file,
+    reply: choice("brief", "full"),
     from: file,
     directory: file,
     name: str(96),
@@ -1738,14 +1847,26 @@ add(
     ),
     markers: array(obj({ tick: scoreTick, name: str(128) }, ["tick", "name"]), 1024),
   },
-  ["source"],
-  ["inspect", "events", "parameters", "automation", "compare", "preview", "commit", "exportMidi", "verify"],
-  ["inspect", "events", "parameters", "automation", "compare", "preview", "verify"],
+  [],
+  [
+    "inspect",
+    "events",
+    "parameters",
+    "automation",
+    "compare",
+    "preview",
+    "commit",
+    "exportMidi",
+    "verify",
+    "verifyVersion",
+  ],
+  ["inspect", "events", "parameters", "automation", "compare", "preview", "verify", "verifyVersion"],
 );
 add(
   "production",
-  "Plan from a brief, channels and optional authorized reference file. source is a saved .logicx, defaults to the local standard template. Render no music implicitly. Supply native edits or midiPath/mixSource mappings and digest for preview/build. Use feedback with a retained targeted receipt for a gain trial. resume checks a recorded candidate. audit checks dependencies, routing, automation, optionally an open project and a retained actual output receipt. previewDelivery/deliver copy to a new folder and report unresolved checks. No automatic playback, import or publish.",
+  "Plan from a brief, channels and optional authorized reference file. source is a saved .logicx, defaults to the local standard template. Render no music implicitly. Supply native edits or midiPath/mixSource mappings and digest for preview/build. With reply=brief on preview, use only plan and confirm for build. Use feedback with a retained targeted receipt for a gain trial. resume checks a recorded candidate. audit checks dependencies, routing, automation, optionally an open project and a retained actual output receipt. previewDelivery/deliver copy to a new folder and report unresolved checks. No automatic playback, import or publish.",
   {
+    reply: choice("brief", "full"),
     ...Object.fromEntries(
       Object.entries(descriptors.find((t) => t.name === "logic_score")!.inputSchema.properties as Input).filter(
         ([k]) =>
@@ -1785,6 +1906,33 @@ add(
   ["plan", "preview", "build", "resume", "audit", "feedback", "previewDelivery", "deliver"],
   ["plan", "preview", "resume", "audit", "feedback", "previewDelivery"],
 );
+add(
+  "session",
+  "Efficient per-connection access. Open exactly one project (live), source (.logicx) or standard=true (template). Read several steps with {tool,args}, tool without logic_ prefix. Use @t1/@r1 style IDs within the session. delta returns changes since revision. page filters cached objects by section, query or within short ID. Preview with session, revision and steps, then commit with only session, plan and confirm. Use one disk score/production step with edits. For live steps use track switches, transport settings, visible mixer controls or batch/plugins/synth/notes/events/edit preview parameters. A single project step supports save or authorized loadVersion by verified ref or path and expectedDigest. Read detail by ref and optional path array. Checkpoint into a new directory for resume. Never repeats a write.",
+  {
+    project,
+    source: file,
+    standard: bool,
+    session: str(48),
+    revision: str(64),
+    plan: str(64),
+    confirm,
+    directory: file,
+    ref: str(64),
+    path: array(str(128), 12),
+    section: choice("tracks", "regions", "mixer", "events", "piano"),
+    query,
+    within: str(32),
+    ...page,
+    events: bool,
+    mixer: bool,
+    piano: bool,
+    steps: array(obj({ tool: str(32), args: { type: "object" } }, ["tool", "args"]), 32, 1),
+  },
+  [],
+  ["open", "read", "page", "delta", "preview", "commit", "detail", "checkpoint", "resume", "close"],
+  ["open", "read", "page", "delta", "preview", "detail", "resume", "close"],
+);
 const ajv = new Ajv({ strict: true, allErrors: true, ownProperties: true });
 const validators = new Map<string, ReturnType<Ajv["compile"]>>();
 export function validate(name: string, a: Args): string | undefined {
@@ -1801,6 +1949,39 @@ export function validate(name: string, a: Args): string | undefined {
       " " +
       JSON.stringify(fn.errors?.[0]?.params ?? {})
     );
+  if (name === "logic_score" && !a.source && !(a.action === "commit" && String(a.plan).startsWith("q_")))
+    return "Supply source or a brief preview plan.";
+  if (name === "logic_events" && ["previewSequence", "applySequence"].includes(String(a.action))) {
+    const count = ((a.noteRows as unknown[])?.length ?? 0) + ((a.remove as unknown[])?.length ?? 0);
+    if (
+      !a.project ||
+      !a.window ||
+      !a.track ||
+      !a.region ||
+      !a.regionName ||
+      !a.division ||
+      count < 1 ||
+      count > 12 ||
+      Object.keys(a).some(
+        (k) =>
+          ![
+            "action",
+            "project",
+            "window",
+            "track",
+            "region",
+            "regionName",
+            "division",
+            "noteRows",
+            "remove",
+            "plan",
+            "confirm",
+          ].includes(k),
+      )
+    )
+      return "Choose one selected 4/4 region, exact window and grid and 1–12 note insertions or removals.";
+    if (a.action === "applySequence" && (!a.plan || !a.confirm)) return "Confirm the exact sequence preview.";
+  }
   if (
     name === "logic_events" &&
     ["audition", "previewInsert", "previewDelete", "insert", "delete"].includes(String(a.action))
@@ -1819,6 +2000,11 @@ export function validate(name: string, a: Args): string | undefined {
         : !a.event || !a.row || a.note || a.absoluteTick !== undefined
     )
       return "Use current absoluteTick to insert or an exact event and row to remove.";
+  }
+  if (name === "logic_notes" && ["previewPatch", "applyPatch"].includes(String(a.action))) {
+    if (!a.track || !a.region || !a.patches || a.path || a.output || a.targetPath)
+      return "Patch exact event rows of a selected MIDI region.";
+    if (a.action === "applyPatch" && (!a.plan || !a.confirm)) return "Confirm the exact list preview.";
   }
   if (name === "logic_notes" && ["previewSync", "applySync"].includes(String(a.action))) {
     if (!a.path || !a.targetPath || !a.trackIndex || !a.track || !a.region || a.output)
@@ -1992,6 +2178,45 @@ export function validate(name: string, a: Args): string | undefined {
     if (a.otherReceipt && !a.receipt) return "Use the retained Logic take as the primary source.";
   }
   if (name === "logic_hear") {
+    const only = (keys: string) =>
+      Object.keys(a).every((k) => ["action", "project", ...keys.split(" ")].includes(k));
+    if (!a.project) return "Provide the fresh project token.";
+    if (a.action === "readTake")
+      return only("receipt confirm includeAudio firstFrame durationMs") &&
+        a.receipt &&
+        a.confirm &&
+        a.includeAudio &&
+        Number(a.durationMs ?? 12000) <= 12000
+        ? undefined
+        : "Select a retained receipt and authorize this part (up to 12s).";
+    if (a.action === "planSet") {
+      const clips = a.clips as Args[] | undefined;
+      if (
+        !only("clips retain reviewDirty") ||
+        !clips?.length ||
+        clips.some((x) => !!x.soloTrack !== !!x.expectedName || (x.absoluteTick !== undefined && !x.beat)) ||
+        clips.reduce((n, x) => n + Number(x.durationMs), 0) > 30000
+      )
+        return "Specify up to 30 s total, unique track name and token together, and a beat for absoluteTick.";
+      return;
+    }
+    if (a.action === "auditionSet")
+      return only(
+        "plan expectedPID confirm allowCapture allowSystemPrompt allowSound allowSolo includeAudio",
+      ) &&
+        a.expectedPID &&
+        a.plan &&
+        a.confirm &&
+        a.allowSound &&
+        a.allowCapture &&
+        a.allowSystemPrompt &&
+        a.includeAudio
+        ? undefined
+        : "Confirm the preflighted excerpts, PID, capture, possible prompt and playback.";
+    if (a.firstFrame !== undefined || a.clips || a.allowSolo !== undefined)
+      return "Unexpected set or retained audio fields.";
+    if (Number(a.durationMs) > 12000 && (!a.retain || a.action === "prepare"))
+      return "Continuous excerpts over 12 seconds require retain and chunked retrieval.";
     if (a.action === "forget")
       return !a.confirm || !a.receipt || !a.project ? "Confirm the retained receipt to clear." : undefined;
     if (a.absoluteTick !== undefined && (!a.bar || !a.beat))
@@ -2065,6 +2290,8 @@ export function validate(name: string, a: Args): string | undefined {
     } else if (!Array.isArray(a.clips)) return "Provide local audio clips.";
     else if ((a.clips as Args[]).some((t) => !!t.path === !!t.receipt || (t.receipt && !a.project)))
       return "Specify either a file or an explicitly retained receipt and project per source.";
+    if ((a.clips as Args[] | undefined)?.some((t) => t.receipt && t.origin))
+      return "Only files can be labeled as references or offline renders.";
     if (
       a.action === "blind" &&
       (!a.includeAudio || a.matchLoudness === false || (a.clips as Args[]).length < 2)

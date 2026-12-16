@@ -82,6 +82,7 @@ struct EventSurface {
 extension Session {
     func eventCommand(_ args: Obj) throws -> Obj {
         let action = try args.require("action")
+        if ["previewSequence", "applySequence"].contains(action) { return try eventSequence(args) }
         if ["previewInsert", "insert", "previewDelete", "delete"].contains(action) { return try eventMutation(args) }
         if action == "open" {
             let w = try allowProjectWrite(args, stopRequired: true)

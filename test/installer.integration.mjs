@@ -67,6 +67,8 @@ try {
     assert.ok(inventory.find((t) => t.name === name));
   assert.ok(inventory.find((t) => t.name === "logic_sync"));
   assert.ok(existsSync(join(skill, "SKILL.md")));
+  for (const name of ["devices", "projects", "listening"])
+    assert.ok(existsSync(join(skill, "references", name + ".md")));
   const previous = setup("install");
   assert.ok(existsSync(join(previous.backup, "previous/server/logic-pilot")));
   assert.ok(existsSync(join(previous.backup, "previous/skill/SKILL.md")));

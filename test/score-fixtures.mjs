@@ -33,6 +33,7 @@ export function fixture() {
     p.writeUInt32LE(size, nameSize + 78);
     p.writeUInt32LE(88, 18 + nameSize + 204);
     p.writeInt16LE(-1, 18 + nameSize + 212);
+    if (k === 4) p.writeUInt32LE(120, 18 + nameSize + 10);
     rec("karT", 23, k, 0, 0, 65535);
   }
   function events(k, bytes) {
@@ -76,6 +77,7 @@ export function fixture() {
   strip[85] = strip[119] = 90;
   strip[89] = 64;
   strip.subarray(-48, -32).fill(41);
+  seq(4, "Arrangement");
   const r = rec("karT", 23, 4, 58);
   r[0] = 1;
   r.writeUInt32LE(88, 8);

@@ -139,7 +139,8 @@ struct StudioReference {
         let first = try StudioPCM.excerpt(input, maximum: 180)
         let otherStart = args.number("otherStart") ?? 0
         let secondary = compact([
-            "_wave": args["_otherWave"], "_sha256": args["_otherSHA"], "path": args["otherPath"], "start": otherStart,
+            "_wave": args["_otherWave"], "_sha256": args["_otherSHA"], "_firstFrame": args["_otherFrame"],
+            "path": args["otherPath"], "start": otherStart,
             "seconds": seconds,
         ])
         let second = args.str("action") == "compare" ? try StudioPCM.excerpt(secondary, maximum: 180) : nil

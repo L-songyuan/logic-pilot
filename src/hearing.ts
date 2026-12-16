@@ -2,8 +2,23 @@ import { randomUUID } from "node:crypto";
 import type { Args } from "./catalog.ts";
 import { native, problem, type Outcome } from "./bridge.ts";
 import { insist, sha, stable } from "./local.ts";
+import { AuditionSets } from "./audition-set.ts";
 
 type SourcePlan = { stamp: number; query: string; status: Outcome };
+function pcmPart(bytes: Buffer, first: number, size: number) {
+  insist(
+    Number.isSafeInteger(first) &&
+      first >= 0 &&
+      Number.isSafeInteger(size) &&
+      size > 0 &&
+      44 + 4 * (first + size) <= bytes.length,
+    "Part outside retained audio.",
+  );
+  const wav = Buffer.concat([bytes.subarray(0, 44), bytes.subarray(44 + 4 * first, 44 + 4 * (first + size))]);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.writeUInt32LE(wav.length - 44, 40);
+  return wav;
+}
 
 // A file, an effect tap, synthetic PCM and a process excerpt must never
 // share a source label. Verify the actual bytes on the MCP side too.
@@ -67,7 +82,7 @@ export function checkOutput(s: Outcome, r: Outcome, a: Args) {
       rate >= 8000 &&
       rate <= 192000 &&
       frames === Math.round((rate * Number(a.durationMs)) / 1000) &&
-      frames <= 1152000 &&
+      frames <= (a.retain === true ? 5760000 : 1152000) &&
       Math.abs(Number(r.endDeviceFrame) - Number(r.firstDeviceFrame) - frames) < 0.51 &&
       wav.length === 44 + 4 * frames &&
       wav.toString("ascii", 0, 4) === "RIFF" &&
@@ -110,6 +125,7 @@ export function checkOutput(s: Outcome, r: Outcome, a: Args) {
 }
 
 export class Hearing {
+  private sets: AuditionSets;
   private pending = new Map<string, SourcePlan>();
   private takes = new Map<string, { bytes: Buffer; meta: Args; timer: NodeJS.Timeout; until: number }>();
   private remove(key: string) {
@@ -121,13 +137,19 @@ export class Hearing {
     return true;
   }
   private keep(receipt: string, wav: string, r: Outcome) {
-    if (this.takes.size >= 4) this.remove(this.takes.keys().next().value!);
     this.remove(receipt);
+    const bytes = Buffer.from(wav, "base64");
+    while (
+      this.takes.size >= 6 ||
+      [...this.takes.values()].reduce((n, t) => n + t.bytes.length, bytes.length) > 48 * 1024 * 1024
+    ) {
+      this.remove(this.takes.keys().next().value!);
+    }
     const timer = setTimeout(() => this.remove(receipt), 300000);
     timer.unref();
     const { project, pid, sha256, observedStart, frames, sampleRate, method, scene } = r;
     this.takes.set(receipt, {
-      bytes: Buffer.from(wav, "base64"),
+      bytes,
       until: Date.now() + 300000,
       timer,
       meta: {
@@ -143,6 +165,11 @@ export class Hearing {
         document: r.document,
         context: r.context,
         outputDevice: r.outputDevice,
+        audioProcess: r.audioProcess,
+        firstDeviceFrame: r.firstDeviceFrame,
+        endDeviceFrame: r.endDeviceFrame,
+        gainDb: r.gainDb,
+        float32PlanarSHA256: r.float32PlanarSHA256,
         sourceLevels: r.sourceLevels,
         source: r.source,
         reviewRequired: r.reviewRequired,
@@ -160,21 +187,72 @@ export class Hearing {
   proof(receipt: unknown, project: unknown): Args {
     return structuredClone(this.take(receipt, project).meta);
   }
+  clear() {
+    this.pending.clear();
+    this.sets.clear();
+    for (const key of this.takes.keys()) this.remove(key);
+  }
+  private part(a: Args): Outcome {
+    try {
+      insist(a.confirm === true && a.includeAudio === true, "Confirm the retained excerpt.");
+      const { bytes, meta, until } = this.take(a.receipt, a.project);
+      const first = Number(a.firstFrame ?? 0),
+        rate = Number(meta.sampleRate),
+        frames = Number(meta.frames);
+      const size = Math.min(Math.round((Number(a.durationMs ?? 12000) * rate) / 1000), 1152000, frames - first);
+      const wav = pcmPart(bytes, first, size);
+      return {
+        status: "verified",
+        receipt: a.receipt,
+        project: a.project,
+        source: "logic_process_output",
+        audioOrigin: "logic_process_output",
+        sourceVerified: true,
+        clientListeningConfirmed: false,
+        transportTouched: false,
+        retainedSeconds: Math.floor((until - Date.now()) / 1000),
+        firstFrame: first,
+        frames: size,
+        nextFrame: first + size < frames ? first + size : null,
+        sampleRate: rate,
+        channels: 2,
+        sha256: sha(wav),
+        fullTake: meta,
+        audioCount: 1,
+        _audio: wav.toString("base64"),
+      };
+    } catch (e) {
+      return problem("hear_receipt", String(e));
+    }
+  }
   async analyze(op: string, a: Args, signal?: AbortSignal) {
     try {
       const input = { ...a };
       const sources: Args[] = [];
-      if (a.receipt) {
-        const item = this.take(a.receipt, a.project);
-        input._wave = item.bytes.toString("base64");
-        input._sha256 = item.meta.sha256;
-        sources.push(item.meta);
-      }
-      if (a.otherReceipt) {
-        const item = this.take(a.otherReceipt, a.project);
-        input._otherWave = item.bytes.toString("base64");
-        input._otherSHA = item.meta.sha256;
-        sources.push(item.meta);
+      let remaining = 2880000;
+      for (const other of [false, true]) {
+        const id = other ? a.otherReceipt : a.receipt;
+        if (!id) continue;
+        const item = this.take(id, a.project),
+          rate = Number(item.meta.sampleRate);
+        const first = Math.round(Number((other ? a.otherStart : a.start) ?? 0) * rate);
+        const count = Math.min(
+          Number(item.meta.frames) - first,
+          Math.round(Number(a.seconds ?? (op === "reference" ? 30 : 6)) * rate),
+        );
+        remaining -= count;
+        insist(remaining >= 0, "Shorten the selected analysis windows to at most 2,880,000 combined frames.");
+        const wav = pcmPart(item.bytes, first, count),
+          digest = sha(wav);
+        input[other ? "_otherWave" : "_wave"] = wav.toString("base64");
+        input[other ? "_otherSHA" : "_sha256"] = digest;
+        input[other ? "_otherFrame" : "_firstFrame"] = first;
+        sources.push({
+          ...item.meta,
+          analysisFirstFrame: first,
+          analysisFrames: count,
+          analysisSHA256: digest,
+        });
       }
       const r = await this.driver(op, input, signal);
       return {
@@ -187,9 +265,50 @@ export class Hearing {
       return problem("hear_receipt", String(e));
     }
   }
+  private previewInput(clip: Args, project: unknown, seconds: unknown) {
+    const { meta } = this.take(clip.receipt, project);
+    const firstFrame = Math.round(Number(clip.start ?? 0) * Number(meta.sampleRate));
+    const part = this.part({
+      receipt: clip.receipt,
+      project,
+      firstFrame,
+      confirm: true,
+      includeAudio: true,
+      durationMs: Math.round(Number(seconds ?? 6) * 1000),
+    });
+    insist(part.status === "verified", "Use an excerpt within the retained Logic take.");
+    return {
+      ...clip,
+      project,
+      start: 0,
+      sourceStart: firstFrame / Number(meta.sampleRate),
+      sourceSHA256: meta.sha256,
+      _wave: part._audio,
+      _sha256: part.sha256,
+    };
+  }
   comparison(a: Args) {
     const clips = a.clips as Args[];
     if (!clips?.some((t) => t.receipt)) return a;
+    if (clips.some((t) => t.path)) {
+      insist(
+        a.action === "preview" &&
+          a.project &&
+          !a.allowVersions &&
+          clips.length === 2 &&
+          clips.filter((t) => t.receipt && !t.path && !t.origin && (!t.project || t.project === a.project))
+            .length === 1 &&
+          clips.filter(
+            (t) =>
+              t.path &&
+              !t.receipt &&
+              !t.project &&
+              ["reference_file", "offline_render"].includes(String(t.origin)),
+          ).length === 1,
+        "Mixed preview requires one explicitly labeled reference_file or offline_render and one retained Logic output. No mixed export or blind trial.",
+      );
+      return { ...a, clips: clips.map((t) => (t.path ? t : this.previewInput(t, a.project, a.seconds))) };
+    }
     insist(
       clips.every((t) => t.receipt && !t.path) && a.project && a.action !== "export",
       "Compare only project excerpts from the same session.",
@@ -222,15 +341,18 @@ export class Hearing {
       );
     return {
       ...a,
-      clips: items.map((t, i) => ({ ...clips[i], _wave: t.bytes.toString("base64"), _sha256: t.meta.sha256 })),
+      clips: items.map((t, i) => this.previewInput(clips[i], t.meta.project, a.seconds)),
     };
   }
   private readonly driver: typeof native;
   constructor(driver: typeof native = native) {
     this.driver = driver;
+    this.sets = new AuditionSets(driver, (a, s, g) => this.call(a, s, g));
   }
   async call(a: Args, signal?: AbortSignal, guard = false): Promise<Outcome> {
     const { project, bar, durationMs } = a;
+    if (a.action === "readTake") return this.part(a);
+    if (a.action === "planSet" || a.action === "auditionSet") return this.sets.call(a, signal);
     if (a.action === "forget") {
       const key = String(a.receipt);
       if (!a.confirm || this.takes.get(key)?.meta.project !== project)
@@ -290,6 +412,24 @@ export class Hearing {
     try {
       const receipt = checkOutput(known.status, r, a);
       if (a.retain === true) this.keep(receipt, String(_audio), r);
+      if (Number(durationMs) > 12000) {
+        const part = this.part({ project, receipt, confirm: true, includeAudio: true });
+        insist(part.status === "verified", "Missing first part of a long take.");
+        return {
+          ...part,
+          plan: a.plan,
+          method: r.method,
+          interaction: r.interaction,
+          observedStart: r.observedStart,
+          requestedMuteDuringTap: r.requestedMuteDuringTap,
+          playheadRestored: r.playheadRestored,
+          tickRestored: r.tickRestored,
+          reviewRequired: r.reviewRequired,
+          transportTouched: r.transportTouched,
+          scope:
+            "First part only. Use readTake at nextFrame for PCM from this same uninterrupted capture. Full levels and source proof are in fullTake.",
+        };
+      }
       return {
         ...metadata,
         plan: a.plan,

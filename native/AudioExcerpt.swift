@@ -14,7 +14,7 @@ extension StudioPCM {
                 a.require("path"), start: start, seconds: seconds, maxFrames: min(12_000_000, Int(maximum * 192000)))
         }
         guard a["path"] == nil, let wav = Data(base64Encoded: a.str("_wave")), wav.count >= 48,
-            wav.count <= 4_608_044,
+            wav.count <= 11_520_044,
             studioDigest(wav) == a.str("_sha256")
         else { throw Problem("excerpt_proof", "Use an intact retained Logic receipt only.") }
         func int(_ i: Int) -> Int {
@@ -25,7 +25,7 @@ extension StudioPCM {
         guard (8000...192000).contains(rate), int(40) == count * 4, wav.count == 44 + 4 * count else {
             throw Problem("excerpt_format", "Expected measured stereo PCM.")
         }
-        let from = Int((start * Double(rate)).rounded())
+        let from = Int((start * Double(rate)).rounded()) - a.int("_firstFrame")
         let n = min(count - from, Int((seconds * Double(rate)).rounded()))
         guard from >= 0, n > 0 else { throw Problem("excerpt_window", "Choose a window within the retained audio.") }
         var pcm = StudioPCM.blank(n, rate: rate)

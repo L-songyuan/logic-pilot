@@ -1,4 +1,6 @@
 import { production } from "./production.ts";
+import { Sessions } from "./session.ts";
+import { ShortPlans } from "./compact.ts";
 import { score } from "./score.ts";
 import { Hearing } from "./hearing.ts";
 import { EarRoom } from "./ear.ts";
@@ -11,6 +13,7 @@ import { ListeningRoom } from "./listening.ts";
 import { Progress } from "./progress.ts";
 import { sync, arrange } from "./sync.ts";
 import { syncNotes } from "./note-sync.ts";
+import { patchNotes } from "./note-patch.ts";
 import { noteCapture } from "./notes.ts";
 import { discover } from "./explore.ts";
 import { midi, readSource, vitalPhrase } from "./midi.ts";
@@ -21,6 +24,8 @@ export { native, failed, problem, type Outcome } from "./bridge.ts";
 
 export class Engine {
   readonly progress = new Progress();
+  private readonly short = new ShortPlans();
+  readonly sessions = new Sessions((op, a, signal) => this.dispatch(op, a, signal, true));
   private readonly edits = new EditReceipts();
   private readonly workspace = new Workspace(native, this.progress);
   private readonly hearing = new Hearing();
@@ -48,7 +53,15 @@ export class Engine {
         if (Date.now() - start > 12000)
           return problem("queue_expired", "Queue expired before dispatch. Refresh state.");
         if (name === "logic_progress") return this.progress.control(a);
-        return this.progress.around(name.slice(6), a, (guard) => this.execute(name, a, signal, guard));
+        if (name === "logic_session") return this.sessions.run(a, signal);
+        if (
+          (name === "logic_score" || name === "logic_production") &&
+          (a.reply || String(a.plan).startsWith("q_"))
+        ) {
+          const op = name.slice(6);
+          return this.short.run(op, a, this.sessions.details, (args) => this.dispatch(op, args, signal));
+        }
+        return this.dispatch(name.slice(6), a, signal);
       })
       .catch((e: unknown) => ({
         status: "uncertain",
@@ -58,6 +71,32 @@ export class Engine {
       }))
       .finally(() => this.waiting--);
     this.queue = work.then(() => {});
+    return work;
+  }
+  private async dispatch(op: string, a: Args, signal?: AbortSignal, session = false): Promise<Outcome> {
+    if (signal?.aborted || this.stopped) return problem("cancelled", "Cancelled before dispatch.");
+    const name = "logic_" + op;
+    const invalid = validate(name, a);
+    if (invalid) return problem("invalid_arguments", invalid);
+    if (this.readOnly && !safe(name, a)) return problem("read_only", "Read-only mode. No action dispatched.");
+    return this.progress.around(op, a, (guard) =>
+      this.execute(name, a, signal, guard || (session && !safe(name, a))),
+    );
+  }
+  shutdown() {
+    this.stopped = true;
+    this.hearing.clear();
+    this.progress.shutdown();
+    this.short.reset();
+    this.sessions.reset();
+  }
+  pollSession(id: string): Promise<boolean> {
+    if (this.stopped || this.waiting) return Promise.resolve(false);
+    const work = this.queue.then(() => (this.stopped || this.waiting ? false : this.sessions.poll(id)));
+    this.queue = work.then(
+      () => {},
+      () => {},
+    );
     return work;
   }
   private async execute(name: string, a: Args, signal?: AbortSignal, guard = false): Promise<Outcome> {
@@ -91,6 +130,8 @@ export class Engine {
       return sync(a, signal);
     }
     if (op === "find") return discover(a, signal);
+    if (op === "notes" && ["previewPatch", "applyPatch"].includes(String(a.action)))
+      return patchNotes(a, signal);
     if (op === "notes" && ["previewSync", "applySync"].includes(String(a.action))) return syncNotes(a, signal);
     if (op === "notes") return noteCapture(a, signal);
     if (op === "midi") return midi(a);

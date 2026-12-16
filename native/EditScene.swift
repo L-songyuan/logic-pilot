@@ -94,6 +94,8 @@ struct EditScene {
         guard let f,
             (f.role == "AXGroup" && matches(f.desc, ["轨道", "Tracks", "音轨", "轨道内容", "Tracks contents"]))
                 || f.same(arrange.header) || arrange.content.map({ f.isInside($0) }) == true
+                || (f.role == "AXLayoutItem"
+                    && (arrange.tracks.contains { f.same($0.row) } || clips.contains { f.same($0.e) }))
         else {
             throw Problem("edit_focus", "The Tracks area must already be the focused editing context.")
         }

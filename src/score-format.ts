@@ -99,10 +99,35 @@ export function placements(record: RecordData) {
 }
 export const serial = (r: RecordData) => r.header.readUInt16LE(14);
 export const insertIndex = (r: RecordData) => r.header.readUInt16LE(18);
+export function presetBlock(r: RecordData) {
+  const p = r.p,
+    tail = r.header.readUInt16LE(4) === 5 ? 20 : 16,
+    bytes = p.readUInt32LE(152),
+    offset = p.length - tail - bytes;
+  insist(bytes > 0 && offset >= 172, "Unknown plug-in payload.");
+  return { tail, bytes, offset, data: p.subarray(offset, -tail) };
+}
 export function effectName(r: RecordData) {
-  if (![1, 2].includes(r.p.readUInt16LE(4)) || r.p.length < 144) return;
+  if (r.p.length < 144 || ![1, 2].includes(r.p.readUInt16LE(4))) return;
   if (r.p.toString("ascii", 132, 144) === "liPLxfua2blP") return "Pilot Bridge";
   return r.p.subarray(120, 132).toString("utf8").split("\0")[0].trim() || undefined;
+}
+export function compressorKey(r: RecordData) {
+  if (
+    r.p.length < 172 ||
+    effectName(r) !== "Compressor" ||
+    r.p[4] !== 1 ||
+    r.p.toString("ascii", 132, 136) !== "GAME" ||
+    r.p.readUInt32LE(140) !== 154 ||
+    r.header.readUInt16LE(4) !== 5
+  )
+    return;
+  const kind = r.p[144],
+    index = r.p[145];
+  if (!kind && !index) return { kind: "internal" };
+  if (kind === 69) return { kind: "bus", bus: index + 1 };
+  if (kind === 64 || kind === 67) return { kind: kind === 64 ? "audio" : "instrument", channel: index + 1 };
+  return { kind: "other" };
 }
 export function describeTrack(t: Track) {
   return {
@@ -110,6 +135,7 @@ export function describeTrack(t: Track) {
     row: t.row,
     name: t.name,
     kind: t.kind,
+    ...(t.row && t.rowRecord.p.readUInt16LE(14) ? { depth: t.rowRecord.p.readUInt16LE(14) } : {}),
     input: t.strip.p.readInt16LE(94),
     output: t.strip.p.readInt16LE(92),
     sends: t.plugins
@@ -130,6 +156,7 @@ export function describeTrack(t: Track) {
         slot: r.p[4] === 2 ? null : r.p.readUInt16LE(6) + (t.kind === "instrument" ? 1 : 2),
         midiSlot: r.p[4] === 2 ? r.p.readUInt16LE(6) + 1 : undefined,
         name: effectName(r),
+        sidechain: compressorKey(r),
         bypass: r.p[112] === 0 ? false : r.p[112] === 1 ? true : undefined,
         digest: sha(r.p),
       })),
@@ -180,7 +207,14 @@ export function projectModel(bytes: Buffer) {
         ),
         "channel strip",
       );
-      const kind = strip.p[4] === 67 ? "instrument" : strip.p[4] === 64 ? "audio" : "other";
+      const kind =
+        strip.p[4] === 67
+          ? "instrument"
+          : strip.p[4] === 64
+            ? "audio"
+            : strip.p[4] === 66 && rows[insertIndex(r) + 1]?.p.readUInt16LE(14) === 1
+              ? "stack"
+              : "other";
       return {
         id,
         row: insertIndex(r) + 1,
@@ -269,8 +303,14 @@ export function projectModel(bytes: Buffer) {
     new Set(clips.map((c) => c.id)).size === clips.length,
     "Shared source or alias. Make independent copies in Logic first.",
   );
-  const auto = placements(find("qSvE", 8));
+  const holders = find("qSvE", 8);
+  let bodySnapshot = holders.p,
+    auto = placements(holders);
   const automation = (t: Track) => {
+    if (holders.p !== bodySnapshot) {
+      auto = placements(holders);
+      bodySnapshot = holders.p;
+    }
     const slot = unique(
       auto.filter((p) => p[0] === 32 && p.readUInt32LE(16) === t.slot),
       "automation holder",

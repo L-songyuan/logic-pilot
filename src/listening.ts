@@ -6,7 +6,16 @@ import type { Args } from "./catalog.ts";
 import { folderPath, insist, makeDir, nameOf, saveNew, sha, stable } from "./local.ts";
 
 declare const __LISTENING_ROOM__: string;
-export type AudioTake = { project?: string; path?: string; receipt?: string; label?: string; start?: number };
+export type AudioTake = {
+  project?: string;
+  path?: string;
+  receipt?: string;
+  label?: string;
+  start?: number;
+  origin?: string;
+  sourceStart?: number;
+  sourceSHA256?: string;
+};
 export type ClipReport = {
   id: string;
   label: string;
@@ -283,13 +292,26 @@ export class ListeningRoom {
             "Randomized PCM16 excerpts in A/B/C order. Only reveal after listening. Supply listener, preference and timestamped observations. If audio is unavailable, do not guess.",
         };
       }
-      if (!files)
+      if (!files) {
+        const sources = input.map((t, i) => ({
+          id: rows[i].id,
+          origin: t.receipt ? "retained_logic_output" : (t.origin ?? "audio_file"),
+          provenance: t.receipt ? "verified_receipt" : "file",
+          project: t.project,
+          receipt: t.receipt,
+          takeSHA256: t.sourceSHA256,
+          start: t.sourceStart ?? t.start ?? 0,
+          previewSHA256: rows[i].sha256,
+        }));
+        const mixed = new Set(sources.map((s) => s.origin)).size > 1;
         return {
           ...result,
           plan,
-          audioOrigin: input[0].receipt ? "retained_logic_output" : "audio_file",
-          ...(input[0].receipt ? { receipts: input.map((x) => x.receipt) } : {}),
+          audioOrigin: mixed ? "mixed_sources" : sources[0].origin,
+          sources,
+          ...(input[0].receipt && !mixed ? { receipts: input.map((x) => x.receipt) } : {}),
         };
+      }
       insist(a.confirm === true && a.plan === plan, "Preview the same excerpts before exporting.");
       const dir = await folderPath(a.directory);
       signal?.throwIfAborted();

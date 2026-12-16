@@ -8,20 +8,30 @@ import { insist, readLocal, sha, stable, folderPath, nameOf, saveNew, makeDir } 
 import { projectModel, describeClip, tickFromBar, unique } from "./score-format.ts";
 import { clip, editScore, summarizeScore } from "./score-edit.ts";
 import { eventKey, integer, smf } from "./score-events.ts";
-import { pluginFields } from "./score-plugins.ts";
+import { pluginFields, selectTrack } from "./score-plugins.ts";
 import { lanes } from "./score-automation.ts";
 import { readMaps } from "./score-maps.ts";
+import { compareSaved } from "./score-check.ts";
 import { fileURLToPath } from "node:url";
 import { positionTicks } from "./notes.ts";
 const exec = promisify(execFile);
 const core = "Alternatives/000/ProjectData";
 const diskFacts = { source: "logic_package", inLogic: false, audioVerified: false, savedByLogic: false };
-export async function packageInfo(path: unknown, requireSaved: boolean, signal?: AbortSignal) {
+export async function packageInfo(
+  path: unknown,
+  requireSaved: boolean,
+  signal?: AbortSignal,
+  diskSnapshot?: string,
+) {
   insist(
     typeof path === "string" && path.startsWith("/") && path.endsWith(".logicx"),
     "Use an absolute saved .logicx path.",
   );
-  const check = await native("template", { action: "inspect", source: path, requireSaved }, signal);
+  const check = await native(
+    "template",
+    { action: "inspect", source: path, requireSaved, diskSnapshot },
+    signal,
+  );
   insist(
     check.status === "observed" && typeof check.digest === "string",
     String(check.message ?? "Package digest unavailable."),
@@ -53,11 +63,23 @@ async function header(source: string) {
     SongSignatureDenominator,
   };
 }
-async function metadata(base: string, after: ReturnType<typeof summarizeScore>, a: Args) {
+async function metadata(base: string, after: ReturnType<typeof summarizeScore>, a: Args, additions: string[]) {
   const path = join(base, "Alternatives/000/MetaData.plist"),
     first = after.meters[0];
   const values: Record<string, number> = {};
-  if ((a.edits as Args[] | undefined)?.some((e) => ["shareChannel", "removeLane"].includes(String(e.op))))
+  if (
+    (a.edits as Args[] | undefined)?.some((e) =>
+      [
+        "shareChannel",
+        "removeTrack",
+        "restoreTrack",
+        "removeLane",
+        "cloneTrack",
+        "summingStack",
+        "unstack",
+      ].includes(String(e.op)),
+    )
+  )
     values.NumberOfTracks = after.tracks.length;
   if (a.tempos) values.BeatsPerMinute = after.tempos[0].bpm;
   if (a.meters) {
@@ -73,6 +95,17 @@ async function metadata(base: string, after: ReturnType<typeof summarizeScore>, 
       "--",
       path,
     ]);
+  if (additions.length) {
+    const before = (await header(base)).AudioFiles;
+    insist(
+      Array.isArray(before) && before.every((x) => typeof x === "string"),
+      "No supported local audio file manifest.",
+    );
+    const all = [...before, ...additions.map((file) => "Audio Files/" + file)];
+    insist(new Set(all).size === all.length, "Duplicate audio file manifest entry.");
+    await exec("/usr/bin/plutil", ["-replace", "AudioFiles", "-json", JSON.stringify(all), "--", path]);
+    insist(stable((await header(base)).AudioFiles) === stable(all), "New media registry did not read back.");
+  }
   const actual = await header(base);
   for (const [k, v] of Object.entries(values)) insist((actual as Args)[k] === v, "Metadata readback failed.");
 }
@@ -258,7 +291,12 @@ export async function score(a: Args, signal?: AbortSignal): Promise<Outcome> {
   let partial = "";
   try {
     const write = ["preview", "commit"].includes(String(a.action));
-    const input = await packageInfo(a.source, write && !a.diskOnly, signal);
+    const input = await packageInfo(
+      a.source,
+      write && !a.diskOnly,
+      signal,
+      write && a.diskOnly && typeof a.expectedDigest === "string" ? a.expectedDigest : undefined,
+    );
     const { source, bytes, digest, projectDataSHA256 } = input;
     const identity = { ...diskFacts, path: source, digest, projectDataSHA256 };
     if (a.action === "verify") {
@@ -270,6 +308,8 @@ export async function score(a: Args, signal?: AbortSignal): Promise<Outcome> {
       return checked;
     }
     const m = projectModel(bytes);
+    if (a.action === "verifyVersion")
+      return await compareSaved(source, digest, m, Number(a.offset ?? 0), Number(a.limit ?? 24));
     if (a.action === "inspect") {
       const maps = readMaps(m);
       return {
@@ -294,13 +334,11 @@ export async function score(a: Args, signal?: AbortSignal): Promise<Outcome> {
           status: "observed",
           ...identity,
           region: describeClip(c),
-          events: c.words
-            .slice(offset, offset + limit)
-            .map((w, i) => ({
-              ...w.event,
-              subTick: w.raw ? w.raw.readUInt16LE(2) / 65536 : 0,
-              key: eventKey(w, i + offset),
-            })),
+          events: c.words.slice(offset, offset + limit).map((w, i) => ({
+            ...w.event,
+            subTick: w.raw ? w.raw.readUInt16LE(2) / 65536 : 0,
+            key: eventKey(w, i + offset),
+          })),
           offset,
           units: "Source-relative ticks, 960 PPQ. Raw performance, before trim/loop and effects.",
         };
@@ -321,10 +359,7 @@ export async function score(a: Args, signal?: AbortSignal): Promise<Outcome> {
     }
     if (a.action === "parameters") return { status: "observed", ...identity, ...(await pluginFields(m, a)) };
     if (a.action === "automation") {
-      const t = unique(
-        m.tracks.filter((t) => t.id === a.track),
-        "track",
-      );
+      const t = selectTrack(m, a.track);
       const data = lanes(m.automation(t).p),
         offset = Number(a.offset ?? 0),
         limit = Number(a.limit ?? 80);
@@ -414,6 +449,14 @@ export async function score(a: Args, signal?: AbortSignal): Promise<Outcome> {
     await rename(target + ".new", target);
     for (const change of result.media) {
       const path = join(candidate, "Media", "Audio Files", change.file);
+      if (change.added) {
+        insist(
+          (await realpath(join(candidate, "Media", "Audio Files"))) === join(candidate, "Media", "Audio Files"),
+          "New media must remain local to this package.",
+        );
+        await saveNew(path, change.data);
+        continue;
+      }
       insist(
         (await lstat(path)).isFile() && (await realpath(path)).startsWith((await realpath(candidate)) + "/"),
         "Expected existing project-local WAV.",
@@ -423,7 +466,12 @@ export async function score(a: Args, signal?: AbortSignal): Promise<Outcome> {
       await rename(temp, path);
       insist(sha(await readLocal(path, [".wav"], 151000000)) === change.sha256, "Audio readback mismatch.");
     }
-    await metadata(candidate, result.after, a);
+    await metadata(
+      candidate,
+      result.after,
+      a,
+      result.media.filter((m) => m.added).map((m) => m.file),
+    );
     const check = await packageInfo(candidate, false, signal);
     insist(
       check.projectDataSHA256 === hash &&
@@ -451,6 +499,7 @@ export async function score(a: Args, signal?: AbortSignal): Promise<Outcome> {
       parentDigest: digest,
       projectDataSHA256: hash,
       digest: check.digest,
+      verification: result.verification,
       name,
       plan,
       media,

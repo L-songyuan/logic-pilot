@@ -155,7 +155,8 @@ enum ProjectHearing {
         guard ["prepare", "audition", "listen"].contains(op), a.flag("confirm"), a.flag("allowCapture"),
             a.flag("allowSystemPrompt"),
             a.int("expectedPID") == Int(scene.route.pid), scene.plan(a) == a.str("plan"),
-            (400...12000).contains(duration)
+            (400...60000).contains(duration),
+            duration <= 12000 || (op != "prepare" && a.flag("retain"))
         else {
             throw Problem(
                 "hear_consent",
@@ -175,7 +176,7 @@ enum ProjectHearing {
             throw Problem("hear_prepare", "Check audio access while stopped.")
         }
         let client = getppid()
-        let cancelled = OutputCancellation()
+        let cancelled = OperationCancellation()
         func alive() throws {
             if cancelled.cancelled || client <= 1 || getppid() != client {
                 throw Problem("hear_cancelled", "The listener disconnected.")
@@ -340,7 +341,7 @@ enum ProjectHearing {
                 ["playheadRestored": pass, "closed": true])
         }
         let gain = min(0, studioDb(0.999 / raw.peak))
-        let (wav, converted) = try audio.audition(gainDb: gain)
+        let (wav, converted) = try audio.audition(gainDb: gain, frameLimit: 5_760_000)
         var out = scene.publicState
         out.merge(clock) { _, v in v }
         var h = SHA256()
@@ -376,7 +377,7 @@ enum ProjectHearing {
     }
 }
 
-private final class OutputCancellation: @unchecked Sendable {
+final class OperationCancellation: @unchecked Sendable {
     private let lock = NSLock()
     private var wasCancelled = false
     private let source: DispatchSourceSignal

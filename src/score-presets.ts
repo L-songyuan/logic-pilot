@@ -1,19 +1,13 @@
+import { vitalProgram } from "./score-vital.ts";
 import { realpath } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { homedir } from "node:os";
 import { native } from "./bridge.ts";
 import { sha, readLocal, insist } from "./local.ts";
-import { effectName, type RecordData, unique } from "./score-format.ts";
+import { effectName, type RecordData, unique, presetBlock } from "./score-format.ts";
 import type { Args } from "./catalog.ts";
 
-export function presetBlock(r: RecordData) {
-  const p = r.p,
-    tail = r.header.readUInt16LE(4) === 5 ? 20 : 16,
-    bytes = p.readUInt32LE(152),
-    offset = p.length - tail - bytes;
-  insist(bytes > 0 && offset >= 172, "Unknown plug-in payload.");
-  return { tail, bytes, offset, data: p.subarray(offset, -tail) };
-}
+export { presetBlock } from "./score-format.ts";
 const keys = new Set([
   "F1Cut",
   "F1Res",
@@ -91,16 +85,7 @@ export function storedProgram(r: RecordData) {
       writable,
       ...(writable ? { min: 0, max: 1 } : {}),
     }));
-  const key = name === "Vital" ? "jucePluginState" : name === "Pilot Rack" ? "PilotPatch1" : "";
-  insist(key, "Choose an embedded synthesizer program.");
-  const xml = data.toString("utf8");
-  const base64 = new RegExp("<key>" + key + "</key>\\s*<data>([a-zA-Z0-9+/=\\s]+)</data>").exec(xml)?.[1];
-  insist(base64 && base64.length < 12000000, "Missing embedded Vital state.");
-  const program = JSON.parse(Buffer.from(base64, "base64").toString("utf8").replace(/\0+$/, ""));
-  insist(program.settings && typeof program.settings === "object", "Unsupported Vital program.");
-  return Object.entries(program.settings)
-    .filter(([, v]) => typeof v === "number" && Number.isFinite(v))
-    .map(([field, raw]) => ({ field, raw, writable: false }));
+  return vitalProgram(r);
 }
 export function adjustAlchemy(r: RecordData, moves: Args[]) {
   const { data } = presetBlock(r);

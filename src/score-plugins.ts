@@ -1,3 +1,4 @@
+import { adjustVital } from "./score-vital.ts";
 import { presetBlock, storedProgram, adjustAlchemy, loadPreset } from "./score-presets.ts";
 import { join } from "node:path";
 import { native } from "./bridge.ts";
@@ -13,6 +14,7 @@ import {
   serial,
   insertIndex,
   effectName,
+  compressorKey,
 } from "./score-format.ts";
 import { integer } from "./score-events.ts";
 import { lanes } from "./score-automation.ts";
@@ -32,7 +34,16 @@ export const allowedStock = [
   "Limiter",
   "DirMix",
   "Space D",
+  "Multipr",
+  "AdLimit",
 ];
+const stockNames: Record<string, string> = {
+  "St-Delay": "Stereo Delay",
+  DirMix: "Direction Mixer",
+  AdLimit: "Adaptive Limiter",
+  Multipr: "Multipressor",
+  "Space D": "Space Designer",
+};
 export function bus(m: Score) {
   const strip = unique(
     m.rs.filter((r) => r.tag === "OCuA" && r.p[4] === 76 && r.p.length >= 196 && r.p.readUInt16LE(6) === 0),
@@ -109,6 +120,32 @@ export function fields(r: RecordData) {
 }
 type Limits = [number, number, string];
 function bounds(plugin: string, index: number): Limits | undefined {
+  // Only publish bounded numeric fields with a known raw representation.
+  // Selectors with sparse or mode-dependent enum values stay read-only.
+  if (plugin === "Retro Synth") {
+    if ([401, 501, 603, 653].includes(index)) return [0, 1, "switch"];
+    if ([11, 12, 103, 209, 210, 403, 404, 405, 406, 407, 504, 606, 656, 704, 706, 804, 806].includes(index))
+      return [0, 1, "normalized"];
+    if ([105, 107, 208, 408].includes(index)) return [-1, 1, "bipolar"];
+    if ([702, 703, 705, 802, 803, 805].includes(index)) return [0, 10000, "ms"];
+    if ([3, 307].includes(index)) return [-24, 24, "semitones"];
+    if (index === 308) return [-50, 50, "cents"];
+    if (index === 5) return [-48, 0, "dB"];
+  }
+  if (plugin === "Multipr") {
+    if ([7, 18, 29, 40, 5, 16, 27, 38].includes(index)) return [-50, 0, "dB"];
+    if ([8, 19, 30, 41, 6, 17, 28, 39].includes(index)) return [1, 10, "ratio"];
+    if ([9, 20, 31, 42, 46].includes(index)) return [-18, 6, "dB"];
+    if ([10, 21, 32, 43].includes(index)) return [0, 100, "ms"];
+    if ([11, 22, 33, 44].includes(index)) return [5, 1000, "ms"];
+    if ([2, 13, 24].includes(index)) return [40, 16000, "Hz"];
+    if (index >= 49 && index <= 52) return [0, 1, "switch"];
+  }
+  if (plugin === "Phat FX") {
+    if ([1, 13, 26, 37, 46, 55, 173, 174, 210, 220, 230].includes(index)) return [0, 1, "switch"];
+    if ([2, 3, 4, 5, 6, 15, 17, 19, 28, 29, 30, 31, 38, 47, 56, 65, 66, 175, 176].includes(index))
+      return [0, 1, "normalized"];
+  }
   if (plugin === "Channel EQ" && index < 32) {
     if (index % 4 === 0) return [0, 1, "switch"];
     if (index % 4 === 1) return [20, 20000, "Hz"];
@@ -123,6 +160,14 @@ function bounds(plugin: string, index: number): Limits | undefined {
       3: [5, 5000, "ms"],
       4: [-12, 12, "dB"],
       5: [0, 1, "ratio"],
+      11: [-20, 0, "dB"],
+      12: [0, 1, "switch"],
+      13: [0, 1, "switch"],
+      15: [0, 1, "switch"],
+      17: [40, 16000, "Hz"],
+      18: [0.5, 8, "Q"],
+      19: [-12, 12, "dB"],
+      24: [0, 100, "%"],
     },
     ChromaVerb: {
       0: [0, 100, "%"],
@@ -131,12 +176,36 @@ function bounds(plugin: string, index: number): Limits | undefined {
       5: [0.1, 10, "s"],
       8: [0, 100, "%"],
       9: [0, 100, "%"],
+      7: [0, 100, "%"],
+      10: [0, 100, "%"],
+      11: [0, 100, "%"],
+      12: [0, 100, "%"],
+      13: [0, 1, "switch"],
+      14: [20, 300, "Hz"],
+      18: [0, 100, "%"],
     },
-    "St-Delay": { 0: [0, 100, "%"], 1: [0, 100, "%"], 4: [0, 80, "%"], 5: [0, 80, "%"] },
-    "Tape Delay": { 0: [0, 100, "%"], 3: [0, 80, "%"] },
+    "St-Delay": {
+      0: [0, 100, "%"],
+      1: [0, 100, "%"],
+      2: [1, 1500, "ms"],
+      3: [1, 1500, "ms"],
+      4: [0, 80, "%"],
+      5: [0, 80, "%"],
+      6: [0, 60, "%"],
+      7: [0, 60, "%"],
+      10: [0, 1, "switch"],
+    },
+    "Tape Delay": {
+      3: [0, 80, "%"],
+      4: [200, 20000, "Hz"],
+      5: [20, 4000, "Hz"],
+      19: [0, 100, "%"],
+      20: [0, 100, "%"],
+    },
     Limiter: { 0: [0, 6, "dB"], 4: [-6, 0, "dB"] },
     Gain: { 4: [-36, 6, "dB"] },
-    AdLimit: { 1: [0, 6, "dB"], 2: [-6, 0, "dB"] },
+    AdLimit: { 1: [0, 6, "dB"], 2: [-6, 0, "dB"], 4: [20, 100, "ms"], 5: [0, 1, "switch"] },
+    DirMix: { 1: [-90, 90, "degrees"], 2: [0, 2, "ratio"] },
   };
   return rules[plugin]?.[index];
 }
@@ -159,19 +228,14 @@ export async function pluginFields(m: Score, a: Args) {
       total: rows.length,
       offset,
       parameters: rows.slice(offset, offset + Number(a.limit ?? 80)),
-      scope: "Stored base settings, not modulated or live values. Change Vital via a measured recipe.",
+      scope:
+        "Stored base settings, not modulated or live values. Use bounded named fields with exact raw expected values. Only Vital supports physical unit moves.",
     };
   }
   const { values } = fields(r);
   const dictionary = await native("dictionary", {
     action: "logic",
-    plugin:
-      (
-        { "St-Delay": "Stereo Delay", DirMix: "Direction Mixer", AdLimit: "Adaptive Limiter" } as Record<
-          string,
-          string
-        >
-      )[plugin] ?? plugin,
+    plugin: stockNames[plugin] ?? plugin,
     limit: 160,
   });
   const rows = (dictionary.parameters ?? []) as Args[];
@@ -221,18 +285,47 @@ function adjust(r: RecordData, moves: Args[]) {
       Number.isFinite(value) &&
         value >= limits[0] &&
         value <= limits[1] &&
-        (limits[2] !== "switch" || Number.isInteger(value)),
+        (!["switch", "semitones"].includes(limits[2]) || Number.isInteger(value)),
       "Value outside control bounds.",
     );
     r.p.writeFloatLE(value, offset + 4 * i);
     insist(r.p.readFloatLE(offset + 4 * i) === Math.fround(value), "Parameter readback failed.");
   }
 }
-async function factory(name: string) {
+async function factory(name: string): Promise<Buffer> {
   insist(allowedStock.includes(name), "No supported local factory channel for this plug-in.");
   const state = await native("doctor", {});
   insist(typeof state.path === "string" && state.installed, "Locate Logic first.");
   const folder = join(state.path, "Contents/Resources/Project Templates/NewProject");
+  if (name === "AdLimit" || name === "Multipr") {
+    const label = stockNames[name];
+    const preset = await readLocal(
+      join(state.path, "Contents/Resources/Library.bundle/Plug-In Settings", label, "#default.pst"),
+      [".pst"],
+      1024 * 1024,
+    );
+    const component = name === "AdLimit" ? 193 : 194;
+    insist(
+      preset.length >= 44 &&
+        preset.length === preset.readUInt32LE(0) &&
+        preset.toString("ascii", 12, 20) === "GAMETSPP" &&
+        preset.readUInt32LE(20) === component,
+      "Unrecognized local processor preset.",
+    );
+    const donor = await factory("Limiter");
+    const front = Buffer.from(donor.subarray(0, 172));
+    front.fill(0, 120, 132);
+    front.write(name, 120, "ascii");
+    front.writeUInt32LE(component, 140);
+    front.writeUInt16LE(component - 146, 146);
+    front.writeUInt32LE(preset.length, 152);
+    // Controller mappings live before the PST (12 bytes per entry). The
+    // donor may have a mapping; neither its count nor ID belongs to the new
+    // processor. A nonzero count would consume the preset as a mapping.
+    front[112] = 0;
+    front.writeUInt32LE(0, 114);
+    return Buffer.concat([front, preset, Buffer.alloc(20)]);
+  }
   for (const file of [
     "01 Hip Hop.logicx",
     "02 Electronic.logicx",
@@ -393,7 +486,7 @@ export async function pluginEdit(m: Score, op: Args, previous?: Buffer) {
     t.strip.p.writeUInt32LE(1, 132 + 4 * index);
     return;
   }
-  if (op.op === "send") {
+  if (op.op === "send" || op.op === "removeSend") {
     insist(t.kind === "audio" || t.kind === "instrument", "A send must start at a normal track.");
     const target = selectTrack(m, op.destination),
       bus = target.strip.p.readInt16LE(94);
@@ -407,6 +500,36 @@ export async function pluginEdit(m: Score, op: Args, previous?: Buffer) {
     );
     const send = integer(op.send, 1, 2) - 1;
     const slot = t.plugins.find((x) => insertIndex(x) === send);
+    const routed = unique(
+      m.rs.filter(
+        (r) =>
+          r.tag === "OCuA" &&
+          r.key === target.strip.key &&
+          r.p[4] === 69 &&
+          r.p.readUInt16LE(6) === bus - 1 &&
+          r.p.subarray(-48, -32).equals(target.strip.p.subarray(-16)),
+      ),
+      "return bus identity",
+    );
+    if (op.op === "removeSend") {
+      insist(
+        !m.rs.some((x) => x.tag === "UCuA" && compressorKey(x)?.bus === bus),
+        "Disable linked compressor sidechains before removing their trigger send.",
+      );
+      insist(
+        slot &&
+          slot.p.length === 76 &&
+          slot.p[4] === 0 &&
+          slot.p[20] === bus + 1 &&
+          slot.p.subarray(60).equals(routed.p.subarray(-48, -32)) &&
+          !lanes(m.automation(t).p).some((x) => x.address === "0/" + (28 + send)),
+        "Match the exact unautomated send before removal.",
+      );
+      t.plugins.splice(t.plugins.indexOf(slot), 1);
+      m.rs.splice(m.rs.indexOf(slot), 1);
+      t.strip.p.writeUInt32LE(0, 132 + 4 * send);
+      return;
+    }
     const donor =
       slot ??
       m.rs.find(
@@ -416,13 +539,15 @@ export async function pluginEdit(m: Score, op: Args, previous?: Buffer) {
           x.p[4] === 0 &&
           x.p[20] === bus + 1 &&
           x.p.subarray(60).equals(target.strip.p.subarray(-16)),
+      ) ??
+      m.rs.find(
+        (x) => x.key === t.strip.key && x.tag === "UCuA" && x.p[4] === 0 && x.p.length === 76 && x.p[16] === 1,
       );
     insist(
       donor &&
         donor.p.length === 76 &&
         donor.p[4] === 0 &&
-        donor.p[20] === bus + 1 &&
-        donor.p.subarray(60).equals(target.strip.p.subarray(-16)),
+        (!slot || (donor.p[20] === bus + 1 && donor.p.subarray(60).equals(target.strip.p.subarray(-16)))),
       "No verified send to this bus. Use an existing route.",
     );
     const level = integer(Math.round(90 * 2 ** 24 * 10 ** (Number(op.volumeDb) / 40)), 0, 0x7fffffff);
@@ -440,14 +565,21 @@ export async function pluginEdit(m: Score, op: Args, previous?: Buffer) {
     const r = slot ?? { ...donor, header: Buffer.from(donor.header), p: Buffer.from(donor.p) };
     r.p.writeUInt32LE(level, 24);
     r.p[17] = level >>> 24;
+    if (typeof op.preFader === "boolean") r.p[16] = op.preFader ? 0 : 1;
     if (!slot) {
       r.header.writeUInt16LE(serial(t.strip), 14);
       r.header.writeUInt16LE(send, 18);
       r.p[6] = send;
-      Buffer.from(sha(t.id + "send" + send).slice(0, 32), "hex").copy(r.p, 44);
+      r.p.writeUInt16LE(bus + 1, 20);
+      target.strip.p.subarray(-16).copy(r.p, 60);
+      const uid = Buffer.from(sha(t.id + "send" + send + ":" + bus).slice(0, 32), "hex");
+      uid[6] = 16 | (uid[6] & 15);
+      uid[8] = 128 | (uid[8] & 63);
+      uid.copy(r.p, 44);
       t.strip.p.writeUInt32LE(1, 132 + 4 * send);
-      m.rs.splice(m.rs.indexOf(t.strip) + 1, 0, r);
-      t.plugins.unshift(r);
+      const at = t.plugins.filter((x) => insertIndex(x) < send).length;
+      m.rs.splice(m.rs.indexOf(t.strip) + 1 + at, 0, r);
+      t.plugins.splice(at, 0, r);
     }
     return;
   }
@@ -471,6 +603,57 @@ export async function pluginEdit(m: Score, op: Args, previous?: Buffer) {
   const old = chain[at];
   if (op.op !== "insert")
     insist(old && sha(old.p) === op.expectedPluginDigest, "Recheck target plug-in and digest.");
+  if (op.op === "sidechain") {
+    const previous = compressorKey(old);
+    insist(
+      previous && previous.kind !== "other" && ["audio", "instrument"].includes(t.kind),
+      "Use a recognized Compressor on an audio or instrument channel.",
+    );
+    if (op.enabled === false) {
+      insist(
+        !op.sourceTrack && op.bus === undefined && previous.kind !== "internal",
+        "Disable an existing external key without selecting a source.",
+      );
+      old.p.writeUInt16LE(0, 144);
+    } else {
+      const key = selectTrack(m, op.sourceTrack);
+      insist(
+        op.enabled === true &&
+          key.slot !== t.slot &&
+          ["audio", "instrument"].includes(key.kind) &&
+          m.tracks.filter((x) => x.slot === key.slot).length === 1 &&
+          key.strip.key === t.strip.key,
+        "Choose an independent, unique key track.",
+      );
+      const index = integer(op.bus, 1, 254);
+      const destination = unique(
+        returns(m).filter((x) => x.strip.p.readUInt16LE(94) === index),
+        "sidechain bus return",
+      );
+      const send = unique(
+        key.plugins.filter(
+          (x) =>
+            x.p.length === 76 &&
+            x.p[4] === 0 &&
+            x.p[20] === index + 1 &&
+            x.p.subarray(60).equals(destination.strip.p.subarray(-16)),
+        ),
+        "source send to the sidechain bus",
+      );
+      insist(
+        send.p.readUInt32LE(24) > 0 &&
+          !t.plugins.some((x) => x.p[4] === 0 && x.p[20] === index + 1) &&
+          !m.tracks.some(
+            (x) => x.slot !== key.slot && x.plugins.some((y) => y.p[4] === 0 && y.p[20] === index + 1),
+          ) &&
+          !m.tracks.some((x) => x.strip.p.readInt16LE(92) === index),
+        "Use a dedicated bus with a single enabled key source and no feedback.",
+      );
+      old.p[144] = 69;
+      old.p[145] = index - 1;
+    }
+    return;
+  }
   if (op.op === "bypass") {
     insist(
       slot >= 2 && typeof op.enabled === "boolean" && [0, 1].includes(old.p[112]),
@@ -485,8 +668,15 @@ export async function pluginEdit(m: Score, op: Args, previous?: Buffer) {
   }
   if (op.op === "parameters") {
     insist(Array.isArray(op.moves) && op.moves.length, "Choose bounded parameter edits.");
-    if (effectName(old) === "Alchemy") adjustAlchemy(old, op.moves);
-    else adjust(old, op.moves);
+    if (["Pilot Rack", "Vital"].includes(effectName(old)!)) adjustVital(old, op.moves);
+    else {
+      insist(
+        (op.moves as Args[]).every((x) => !x.unit || x.unit === "raw"),
+        "Use a raw value for this stored field.",
+      );
+      if (effectName(old) === "Alchemy") adjustAlchemy(old, op.moves);
+      else adjust(old, op.moves);
+    }
     return;
   }
   if (t.kind !== "output") {
@@ -496,7 +686,7 @@ export async function pluginEdit(m: Score, op: Args, previous?: Buffer) {
       "The affected slot has automation. Relink it separately.",
     );
   }
-  const name = String(op.plugin);
+  const name = Object.keys(stockNames).find((k) => stockNames[k] === op.plugin) ?? String(op.plugin);
   if (op.op === "removePlugin" || op.op === "orderPlugin") {
     insist(slot >= 2, "Cannot remove an instrument here.");
     chain.splice(at, 1);

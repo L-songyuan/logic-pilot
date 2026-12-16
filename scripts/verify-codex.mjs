@@ -96,6 +96,7 @@ try {
     "logic_template",
     "logic_workspace",
     "logic_score",
+    "logic_session",
     "logic_dictionary",
     "logic_production",
   ]) {
@@ -131,6 +132,11 @@ try {
       assert.ok(data.readActions.match.includes("fit"));
       assert.ok(data.backgroundActions.workspace.includes("restore"));
       assert.ok(data.backgroundActions.score.includes("commit"));
+      assert.ok(data.readActions.score.includes("verifyVersion"));
+      assert.ok(data.readActions.session.includes("delta"));
+      assert.ok(data.backgroundActions.session.includes("commit"));
+      assert.ok(data.backgroundActions.hear.includes("auditionSet"));
+      assert.ok(data.backgroundActions.notes.includes("applyPatch"));
       assert.ok(data.backgroundActions.transport.includes("seekTick"));
       assert.ok(data.readActions.production.includes("audit"));
       assert.ok(data.readActions.dictionary.includes("effects"));

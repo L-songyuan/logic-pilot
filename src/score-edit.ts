@@ -1,4 +1,7 @@
 import { reconcile } from "./score-merge.ts";
+import { cloneChannel, adjustTableSize } from "./score-channels.ts";
+import { stackEdit } from "./score-stacks.ts";
+import { expectation, type Control } from "./score-check.ts";
 import {
   type MediaChange,
   audioInfo,
@@ -6,11 +9,13 @@ import {
   cloneAudio,
   fixedAudioTick,
   replaceMedia,
+  addMedia,
+  recoverAudio,
 } from "./score-media.ts";
-import { bus, returns, pluginEdit, selectTrack } from "./score-plugins.ts";
+import { bus, returns, pluginEdit, selectTrack, slotOf } from "./score-plugins.ts";
 import { type Args } from "./catalog.ts";
 import { insist, stable, sha, nameOf } from "./local.ts";
-import { curve, addressOf, lanes } from "./score-automation.ts";
+import { curve, addressOf, lanes, patchCurve, restoreCurve } from "./score-automation.ts";
 import {
   integer,
   writeEvents,
@@ -33,6 +38,7 @@ import {
   type Score,
   describeClip,
   describeTrack,
+  readLabel,
   serial,
   effectName,
 } from "./score-format.ts";
@@ -102,11 +108,11 @@ function remove(m: Score, c: Clip) {
   }
   m.clips.splice(m.clips.indexOf(c), 1);
 }
-function duplicate(m: Score, c: Clip, t: Track, start: number, name: string) {
+function duplicate(m: Score, c: Clip, t: Track, start: number, name: string, source = m) {
   const d: Clip = { ...c, placement: Buffer.from(c.placement) };
   if (c.seq) {
     const key = c.seq.key,
-      group = m.rs.filter((v) => v.key === key && v.role === 23);
+      group = source.rs.filter((v) => v.key === key && v.role === 23);
     insist(
       group.length === 3 && group.some((x) => x.tag === "karT" && !x.p.length),
       "Complex regions cannot be copied.",
@@ -132,7 +138,9 @@ function duplicate(m: Score, c: Clip, t: Track, start: number, name: string) {
       }
       return result;
     });
-    m.rs.splice(m.rs.indexOf(group.at(-1)!) + 1, 0, ...copies);
+    const anchor = source === m ? m.rs.indexOf(group.at(-1)!) : m.rs.findLastIndex((r) => r.role === 23);
+    insist(anchor >= 0, "Missing MIDI pool.");
+    m.rs.splice(anchor + 1, 0, ...copies);
     d.placement.writeUInt32LE(next, 8);
     d.placement.writeUInt32LE(next, 32);
   } else {
@@ -201,7 +209,7 @@ function overlap(m: Score, a: Clip, b: Clip) {
       : (c.length ?? fixedAudioTick(m, c, audioInfo(c)!.frames)));
   return end(a) > b.start && end(b) > a.start;
 }
-function adjustRows(m: Score, t: Track, create: boolean) {
+function adjustRows(m: Score, t: Track, create: boolean, retainChannel = false) {
   insist(
     m.tracks.every((v, i) => v.row === i + 1 && v.kind !== "other") && m.tracks.length < 254,
     "Use a flat arrangement.",
@@ -211,6 +219,7 @@ function adjustRows(m: Score, t: Track, create: boolean) {
     "master row",
   );
   insist(main.header.readUInt16LE(18) === m.tracks.length, "Unsupported master track placement.");
+  adjustTableSize(m, 4, m.tracks.length + 1, create ? 1 : -1);
   let id = t.id;
   if (create) {
     const rowRecord = {
@@ -234,7 +243,7 @@ function adjustRows(m: Score, t: Track, create: boolean) {
     insist(
       m.tracks.length > 1 &&
         !m.clips.some((x) => x.track.id === t.id) &&
-        m.tracks.some((x) => x !== t && x.slot === t.slot) &&
+        (retainChannel || m.tracks.some((x) => x !== t && x.slot === t.slot)) &&
         !(t.rowRecord.p[2] & 1),
       "Delete only an unselected empty lane with another track retaining the channel.",
     );
@@ -248,6 +257,52 @@ function adjustRows(m: Score, t: Track, create: boolean) {
   }
   main.header.writeUInt16LE(m.tracks.length, 18);
   return id;
+}
+// Restore just a removed arrange row to the original dormant channel.
+// Never guess a channel by index or transplant over a new performance.
+function recoverRow(m: Score, old: Track) {
+  insist(
+    m.tracks.length < 254 &&
+      !m.tracks.some((x) => x.id === old.id || x.slot === old.slot || x.name === old.name),
+    "Another track has reused the channel, name or identity.",
+  );
+  const env = unique(
+    m.rs.filter(
+      (r) => r.tag === "ivnE" && r.key === old.slot && r.p.subarray(-16).equals(old.env.p.subarray(-16)),
+    ),
+    "retained channel",
+  );
+  const strip = unique(
+    m.rs.filter((r) => r.tag === "OCuA" && r.p.subarray(-48, -32).equals(env.p.subarray(-16))),
+    "retained mixer strip",
+  );
+  insist(
+    strip.p[4] === old.strip.p[4] && readLabel(env.p, 158).value === old.name,
+    "Dormant channel identity changed.",
+  );
+  const plugins = m.rs.filter((x) => x.tag === "UCuA" && serial(x) === serial(strip) && x.key === strip.key);
+  const master = unique(
+    m.rs.filter((x) => x.tag === "karT" && x.role === 23 && x.key === 4 && x.p[0] === 3),
+    "master row",
+  );
+  const row = m.tracks.length + 1;
+  insist(master.header.readUInt16LE(18) === row - 1, "Unexpected master row.");
+  const record = {
+    ...old.rowRecord,
+    p: Buffer.from(old.rowRecord.p),
+    header: Buffer.from(old.rowRecord.header),
+  };
+  record.header.writeUInt16LE(row - 1, 18);
+  record.p[2] &= 254;
+  record.p[40] &= 223;
+  record.p[43] &= 191;
+  adjustTableSize(m, 4, row, 1);
+  m.rs.splice(m.rs.indexOf(master), 0, record);
+  master.header.writeUInt16LE(row, 18);
+  const t = { ...old, env, strip, plugins, rowRecord: record, row };
+  m.tracks.push(t);
+  reposition(m, t, Math.min(old.row, row));
+  return t;
 }
 function reposition(m: Score, t: Track, to: number) {
   insist(
@@ -310,9 +365,121 @@ export async function editScore(input: Buffer, a: Args, restore?: Buffer) {
     writeMaps(m, a);
     changes.push({ operation: "maps" });
   }
-  for (const op of (a.edits ?? []) as Args[]) {
+  const aliases = new Map<string, string>();
+  const controls: Control[] = [];
+  for (const original of (a.edits ?? []) as Args[]) {
+    const op = { ...original };
+    for (const field of ["track", "destination", "region", "other", "sourceTrack", "expectedPluginDigest"]) {
+      if (typeof op[field] === "string" && String(op[field]).startsWith("$")) {
+        const ref = aliases.get(String(op[field]));
+        insist(ref, "Use an earlier named object in the same edit list.");
+        op[field] = ref;
+      }
+    }
+    const remember = (id: string) => {
+      if (op.as === undefined) return;
+      const key = String(op.as);
+      insist(
+        /^\$[a-zA-Z][a-zA-Z0-9_]{0,27}$/.test(key) && !aliases.has(key),
+        "Use a unique $name for each new object.",
+      );
+      aliases.set(key, id);
+    };
     const trackID = op.track,
       kind = op.op;
+    if (kind === "summingStack" || kind === "unstack") {
+      insist(Array.isArray(op.members), "Choose ordered stack members.");
+      op.members = op.members.map((id) => aliases.get(String(id)) ?? id);
+      const result = stackEdit(m, op);
+      if (kind === "summingStack") remember(result.parent);
+      changes.push({ operation: kind, ...result });
+      continue;
+    }
+    if (
+      ["removeTrack", "restoreTrack", "cloneTrack", "order", "shareChannel", "removeLane"].includes(
+        String(kind),
+      )
+    ) {
+      insist(
+        m.tracks.every((t) => !t.rowRecord.p.readUInt16LE(14) && t.kind !== "stack"),
+        "Unstack before changing the track topology.",
+      );
+    }
+    if (kind === "removeTrack") {
+      const t = track(m, trackID),
+        items = m.clips.filter((x) => x.track === t);
+      insist(
+        m.tracks.includes(t) &&
+          t.name === op.name &&
+          m.tracks.filter((x) => x.slot === t.slot).length === 1 &&
+          op.expectedRegions === items.length &&
+          items.every((c) => !c.protected) &&
+          !(t.rowRecord.p[2] & 1),
+        "Supply the exact name, UUID and expectedRegions of an unselected independent track.",
+      );
+      for (const r of items) remove(m, r);
+      adjustRows(m, t, false, true);
+      changes.push({
+        operation: kind,
+        track: t.id,
+        name: t.name,
+        removedRegions: items.length,
+        retainedChannel: true,
+      });
+      continue;
+    }
+    if (kind === "restoreTrack" || kind === "recoverRegion") {
+      insist(restore, "Supply the original saved version in from.");
+      const prior = projectModel(restore);
+      const old = track(prior, trackID);
+      insist(
+        prior.tracks.includes(old) &&
+          m.tracks.some((t) =>
+            prior.tracks.some((v) => v.id === t.id && t.env.p.subarray(-16).equals(v.env.p.subarray(-16))),
+          ),
+        "Restore from the same project lineage.",
+      );
+      const clips =
+        kind === "restoreTrack" ? prior.clips.filter((c) => c.track === old) : [clip(prior, op.region)];
+      insist(
+        kind !== "restoreTrack" || (old.name === op.name && op.expectedRegions === clips.length),
+        "Verify the archived track name and region count.",
+      );
+      const target = kind === "restoreTrack" ? recoverRow(m, old) : track(m, old.id);
+      for (const original of clips) {
+        insist(original.track.id === target.id && !original.protected, "Wrong or protected region.");
+        const next = original.audio
+          ? await recoverAudio(m, prior, original, String(a.source), String(a.from))
+          : duplicate(m, original, target, original.start, original.name, prior);
+        if (next.audio) putAt(next, target, original.start);
+        changed.add(next);
+        if (kind === "recoverRegion") remember(next.id);
+      }
+      changes.push({ operation: kind, track: target.id, restored: clips.length });
+      continue;
+    }
+    if (kind === "cloneTrack" || kind === "newReturn") {
+      const donor = track(m, trackID);
+      const next = cloneChannel(m, donor, op);
+      remember(next.id);
+      const copies: Clip[] = [];
+      if (op.copyRegions)
+        for (const source of m.clips.filter((c) => c.track === donor)) {
+          insist(!source.protected, "Cannot copy a protected source.");
+          const created = duplicate(m, source, next, source.start, source.name);
+          changed.add(created);
+          copies.push(created);
+        }
+      changes.push({
+        operation: kind,
+        track: next.id,
+        source: donor.id,
+        name: next.name,
+        independent: true,
+        copied: copies.length,
+      });
+      continue;
+    }
     if (String(kind).startsWith("restore")) insist(restore, "Supply a verified prior package in from.");
     if (kind === "shareChannel" || kind === "removeLane") {
       const t = track(m, trackID);
@@ -327,6 +494,8 @@ export async function editScore(input: Buffer, a: Args, restore?: Buffer) {
         "bypass",
         "preset",
         "send",
+        "removeSend",
+        "sidechain",
         "pilotMidi",
         "insert",
         "replacePlugin",
@@ -337,6 +506,7 @@ export async function editScore(input: Buffer, a: Args, restore?: Buffer) {
         "mix",
         "restoreMix",
         "automation",
+        "patchAutomation",
         "restoreLane",
       ].includes(String(kind))
     ) {
@@ -351,6 +521,8 @@ export async function editScore(input: Buffer, a: Args, restore?: Buffer) {
         "bypass",
         "preset",
         "send",
+        "removeSend",
+        "sidechain",
         "pilotMidi",
         "insert",
         "replacePlugin",
@@ -361,11 +533,39 @@ export async function editScore(input: Buffer, a: Args, restore?: Buffer) {
       ].includes(String(kind))
     ) {
       await pluginEdit(m, op, restore);
+      if (
+        op.as !== undefined &&
+        ["insert", "replacePlugin", "parameters", "sidechain", "bypass"].includes(String(kind))
+      ) {
+        const channel = track(m, trackID);
+        const current = unique(
+          channel.plugins.filter((p) => p.p[4] === 1 && slotOf(channel, p) === op.slot),
+          "updated plug-in",
+        );
+        remember(sha(current.p));
+      }
+      if (kind === "parameters")
+        for (const { index, field } of op.moves as Args[]) {
+          controls.push({
+            track: String(trackID),
+            slot: Number(op.slot),
+            index: index as number | undefined,
+            field: field as string | undefined,
+          });
+        }
       changes.push({ operation: kind, track: trackID, slot: op.slot });
       continue;
     }
-    insist(trackID !== "stereo-out", "Only effect chain operations support the output.");
-    if (["trackName", "order", "automation", "mix", "restoreLane", "restoreMix"].includes(String(kind))) {
+    insist(
+      trackID !== "stereo-out" ||
+        ["automation", "patchAutomation", "restoreLane", "mix", "restoreMix"].includes(String(kind)),
+      "Only mixer, automation and chain edits support the output.",
+    );
+    if (
+      ["trackName", "order", "automation", "patchAutomation", "mix", "restoreLane", "restoreMix"].includes(
+        String(kind),
+      )
+    ) {
       const t = track(m, trackID);
       if (kind === "trackName") {
         insist(m.tracks.filter((x) => x.slot === t.slot).length <= 1, "This channel is shared.");
@@ -395,7 +595,7 @@ export async function editScore(input: Buffer, a: Args, restore?: Buffer) {
           t.strip.p[89] = integer(pan, 0, 127);
         }
       }
-      if (kind === "automation" || kind === "restoreLane") {
+      if (kind === "automation" || kind === "patchAutomation" || kind === "restoreLane") {
         const holder = m.automation(t),
           address = addressOf(op);
         if (op.parameter === "send")
@@ -418,21 +618,20 @@ export async function editScore(input: Buffer, a: Args, restore?: Buffer) {
             "Verify the exact instrument/effect before mapping automation.",
           );
         }
-        let params = op;
         if (kind === "restoreLane") {
           const from = projectModel(restore!),
             then = from.automation(track(from, trackID));
-          const points = lanes(then.p).find((v) => v.address === address)?.points ?? [];
-          params = { ...op, points };
-        }
-        holder.p = curve(holder.p, params);
+          holder.p = restoreCurve(holder.p, then.p, op);
+        } else holder.p = kind === "patchAutomation" ? patchCurve(holder.p, op) : curve(holder.p, op);
       }
       changes.push({ operation: kind, track: t.id });
       continue;
     }
     const c = clip(m, op.region);
     insist(
-      !trackID || ["move", "duplicate", "create", "trimAudio"].includes(String(kind)) || c.track.id === trackID,
+      !trackID ||
+        ["move", "duplicate", "create", "trimAudio", "addAudio"].includes(String(kind)) ||
+        c.track.id === trackID,
       "Specified track and region differ.",
     );
     insist(!c.protected, "Cannot edit this region: " + c.protected);
@@ -443,6 +642,18 @@ export async function editScore(input: Buffer, a: Args, restore?: Buffer) {
         if (c.audio) insist(m.clips.filter((x) => x.audio === c.audio).length === 1, "Audio name is shared.");
         label(c, op.name);
         break;
+      case "addAudio": {
+        const next = await addMedia(m, c, op);
+        insist(
+          media.reduce((n, t) => n + t.data.length, 0) + next.media.data.length <= 300000000,
+          "Reduce the amount of new media.",
+        );
+        added = next.clip;
+        putAt(added, target, integer(op.tick));
+        label(added, op.name);
+        media.push(next.media);
+        break;
+      }
       case "audioFile": {
         const next = await replaceMedia(m, c, op);
         insist(
@@ -621,7 +832,10 @@ export async function editScore(input: Buffer, a: Args, restore?: Buffer) {
       default:
         throw Error("Unknown edit.");
     }
-    if (added) changed.add(added);
+    if (added) {
+      changed.add(added);
+      remember(added.id);
+    }
     changes.push({ operation: kind, region: c.id, newRegion: added?.id });
   }
   insist(changes.length, "No edits supplied.");
@@ -639,10 +853,19 @@ export async function editScore(input: Buffer, a: Args, restore?: Buffer) {
   const loaded = projectModel(bytes),
     after = summarizeScore(loaded);
   insist(stable(after) === stable(summarizeScore(m)), "Package failed semantic verification.");
-  return { bytes, changes, before, after, media };
+  return { bytes, changes, before, after, media, verification: expectation(loaded, controls) };
 }
 async function sourceWords(op: Args): Promise<Word[]> {
-  insist(!!op.midiPath !== Array.isArray(op.events), "Use events or midiPath and trackIndex.");
+  insist(
+    [!!op.midiPath, Array.isArray(op.events), Array.isArray(op.noteRows)].filter(Boolean).length === 1,
+    "Choose exactly one of events, noteRows, or midiPath with trackIndex.",
+  );
   if (op.midiPath) return importPerformance(String(op.midiPath), integer(op.trackIndex, 1, 4096));
+  if (Array.isArray(op.noteRows))
+    return (op.noteRows as number[][]).map((row) => {
+      insist(Array.isArray(row) && [4, 5].includes(row.length), "Use [tick,pitch,duration,velocity,channel?].");
+      const [tick, pitch, duration, velocity, channel = 1] = row;
+      return { event: eventValue({ type: "note", tick, pitch, duration, velocity, channel }) };
+    });
   return (op.events as Args[]).map((x) => ({ event: eventValue(x) }));
 }

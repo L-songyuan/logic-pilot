@@ -15,7 +15,7 @@ struct NoteRevision {
                 guard let entry = event[group] as? [Int], entry.count == 4 else { return -1 }
                 return entry[i]
             }
-            return event.int(field, -1)
+            return event.int(field == "channel" ? "ChRaw" : field, -1)
         }
         init(_ a: Obj) throws {
             row = a.int("row") - 1
@@ -23,9 +23,9 @@ struct NoteRevision {
             expected = a.int("expected", -1)
             value = a.int("value", -1)
             let timing = Self.fields[field] != nil
-            let low = field == "velocity" || field.hasPrefix("position") ? 1 : 0
-            let hi = timing ? (field.hasSuffix("Bars") ? 9999 : 960) : 127
-            guard timing || ["pitch", "velocity"].contains(field), (0..<192).contains(row),
+            let low = field == "velocity" || field == "channel" || field.hasPrefix("position") ? 1 : 0
+            let hi = timing ? (field.hasSuffix("Bars") ? 9999 : 960) : (field == "channel" ? 16 : 127)
+            guard timing || ["pitch", "velocity", "channel"].contains(field), (0..<192).contains(row),
                 (low...hi).contains(value), (low...hi).contains(expected), value != expected,
                 !timing || abs(value - expected) <= 240
             else {
@@ -50,7 +50,7 @@ struct NoteRevision {
                     v[n] = edit.value
                     expected[edit.group] = v
                 } else {
-                    expected[edit.field] = edit.value
+                    expected[edit.field == "channel" ? "ChRaw" : edit.field] = edit.value
                 }
                 guard expected.str("Status") == after[i].str("Status"),
                     ["ChRaw", "pitch", "velocity"].allSatisfy({ expected.int($0, -1) == after[i].int($0, -1) }),
@@ -130,15 +130,15 @@ extension Session {
             return observed(compact(["events": current, "state": state, "endBar": end]))
         }
         guard a.str("action") == "applySync", a.flag("confirm"), state == a.str("state"),
-            let moves = a["changes"] as? [Obj], (1...12).contains(moves.count)
+            let moves = a["changes"] as? [Obj], (1...48).contains(moves.count), moves.count * current.count <= 2304
         else {
-            throw Problem("revision_guard", "Preview the exact matching list, with up to 12 note-field edits.")
+            throw Problem("revision_guard", "Preview up to 48 edits with at most 2304 row comparisons per pass.")
         }
         let list = try moves.map(NoteRevision.Edit.init)
         var pairs = Set<String>()
         for m in list {
             guard current.indices.contains(m.row), matches(current[m.row].str("Status"), ["音符", "Note"]),
-                (NoteRevision.Edit.fields[m.field] != nil) == a.flag("allowTiming"),
+                NoteRevision.Edit.fields[m.field] == nil || a.flag("allowTiming"),
                 m.read(current[m.row]) == m.expected, pairs.insert(String(m.row) + m.field).inserted
             else {
                 throw Problem("revision_preflight", "An event, base value or target count changed.")
@@ -155,7 +155,8 @@ extension Session {
                 }
                 let request: Obj = [
                     "action": "set", "project": a.str("project"), "window": a.str("window"), "row": m.row + 1,
-                    "timing": a.flag("allowTiming"), "event": current[m.row].str("event"), "field": m.field,
+                    "timing": NoteRevision.Edit.fields[m.field] != nil, "event": current[m.row].str("event"),
+                    "field": m.field,
                     "value": m.value, "silentOnly": true,
                 ]
                 try ControlMode.checkCooperation()

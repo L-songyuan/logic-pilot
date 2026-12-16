@@ -132,9 +132,9 @@ test("All Logic output actions are background routes, including clearing retaine
   try {
     const tool = (await c.client.listTools()).tools.find((t) => t.name === "logic_hear");
     const metadata = tool._meta["local.logicpilot/mode"];
-    assert.deepEqual(metadata.read, ["status"]);
+    assert.deepEqual(metadata.read, ["status", "planSet"]);
     assert.deepEqual(metadata.interactive, []);
-    assert.deepEqual(metadata.direct, ["prepare", "listen", "audition", "forget"]);
+    assert.deepEqual(metadata.direct, ["prepare", "listen", "audition", "forget", "auditionSet", "readTake"]);
     const out = await c.call("hear", {
       action: "forget",
       project: "not-bound",
@@ -332,4 +332,181 @@ test("Two versions need separately identified takes, matching device and tick, a
     (await room.call({ ...req, project: "p2", plan: q.plan, beat: 1, absoluteTick: 3841 })).code,
     "hear_plan",
   );
+});
+
+test("one retained continuous take is paged losslessly without invoking another capture", async () => {
+  const wav = readFileSync(wave(root, "continuous", 13, sine(263.4), { rate: 24000 }));
+  const f = simulated();
+  f.bank.current = { ...sample(wav), frames: 13 * 24000, endDeviceFrame: 48000 + 13 * 24000 };
+  const q = { ...args, retain: true, durationMs: 13000 };
+  assert(validate("logic_hear", { ...q, retain: false, action: "status" }));
+  const p = await f.room.call({ ...q, action: "status" });
+  const first = await f.room.call({ ...req, ...q, plan: p.plan });
+  assert.equal(first.status, "verified", JSON.stringify(first).slice(0, 230));
+  assert.equal(first.nextFrame, 12 * 24000);
+  assert.equal(first.fullTake.sha256, sha(wav));
+  const measured = await f.room.analyze("reference", {
+    action: "compare",
+    project: q.project,
+    receipt: first.receipt,
+    otherReceipt: first.receipt,
+    start: 12,
+    otherStart: 1,
+    seconds: 0.55,
+  });
+  assert.equal(measured.status, "observed", measured.message);
+  assert.equal(measured.analysis.start, 12);
+  assert.equal(measured.reference.start, 1);
+  assert.equal(measured.sources[0].analysisFirstFrame, 288000);
+  assert.equal(measured.sources[0].analysisFrames, 13200);
+  assert.equal(measured.sources[0].sha256, first.fullTake.sha256);
+  const a = {
+    action: "readTake",
+    project: q.project,
+    receipt: first.receipt,
+    confirm: true,
+    includeAudio: true,
+    firstFrame: first.nextFrame,
+  };
+  const tail = await f.room.call(a);
+  assert.equal(tail.status, "verified");
+  assert.equal(tail.nextFrame, null);
+  assert.equal(tail.frames, 24000);
+  const pcm = [first, tail].map((x) => {
+    const b = Buffer.from(x._audio, "base64");
+    assert.equal(sha(b), x.sha256);
+    assert.equal(b.readUInt32LE(40), b.length - 44);
+    return b.subarray(44);
+  });
+  assert.deepEqual(Buffer.concat(pcm), wav.subarray(44));
+  for (const edit of [
+    { project: "other" },
+    { firstFrame: 13 * 24000 },
+    { includeAudio: false },
+    { confirm: false },
+  ]) {
+    assert.equal((await f.room.call({ ...a, ...edit })).status, "refused");
+  }
+  f.room.clear();
+  assert.equal((await f.room.call(a)).status, "refused");
+  assert.equal(f.writes.length, 1);
+});
+function setFixture() {
+  const tracks = [
+    { track: "t1", solo: false, name: "低音" },
+    { track: "t2", solo: false, name: "高音" },
+  ];
+  const state = { heard: 0, soloWrites: 0, failAt: 0, conflict: false };
+  const room = new Hearing(async (op, a) => {
+    if (op === "snapshot")
+      return {
+        status: "observed",
+        mode: "background",
+        project: req.project,
+        pid: req.expectedPID,
+        windows: [{ window: "w", document: "file:///Fixture.logicx", arrange: true, edited: false }],
+        transport: { play: false, record: false, position: "1" },
+        tracks: structuredClone(tracks),
+        regions: [],
+      };
+    if (op === "batch") {
+      for (const row of a.changes) assert.equal(tracks.find((t) => t.track === row.track).solo, row.expected);
+      if (a.action === "preview") return { status: "observed", plan: "solo" };
+      assert.equal(a.plan, "solo");
+      for (const row of a.changes) tracks.find((t) => t.track === row.track).solo = row.target;
+      state.soloWrites++;
+      return { status: "verified" };
+    }
+    assert.equal(op, "hear");
+    const context = {
+      soloTrack: a.soloTrack,
+      solo: tracks.filter((x) => x.solo).map((t) => t.name),
+      dirty: false,
+    };
+    if (a.action === "status") return { ...meta, status: "observed", source: "logic_process_output", context };
+    state.heard++;
+    if (state.conflict) tracks[1].solo = true;
+    if (state.failAt === state.heard) return { status: "uncertain", code: "interrupted" };
+    return { ...sample(), observedStart: { bar: a.bar, beat: 1 }, context };
+  });
+  const plan = () =>
+    room.call({
+      action: "planSet",
+      project: req.project,
+      retain: true,
+      clips: tracks.map((t, i) => ({ bar: i + 1, durationMs: 1000, soloTrack: t.track, expectedName: t.name })),
+    });
+  const act = (p) => ({
+    project: req.project,
+    action: "auditionSet",
+    plan: p.plan,
+    expectedPID: req.expectedPID,
+    confirm: true,
+    allowCapture: true,
+    allowSound: true,
+    allowSystemPrompt: true,
+    includeAudio: true,
+    allowSolo: true,
+  });
+  return { room, tracks, state, plan, act };
+}
+test("two preflighted solo excerpts return two checked streams and restore the original state", async () => {
+  const f = setFixture(),
+    p = await f.plan();
+  assert(p.requiresSoloPermission);
+  const a = f.act(p);
+  assert(!validate("logic_hear", a));
+  assert(validate("logic_hear", { ...a, clips: [] }));
+  const out = await f.room.call(a);
+  assert.equal(out.status, "verified", JSON.stringify(out).slice(0, 180));
+  assert.equal(out._clips.length, 2);
+  assert.equal(out.clips[1].soloTrack, "t2");
+  assert(out.soloRestored && out.playheadRestored);
+  assert(!f.tracks.some((x) => x.solo));
+  assert.equal((await f.room.call(a)).status, "refused");
+  assert.equal(f.state.heard, 2);
+  assert.equal(f.state.soloWrites, 4);
+  f.room.clear();
+});
+test("solo authorization, interruption cleanup and concurrent human solo takeover fail closed", async () => {
+  const f = setFixture();
+  assert.equal((await f.room.call({ ...f.act(await f.plan()), allowSolo: false })).status, "refused");
+  assert.equal(f.state.soloWrites, 0);
+  f.state.failAt = 2;
+  const out = await f.room.call(f.act(await f.plan()));
+  assert.equal(out.status, "partial");
+  assert(!out._clips && out.soloRestored && f.tracks.every((x) => !x.solo));
+  const g = setFixture();
+  g.state.conflict = true;
+  const conflict = await g.room.call(g.act(await g.plan()));
+  assert.equal(conflict.status, "partial");
+  assert.equal(conflict.soloRestored, false);
+  assert.equal(g.state.soloWrites, 1);
+  assert.equal(g.state.heard, 1);
+  assert(!conflict._clips);
+});
+test("mixed labeled reference preview keeps original take proof separate from preview hashes", async () => {
+  const f = simulated();
+  const take = await f.room.call(await f.plan(true));
+  const path = wave(root, "comparison", 1, sine(300, 0.045), { rate: 24000 });
+  const a = {
+    project: req.project,
+    action: "preview",
+    seconds: 0.65,
+    includeAudio: true,
+    clips: [
+      { path, origin: "reference_file" },
+      { receipt: take.receipt, start: 0.1 },
+    ],
+  };
+  const r = await new ListeningRoom().call(f.room.comparison(a));
+  assert.equal(r.audioOrigin, "mixed_sources");
+  assert.equal(r.sources[1].takeSHA256, take.sha256);
+  assert.equal(r.sources[0].origin, "reference_file");
+  assert(r.matched);
+  for (const [i, b] of r._clips.entries())
+    assert.equal(sha(Buffer.from(b, "base64")), r.sources[i].previewSHA256);
+  for (const action of ["blind", "export"]) assert.throws(() => f.room.comparison({ ...a, action }));
+  assert.throws(() => f.room.comparison({ ...a, clips: [{ path }, { receipt: take.receipt }] }));
+  f.room.clear();
 });

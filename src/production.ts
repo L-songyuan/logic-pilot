@@ -164,17 +164,40 @@ export async function auditPackage(input: Package, m: Score, signal?: AbortSigna
     scope: "Stored slots only. Version, authorization and playback require separate confirmation.",
   });
   const aux = all.returns;
+  const detectors = chain.flatMap((t) =>
+    t.plugins.flatMap((p) => {
+      const side = p.sidechain;
+      if (!side || side.kind === "internal") return [];
+      const sources = side.bus
+        ? all.tracks.filter((x) => x.sends.some((s) => s.bus === side.bus && s.volumeDb !== null))
+        : [];
+      return [
+        {
+          target: t.name,
+          slot: p.slot,
+          key: side,
+          from: sources.map((v) => v.name),
+          confirmed:
+            side.kind === "bus" &&
+            aux.filter((x) => x.input === side.bus).length === 1 &&
+            sources.length === 1 &&
+            sources[0].id !== t.id,
+        },
+      ];
+    }),
+  );
   const broken = chain.filter(
     (t) =>
       (t.kind === "output" ? t.output !== -1 : t.output !== 0) ||
       t.sends.some((s) => aux.filter((a) => a.input === s.bus).length !== 1),
   );
-  add("routing", broken.length || !all.output ? "review" : "ok", {
+  add("routing", broken.length || !all.output || detectors.some((v) => !v.confirmed) ? "review" : "ok", {
+    compressorSidechains: detectors,
     returns: aux.map((t) => ({ name: t.name, input: t.input })),
     check: broken.map((t) => t.name),
     stereoOutput: !!all.output,
     scope:
-      "Direct stereo paths and recognized saved sends. External routing and sidechains require separate inspection.",
+      "Saved stereo paths, sends and dedicated Compressor bus keys. Actual routing and gain reduction require listening.",
   });
   const ids = new Map<string, string[]>();
   for (const r of m.rs.filter((x) => x.tag === "UCuA")) {

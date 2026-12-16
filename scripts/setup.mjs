@@ -83,6 +83,13 @@ function own(dir, files) {
     { mode: 0o600, flag: "wx" },
   );
 }
+const skillFiles = [
+  "SKILL.md",
+  "agents/openai.yaml",
+  "references/projects.md",
+  "references/devices.md",
+  "references/listening.md",
+];
 function preflight() {
   const [major, minor] = process.versions.node.split(".").map(Number);
   insist(
@@ -102,7 +109,7 @@ function preflight() {
   for (const dir of [runtime, skill])
     insist(!existsSync(dir) || isOurs(dir), "Name collision. Left unchanged: " + dir);
   if (action === "install") {
-    for (const f of [...files, "skills/logic-pro/SKILL.md", "skills/logic-pro/agents/openai.yaml"]) {
+    for (const f of [...files, ...skillFiles.map((f) => "skills/logic-pro/" + f)]) {
       insist(statSync(join(root, f)).isFile(), "Missing " + f + ". Build from source first.");
     }
     const json = JSON.parse(readFileSync(join(root, "package.json")));
@@ -160,7 +167,7 @@ function setup() {
       const ss = join(stage, "skill");
       cpSync(join(root, "skills/logic-pro"), ss, { recursive: true, errorOnExist: true, force: false });
       own(join(stage, "server"), files);
-      own(ss, ["SKILL.md", "agents/openai.yaml"]);
+      own(ss, skillFiles);
       const check = run(join(stage, "server/logic-pilot"), ["tools"]);
       insist(
         check.status === 0 && JSON.parse(check.stdout).some((x) => x.name === "logic_state"),

@@ -4,7 +4,7 @@ import { insist, stable } from "./local.ts";
 
 type Visible = LiveNote & { row: number };
 type Move = { row: number; field: string; expected: number; value: number };
-const fields = [
+export const timingFields = [
   "positionBars",
   "positionBeats",
   "positionDivisions",
@@ -15,7 +15,7 @@ const fields = [
   "lengthTicks",
 ];
 const ticks = (n: number) => Math.round(960 * n);
-function grid(n: number, ctx: Context, duration: boolean) {
+export function grid(n: number, ctx: Context, duration: boolean) {
   const [top, bottom] = ctx.meter.split("/").map(Number),
     beat = 3840 / bottom,
     bar = top * beat,
@@ -108,7 +108,7 @@ export function timingNotes(
     for (const k of changed) wanted[k] = b[k];
     const start = cells(c, ctx),
       stop = cells(wanted, ctx);
-    const changedCells = fields.flatMap((_, j) => (start[j] === stop[j] ? [] : [j]));
+    const changedCells = timingFields.flatMap((_, j) => (start[j] === stop[j] ? [] : [j]));
     insist(
       changedCells.length <= 4 &&
         changedCells.every((j) => Math.abs(stop[j] - start[j]) <= 240 && Math.max(stop[j], start[j]) <= 9999),
@@ -141,7 +141,8 @@ export function timingNotes(
     }
     const steps = path(start, changedCells);
     insist(steps, "Cannot safely change these fields without passing another event. Split this revision.");
-    for (const j of steps) moves.push({ row: c.row, field: fields[j], expected: start[j], value: stop[j] });
+    for (const j of steps)
+      moves.push({ row: c.row, field: timingFields[j], expected: start[j], value: stop[j] });
     f.start = wanted.start;
     f.duration = wanted.duration;
   }

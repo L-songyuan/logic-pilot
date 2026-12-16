@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { ReadPipe } from "./read-pipe.ts";
 import { fileURLToPath } from "node:url";
 import type { Args } from "./catalog.ts";
 export type Outcome = { status: string; [k: string]: unknown };
@@ -10,7 +11,14 @@ export function failed(out: Outcome) {
 }
 const bridge = fileURLToPath(new URL("../dist/logic-bridge", import.meta.url));
 const LIMIT = 14 * 1024 * 1024;
+let reads: ReadPipe | undefined;
+export function useReadPipe(enabled: boolean) {
+  reads?.stop();
+  reads = enabled ? new ReadPipe() : undefined;
+}
 export function native(op: string, args: Args, signal?: AbortSignal, cooperate = false): Promise<Outcome> {
+  const read = cooperate ? undefined : reads?.read(bridge, op, args, signal);
+  if (read) return read;
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve(problem("cancelled", "Cancelled before dispatch."));
     const child = spawn(bridge, [], {
@@ -25,10 +33,10 @@ export function native(op: string, args: Args, signal?: AbortSignal, cooperate =
     const kill = (why: string) => {
       if (!done && !reason) {
         reason = why;
-        if (op === "hear") {
+        if (op === "hear" || (op === "events" && args.action === "applySequence")) {
           // Allow the native transport cleanup to finish before the process exits.
           child.kill("SIGUSR1");
-          if (args.action !== "audition")
+          if (!["audition", "applySequence"].includes(String(args.action)))
             setTimeout(() => {
               if (child.exitCode === null && !done) child.kill("SIGKILL");
             }, 3000).unref();
@@ -38,7 +46,7 @@ export function native(op: string, args: Args, signal?: AbortSignal, cooperate =
     const abort = () => kill("cancelled");
     const timeout = setTimeout(
       () => kill("timeout"),
-      op === "hear"
+      op === "hear" || (op === "events" && args.action === "applySequence")
         ? 90000
         : op === "mix" || (op === "project" && args.action === "checkpoint")
           ? 55000
@@ -54,7 +62,7 @@ export function native(op: string, args: Args, signal?: AbortSignal, cooperate =
     };
     child.stdout.on("data", (chunk: Buffer) => {
       bytes += chunk.length;
-      if (bytes > LIMIT) kill("oversize");
+      if (bytes > (op === "hear" && args.retain === true ? 34 * 1024 * 1024 : LIMIT)) kill("oversize");
       else chunks.push(chunk);
     });
     child.stderr.on("data", (c: Buffer) => {

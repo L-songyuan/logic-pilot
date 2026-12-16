@@ -131,7 +131,48 @@ struct LogicBridge {
         default: throw Problem("unknown_operation", "No matching native operation.")
         }
     }
+    // A private pipe owned by one stdio server. Read-only even when the
+    // caller has enabled interactive mode. No AX handles survive a request.
+    static func serveReads() {
+        let stdout = FileHandle.standardOutput
+        stdout.write(Data("LP-READ-1\n".utf8))
+        let views = Set(["state", "snapshot", "doctor", "mode"])
+        let queries = [
+            "tracks": "list", "regions": "list", "events": "list",
+            "mixer": "list", "plugins": "windows", "template": "inspect", "transport": "get",
+        ]
+        while let line = readLine() {
+            autoreleasepool {
+                _ = RunLoop.current.run(mode: .default, before: Date())
+                Dispatch.writes.removeAll()
+                let out: Obj
+                do {
+                    guard line.utf8.count <= 65536,
+                        let input = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? Obj,
+                        let args = input["args"] as? Obj
+                    else { throw Problem("invalid_input", "Expected a short read request.") }
+                    let op = input.str("op")
+                    guard views.contains(op) || queries[op] == args.str("action") else {
+                        throw Problem("read_only", "This pipe accepts read operations only.")
+                    }
+                    out = try run(input)
+                } catch let p as Problem { out = Dispatch.failure(p) } catch {
+                    out = Dispatch.failure(Problem("native_error", error.localizedDescription))
+                }
+                let data =
+                    (try? JSONSerialization.data(
+                        withJSONObject: out, options: [.sortedKeys, .withoutEscapingSlashes]))
+                    ?? Data(#"{"status":"uncertain","code":"encoding"}"#.utf8)
+                stdout.write(data)
+                stdout.write(Data([10]))
+            }
+        }
+    }
     static func main() {
+        if CommandLine.arguments.dropFirst().first == "--serve-reads" {
+            serveReads()
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "--progress-panel" {
             ProgressPanel.run()
             return

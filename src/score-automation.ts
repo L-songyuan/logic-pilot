@@ -124,3 +124,98 @@ export function curve(data: Buffer, a: Args) {
   );
   return out;
 }
+
+// Assemble an address from its original raw words (including curve extension
+// records) without decoding and re-encoding any unrelated lane.
+function assemble(entries: Segment[]) {
+  insist(entries.length <= 200000, "Reduce automation density.");
+  return Buffer.concat([...entries.sort((a, b) => a.tick - b.tick).map((e) => e.raw), endWord]);
+}
+export function restoreCurve(current: Buffer, previous: Buffer, op: Args) {
+  const address = addressOf(op);
+  const restored = assemble([
+    ...segments(current).filter((x) => x.address !== address),
+    ...segments(previous).filter((x) => x.address === address),
+  ]);
+  const digest = (b: Buffer) => lanes(b).find((x) => x.address === address)?.digest;
+  insist(digest(restored) === digest(previous), "Lane restore changed raw curve records.");
+  return restored;
+}
+
+// Retain original nodes and cached words in untouched intervals. A changed
+// interval is reinterpolated between the resulting user-visible nodes.
+export function patchCurve(data: Buffer, op: Args) {
+  const address = addressOf(op);
+  const original = lanes(data).find((l) => l.address === address);
+  const edits = op.nodes as Args[];
+  insist(
+    original && original.digest === op.laneDigest && Array.isArray(edits) && edits.length,
+    "Read the current automation lane digest and specify node edits.",
+  );
+  const points = new Map(original.points.map((x) => [x.tick, x.value]));
+  const ids = new Set<number>();
+  insist(points.size === original.points.length, "Ambiguous coincident automation nodes.");
+  const pending = new Map<number, number>();
+  for (const edit of edits) {
+    const tick = integer(edit.tick);
+    insist(!ids.has(tick), "Edit each original node once.");
+    ids.add(tick);
+    const old = points.get(tick);
+    if (edit.insert) {
+      insist(
+        old === undefined &&
+          edit.value !== undefined &&
+          !edit.remove &&
+          edit.toTick === undefined &&
+          edit.expected === undefined,
+        "Choose a vacant tick and one value for insertion.",
+      );
+    } else {
+      insist(
+        old !== undefined && (edit.expected === undefined || edit.expected === old),
+        "Missing or changed node.",
+      );
+      points.delete(tick);
+    }
+    if (edit.remove) {
+      insist(edit.toTick === undefined && edit.value === undefined, "Remove or update, not both.");
+      continue;
+    }
+    const dest = edit.toTick === undefined ? tick : integer(edit.toTick);
+    insist(!pending.has(dest), "Multiple automation nodes at the same tick.");
+    pending.set(dest, Number(edit.value ?? old));
+  }
+  for (const [tick, value] of pending) {
+    insist(!points.has(tick), "Destination is occupied.");
+    points.set(tick, value);
+  }
+  const next = [...points].map(([tick, value]) => ({ tick, value })).sort((a, b) => a.tick - b.tick);
+  const built = curve(data, { ...op, points: next });
+  const same = new Set<number>(),
+    untouched = new Set<number>();
+  const originalIndex = new Map(original.points.map((x, i) => [x.tick, i]));
+  for (const [i, p] of next.entries()) {
+    const oi = originalIndex.get(p.tick);
+    if (oi === undefined || original.points[oi].value !== p.value) continue;
+    untouched.add(p.tick);
+    const x = original.points[oi + 1],
+      y = next[i + 1];
+    if ((!x && !y) || (x && y && x.value === y.value && x.tick === y.tick)) same.add(p.tick);
+  }
+  const select = (source: Buffer, keep: boolean) => {
+    let owner = -1;
+    return segments(source).filter((x) => {
+      if (x.address !== address) return !keep;
+      if (x.node) owner = x.tick;
+      return (x.node ? untouched : same).has(owner) === keep;
+    });
+  };
+  const out = assemble([...select(data, true), ...select(built, false)]);
+  const after = lanes(out).find((l) => l.address === address)?.points ?? [];
+  insist(
+    after.length === next.length &&
+      after.every((p, i) => p.tick === next[i].tick && Math.abs(p.value - next[i].value) < 0.01),
+    "Patched node verification failed.",
+  );
+  return out;
+}

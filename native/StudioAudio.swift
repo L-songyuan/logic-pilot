@@ -74,8 +74,8 @@ struct StudioPCM {
     }
     /// Preview only. Apply one fixed, disclosed gain. Keep the original
     /// duration and measure the actual quantized samples, not just the input.
-    func audition(gainDb: Double) throws -> (Data, StudioMeasurement) {
-        guard count <= 1_152_000, gainDb.isFinite, gainDb <= 18 else {
+    func audition(gainDb: Double, frameLimit: Int = 1_152_000) throws -> (Data, StudioMeasurement) {
+        guard count <= frameLimit, gainDb.isFinite, gainDb <= 18 else {
             throw Problem("audio_budget", "Shorten the audition excerpt.")
         }
         let gain = studioAmplitude(gainDb)
