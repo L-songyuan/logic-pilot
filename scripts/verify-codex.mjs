@@ -122,6 +122,7 @@ try {
       assert.ok(data.readActions.mix.includes("suggest"));
       assert.ok(data.readActions.hear.includes("status"));
       assert.ok(data.backgroundActions.hear.includes("audition"));
+      assert.ok(data.backgroundActions.hear.includes("forget"));
       assert.ok(data.backgroundActions.rack.includes("restore"));
       assert.ok(data.readActions.ear.includes("challenge"));
       assert.ok(data.readActions.match.includes("fit"));

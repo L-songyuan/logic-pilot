@@ -127,6 +127,25 @@ test("Process-only audio requires fresh consent and rejects changed contents, id
   }
   assert.equal(safe("logic_hear", { action: "status" }), true);
 });
+test("All Logic output actions are background routes, including clearing retained memory", async () => {
+  const c = await connect();
+  try {
+    const tool = (await c.client.listTools()).tools.find((t) => t.name === "logic_hear");
+    const metadata = tool._meta["local.logicpilot/mode"];
+    assert.deepEqual(metadata.read, ["status"]);
+    assert.deepEqual(metadata.interactive, []);
+    assert.deepEqual(metadata.direct, ["prepare", "listen", "audition", "forget"]);
+    const out = await c.call("hear", {
+      action: "forget",
+      project: "not-bound",
+      receipt: "unused",
+      confirm: true,
+    });
+    assert.equal(out.code, "hear_receipt");
+  } finally {
+    await c.close();
+  }
+});
 test("No replay after failed verification, no media returned when a server reports partial work", async () => {
   const f = simulated(),
     q = await f.plan();
