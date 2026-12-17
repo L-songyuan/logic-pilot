@@ -1,0 +1,12 @@
+// Install and distribute the same skill. Exclude interpreter caches and local working files.
+export const skillFiles = [
+  "SKILL.md",
+  "agents/openai.yaml",
+  "references/projects.md",
+  "references/devices.md",
+  "references/listening.md",
+  "references/transcription.md",
+  "references/sound-design.md",
+  "scripts/contour.py",
+  "scripts/compare.py",
+];

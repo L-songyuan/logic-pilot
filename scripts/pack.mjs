@@ -15,6 +15,7 @@ import { dirname, join, relative } from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { skillFiles } from "./skill-files.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const product = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -49,11 +50,7 @@ const base = [
   "docs/操作手册.html",
   "docs/参数映射.md",
   "assets/PilotTargets.js",
-  "skills/logic-pro/SKILL.md",
-  "skills/logic-pro/references/devices.md",
-  "skills/logic-pro/references/projects.md",
-  "skills/logic-pro/references/listening.md",
-  "skills/logic-pro/agents/openai.yaml",
+  ...skillFiles.map((f) => "skills/logic-pro/" + f),
   "examples/pilot.mid.json",
   "examples/自动化曲线.json",
 ];

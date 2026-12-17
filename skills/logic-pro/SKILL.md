@@ -1,6 +1,6 @@
 ---
 name: logic-pro
-description: 通过 Logic Pilot MCP 读取或操作本机 Logic Pro 工程、收发 MIDI、调整插件和混音、取回实际工程音频或比较参考文件。纯音乐理论问题无需使用。
+description: 用 Logic Pilot MCP 读取和编辑本机 Logic Pro 工程、扒谱与扒带、制作 MIDI、设计音色和包络、调整混音、取回工程音频或对照参考曲。纯音乐理论问题无需使用。
 ---
 
 # Logic Pro 协作
@@ -29,6 +29,8 @@ description: 通过 Logic Pilot MCP 读取或操作本机 Logic Pro 工程、收
 
 ## 按任务读取
 
+- 从参考录音扒谱、扒带或重制时读[参考曲与扒谱](references/transcription.md)。只要谱或 MIDI 就止于转录。参考曲只用于分析和对照，成品音源须独立，只有本次明确许可的人声例外。
+- 设计动态音色、鼓组、弯音、闪避或自动化时读[声音与曲线](references/sound-design.md)。原创和局部修改也可单独用。单独做混音与母带对照只按需读下方试听指南。普通工程控制不展开这些流程，不自动跑 Python。
 - [工程编辑与恢复](references/projects.md) 涵盖新增轨道、自动化、侧链、事件列表、版本切换、检查点和协作进度。
 - [控制台与音频单元](references/devices.md) 涵盖 MCU、AU 实例、Vital、Alchemy、Retro Synth 和控制器映射。实例编号不能替代宿主和目标检查。
 - [实际取音和对照](references/listening.md) 涵盖单段、分轨、多区间、长片段和参考文件。只有 `sourceVerified` 为真、来源为 Logic 进程且确实收到并听过 WAV，才能陈述真实工程的听感。

@@ -74,8 +74,15 @@ try {
     assert.ok(inventory.find((t) => t.name === name));
   assert.ok(inventory.find((t) => t.name === "logic_sync"));
   assert.ok(existsSync(join(skill, "SKILL.md")));
-  for (const name of ["devices", "projects", "listening"])
+  for (const name of ["devices", "projects", "listening", "transcription", "sound-design"])
     assert.ok(existsSync(join(skill, "references", name + ".md")));
+  for (const name of ["contour.py", "compare.py"]) {
+    assert.deepEqual(
+      readFileSync(join(skill, "scripts", name)),
+      readFileSync(join(root, "skills/logic-pro/scripts", name)),
+    );
+  }
+  assert(!existsSync(join(skill, "scripts", "__pycache__")));
   const previous = setup("install");
   assert.ok(existsSync(join(previous.backup, "previous/server/logic-pilot")));
   assert.ok(existsSync(join(previous.backup, "previous/skill/SKILL.md")));

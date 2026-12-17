@@ -6,7 +6,6 @@ import {
   existsSync,
   mkdirSync,
   renameSync,
-  cpSync,
   rmSync,
   lstatSync,
   statSync,
@@ -17,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
+import { skillFiles } from "./skill-files.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const action = process.argv[2],
@@ -83,13 +83,6 @@ function own(dir, files) {
     { mode: 0o600, flag: "wx" },
   );
 }
-const skillFiles = [
-  "SKILL.md",
-  "agents/openai.yaml",
-  "references/projects.md",
-  "references/devices.md",
-  "references/listening.md",
-];
 function preflight() {
   const [major, minor] = process.versions.node.split(".").map(Number);
   insist(
@@ -165,7 +158,10 @@ function setup() {
       }
       for (const f of ["logic-pilot", "dist/logic-bridge"]) chmodSync(join(stage, "server", f), 0o700);
       const ss = join(stage, "skill");
-      cpSync(join(root, "skills/logic-pro"), ss, { recursive: true, errorOnExist: true, force: false });
+      for (const f of skillFiles) {
+        mkdir(dirname(join(ss, f)));
+        copyFileSync(join(root, "skills/logic-pro", f), join(ss, f));
+      }
       copyFileSync(join(root, "LICENSE"), join(ss, "LICENSE"));
       own(join(stage, "server"), files);
       own(ss, [...skillFiles, "LICENSE"]);
