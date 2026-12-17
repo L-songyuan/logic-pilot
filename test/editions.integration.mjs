@@ -192,6 +192,28 @@ try {
     { op: "mix", track: "$parent", volumeDb: -12 },
   ]);
   assert.equal(stacked.tracks[0].kind, "stack");
+  const sum = stacked.returns.find((t) => t.name === name);
+  const targets = [first.id, audio.id, sum.id, stacked.output.id];
+  const inserts = await commit(
+    stacked,
+    "立体声插入",
+    targets.map((track) => ({ op: "insert", track, slot: 2, plugin: "ChromaVerb" })),
+  );
+  const inserted = [...inserts.tracks, ...inserts.returns, inserts.output].filter((t) =>
+    targets.includes(t.id),
+  );
+  assert.equal(inserted.length, 4);
+  for (const t of inserted) {
+    const r = t.plugins.find((p) => p.slot === 2);
+    assert.deepEqual([r.name, r.inputChannels, r.outputChannels], ["ChromaVerb", 2, 2]);
+  }
+  assert.deepEqual(inserts.tracks[0].plugins, inserts.returns.find((t) => t.id === sum.id).plugins);
+  const swapped = await commit(stacked, "立体声替换", [
+    { op: "insert", track: sum.id, slot: 2, plugin: "Channel EQ", as: "$eq" },
+    { op: "replacePlugin", track: sum.id, slot: 2, plugin: "ChromaVerb", expectedPluginDigest: "$eq" },
+  ]);
+  assert.deepEqual(swapped.tracks[0].plugins, swapped.returns.find((t) => t.id === sum.id).plugins);
+  assert.equal(swapped.tracks[0].plugins[0].inputChannels, 2);
   assert.deepEqual(
     stacked.tracks.slice(1, 3).map((t) => [t.depth, t.output]),
     [

@@ -55,6 +55,17 @@ try {
   assert(state.length > 0);
   assert.deepEqual(storedProgram(vital), state);
   const audit = await c.call("score", { action: "inspect", source: check.source });
+  assert.deepEqual(audit.stereoConflicts, []);
+  assert.deepEqual(preview.stereoRepairs, created.stereoRepairs);
+  for (const fix of created.stereoRepairs) {
+    const row = [...audit.tracks, ...audit.returns, audit.output].find((t) => t.id === fix.track);
+    const verb = row.plugins.find((p) => p.slot === fix.slot);
+    assert.deepEqual([verb.name, verb.inputChannels, verb.outputChannels], ["ChromaVerb", 2, 2]);
+  }
+  await assert.rejects(
+    prepareDirect(check.source, created.projectDataSHA256),
+    /No legacy devices or stereo conflicts/,
+  );
   assert.deepEqual(audit.metadata.AudioFiles, ["Audio Files/音频占位.wav"]);
   const changed = join(tmp, "invalid");
   const { data } = presetBlock(bridge);

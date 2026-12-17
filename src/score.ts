@@ -8,7 +8,7 @@ import { insist, readLocal, sha, stable, folderPath, nameOf, saveNew, makeDir } 
 import { projectModel, describeClip, tickFromBar, unique } from "./score-format.ts";
 import { clip, editScore, summarizeScore } from "./score-edit.ts";
 import { eventKey, integer, smf } from "./score-events.ts";
-import { pluginFields, selectTrack } from "./score-plugins.ts";
+import { pluginFields, selectTrack, stereoConflicts } from "./score-plugins.ts";
 import { lanes } from "./score-automation.ts";
 import { readMaps } from "./score-maps.ts";
 import { compareSaved } from "./score-check.ts";
@@ -316,6 +316,7 @@ export async function score(a: Args, signal?: AbortSignal): Promise<Outcome> {
         status: "observed",
         ...identity,
         ...summarizeScore(m),
+        stereoConflicts: stereoConflicts(m),
         metadata: await header(source),
         tick: a.bar
           ? tickFromBar(Number(a.bar), Number(a.beat ?? 1), Number(a.subTick ?? 0), maps.meters)

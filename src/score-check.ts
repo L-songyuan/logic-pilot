@@ -106,6 +106,17 @@ export async function compareSaved(
     }
     const before = expected.points[id],
       after = actual[id];
+    // Pre-3.1.2 receipts recorded slot identity and bypass but no I/O counts.
+    // Compare only that historical scope without weakening new receipts.
+    if (
+      id.startsWith("chain/") &&
+      Array.isArray(before) &&
+      Array.isArray(after) &&
+      before.every((p) => p && typeof p === "object" && !("inputChannels" in p) && !("outputChannels" in p))
+    ) {
+      const legacy = after.map(({ inputChannels, outputChannels, ...entry }) => entry);
+      if (stable(before) === stable(legacy)) continue;
+    }
     if (
       id.startsWith("parameter/") &&
       typeof before === "number" &&

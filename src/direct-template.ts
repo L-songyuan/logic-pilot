@@ -14,10 +14,11 @@ import {
   unique,
 } from "./score-format.ts";
 import { insist, readLocal, sha, stable, saveNew } from "./local.ts";
-import { bus, returns } from "./score-plugins.ts";
+import { bus, pluginEdit, returns, stereoConflicts, stockLoader } from "./score-plugins.ts";
 
 const exec = promisify(execFile);
 export const directFolder = "电子制作（直连）";
+export const stereoFolder = "电子制作（立体声直连）";
 export const projectCore = join("Alternatives", "000", "ProjectData");
 export function pilotUnits(m: Score) {
   return m.rs.filter(
@@ -107,7 +108,6 @@ export async function prepareDirect(source: string, digest: string, signal?: Abo
     "Use an empty Logic 13.0.1 starter without MIDI or automation.",
   );
   const own = pilotUnits(m);
-  insist(own.length > 0, "No legacy devices to migrate.");
   const donors = all.flatMap((t) => t.plugins).filter((r) => effectName(r) === "Vital");
   const replacements: string[] = [],
     removed: string[] = [];
@@ -164,7 +164,8 @@ export async function prepareDirect(source: string, digest: string, signal?: Abo
     const n = link.p.readUInt16LE(8),
       old = link.p.toString("utf16le", 10, 10 + 2 * n);
     insist(
-      old === "Pilot Bell.wav" && link.p.toString("ascii", 10 + 2 * n, 14 + 2 * n) === "LFUA",
+      (old === "Pilot Bell.wav" || old === "音频占位.wav") &&
+        link.p.toString("ascii", 10 + 2 * n, 14 + 2 * n) === "LFUA",
       "Unexpected template media.",
     );
     const sound = await readLocal(join(source, "Media", "Audio Files", old), [".wav"], 1024 * 1024, signal);
@@ -179,19 +180,30 @@ export async function prepareDirect(source: string, digest: string, signal?: Abo
     const file = "音频占位.wav";
     link.p = Buffer.concat([link.p.subarray(0, 10), Buffer.from(file, "utf16le"), link.p.subarray(10 + 2 * n)]);
     link.p.writeUInt16LE(file.length, 8);
-    media = { old, file, sha256: sha(sound) };
+    if (old !== file) media = { old, file, sha256: sha(sound) };
   }
-  const bytes = pack(m.format),
+  // Rebuild the channel lists after removing legacy devices. Only migrate
+  // recognized conflicts in an explicitly requested empty starter copy.
+  const direct = projectModel(pack(m.format));
+  const stereoRepairs = stereoConflicts(direct);
+  const loadStock = stockLoader();
+  insist(own.length || stereoRepairs.length, "No legacy devices or stereo conflicts to migrate.");
+  for (const target of stereoRepairs) {
+    signal?.throwIfAborted();
+    await pluginEdit(direct, { ...target, op: "repairStereo" }, undefined, loadStock);
+  }
+  const bytes = pack(direct.format),
     check = projectModel(bytes);
   insist(
     !pilotUnits(check).length &&
+      !stereoConflicts(check).length &&
       stable(musical) ===
         stable(
           check.tracks.map((t) => ({ id: t.id, name: t.name, pan: t.strip.p[89], volume: t.strip.p[85] })),
         ),
     "Residual Pilot unit or unexpected mixer change.",
   );
-  return { bytes, removed, replacements, media, projectDataSHA256: sha(bytes) };
+  return { bytes, removed, replacements, stereoRepairs, media, projectDataSHA256: sha(bytes) };
 }
 export async function installDirectCopy(copy: string, plan: Awaited<ReturnType<typeof prepareDirect>>) {
   const folder = join(copy, "Alternatives/000");

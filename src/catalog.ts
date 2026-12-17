@@ -1218,7 +1218,7 @@ const templateProfile = obj(
 );
 add(
   "template",
-  "Reuse an intact, saved .logicx project as an offline template. standard verifies a direct-instrument starter. previewDirect/createDirect migrates an empty captured source template into a new directory without Pilot audio/MIDI units. Optional diskSnapshot pins the exact saved digest for offline copying only, excluding any live edits. blueprint suggests a trio or layout=studio for six channels, direct instruments, effects and returns. For capture use preview with source=.logicx, name, new directory and optional profile. For a new independent project use previewInstance with source=template folder. Repeat with capture/instantiate, plan, confirm. inspect rechecks the sealed folder. compare reads visible channel labels against an existing project. Preserves preconfigured inserts and buses, never installs or opens anything. External assets may be needed.",
+  "Reuse an intact, saved .logicx project as an offline template. standard verifies a direct-instrument starter and reports stereoConflicts. previewDirect/createDirect copies a sealed empty starter without Pilot processors and repairs confirmed stereo ChromaVerb mismatches. Optional diskSnapshot pins the exact saved digest for offline copying only, excluding any live edits. blueprint suggests a trio or layout=studio for six channels, direct instruments, effects and returns. For capture use preview with source=.logicx, name, new directory and optional profile. For a new independent project use previewInstance with source=template folder. Repeat with capture/instantiate, plan, confirm. inspect rechecks the sealed folder. compare reads visible channel labels against an existing project. Preserves preconfigured inserts and buses, never installs or opens anything. External assets may be needed.",
   {
     diskSnapshot: str(64),
     project,
@@ -1719,6 +1719,7 @@ const editSpec = obj(
       "trimAudio",
       "insert",
       "replacePlugin",
+      "repairStereo",
       "removePlugin",
       "orderPlugin",
       "parameters",
@@ -1831,7 +1832,7 @@ const editSpec = obj(
 );
 add(
   "score",
-  "Inspect and revise a saved .logicx in a new folder. 960 PPQ. Region ticks are source-relative. Supply source and inspect digest as expectedDigest. Use preview with reply=brief then commit with only plan and confirm on this connection. Full previews require identical inputs. verifyVersion compares saved values to Version.json. Read event rows with reply=brief. Use logic_session detail for ref. No opening or in-place edits. Verify against the sole open project. from selects a saved restore/compare version.",
+  "Inspect and revise a saved .logicx in a new folder. 960 PPQ. Region ticks are source-relative. Supply source and inspect digest as expectedDigest. Use preview with reply=brief then commit with only plan and confirm on this connection. Full previews require identical inputs. verifyVersion compares saved values to Version.json. Inspect stereoConflicts before cloning. To preserve settings on a confirmed stereo feed into mono-input ChromaVerb, preview op repairStereo with track, slot and expectedPluginDigest. Read event rows with reply=brief. Use logic_session detail for ref. No opening or in-place edits. Verify against the sole open project. from selects a saved restore/compare version.",
   {
     source: file,
     reply: choice("brief", "full"),

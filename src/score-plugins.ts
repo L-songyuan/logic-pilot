@@ -18,6 +18,7 @@ import {
 } from "./score-format.ts";
 import { integer } from "./score-events.ts";
 import { lanes } from "./score-automation.ts";
+import { compatibleStock, insertInput, repairChromaVerb } from "./score-io.ts";
 
 // A saved slot, an AUParameter address and a CSParameterOrder index have
 // distinct namespaces. Never treat an arbitrary byte string as an AU state.
@@ -104,6 +105,41 @@ export function selectTrack(m: Score, id: unknown): Track {
 }
 const audioFX = (x: RecordData) => x.p.length >= 172 && x.p[4] === 1 && !!effectName(x);
 export const slotOf = (t: Track, x: RecordData) => x.p.readUInt16LE(6) + (t.kind === "instrument" ? 1 : 2);
+const orderedChain = (t: Track) => t.plugins.filter(audioFX).sort((a, b) => slotOf(t, a) - slotOf(t, b));
+
+// Report each physical strip once. A summing stack is edited via its return.
+export function stereoConflicts(m: Score) {
+  const channels = [...m.tracks.filter((t) => t.kind === "instrument" || t.kind === "audio"), ...returns(m)];
+  try {
+    channels.push(bus(m));
+  } catch {
+    /* Some files have no recognized stereo output. */
+  }
+  const seen = new Set<RecordData>();
+  return channels.flatMap((t) => {
+    if (seen.has(t.strip)) return [];
+    seen.add(t.strip);
+    const chain = orderedChain(t);
+    return chain.flatMap((r, at) => {
+      if (
+        effectName(r) !== "ChromaVerb" ||
+        r.p[118] !== 1 ||
+        r.p[119] !== 2 ||
+        insertInput(m, t, chain, at) !== 2
+      )
+        return [];
+      return [
+        {
+          track: t.id,
+          slot: slotOf(t, r),
+          plugin: "ChromaVerb",
+          expectedPluginDigest: sha(r.p),
+          bypass: r.p[112] === 1,
+        },
+      ];
+    });
+  });
+}
 export function fields(r: RecordData) {
   const p = r.p,
     { offset, bytes } = presetBlock(r);
@@ -292,8 +328,13 @@ function adjust(r: RecordData, moves: Args[]) {
     insist(r.p.readFloatLE(offset + 4 * i) === Math.fround(value), "Parameter readback failed.");
   }
 }
-async function factory(name: string): Promise<Buffer> {
+async function factory(name: string, input?: number): Promise<Buffer> {
   insist(allowedStock.includes(name), "No supported local factory channel for this plug-in.");
+  if (name === "ChromaVerb")
+    insist(
+      input === 1 || input === 2,
+      "Cannot establish mono or stereo input for ChromaVerb. Check the upstream channel.",
+    );
   const state = await native("doctor", {});
   insist(typeof state.path === "string" && state.installed, "Locate Logic first.");
   const folder = join(state.path, "Contents/Resources/Project Templates/NewProject");
@@ -312,7 +353,7 @@ async function factory(name: string): Promise<Buffer> {
         preset.readUInt32LE(20) === component,
       "Unrecognized local processor preset.",
     );
-    const donor = await factory("Limiter");
+    const donor = await factory("Limiter", input);
     const front = Buffer.from(donor.subarray(0, 172));
     front.fill(0, 120, 132);
     front.write(name, 120, "ascii");
@@ -332,10 +373,16 @@ async function factory(name: string): Promise<Buffer> {
     "03 Songwriter.logicx",
     "06 Music For Picture.logicx",
   ]) {
-    const bytes = await readLocal(join(folder, file, "Alternatives/000/ProjectData"), [""], 128 * 1024 * 1024);
-    const list = parseRecords(bytes).records.filter(
-      (x) => x.tag === "UCuA" && audioFX(x) && effectName(x) === name && x.header.readUInt16LE(4) === 4,
-    );
+    const bytes = await readLocal(
+      join(folder, file, "Alternatives/000/ProjectData"),
+      [""],
+      128 * 1024 * 1024,
+    ).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return undefined;
+    });
+    if (!bytes) continue;
+    const list = parseRecords(bytes).records.filter((x) => compatibleStock(x, name, input));
     if (name === "Alchemy") {
       // Never trim the separate parameter archive in a legacy Alchemy chunk.
       // Restrict transplantation to complete, self-contained text preset states.
@@ -356,7 +403,9 @@ async function factory(name: string): Promise<Buffer> {
     // everything including that prefix. Only extend the v4 suffix to v5.
     return Buffer.concat([r.p, Buffer.alloc(4)]);
   }
-  throw Error("The installed Logic templates do not expose this plug-in.");
+  throw Error(
+    "No compatible factory " + name + " for the requested channel layout. Check the installed Logic templates.",
+  );
 }
 const four = (s: string) => Buffer.from(s, "ascii").readUInt32BE();
 async function pilot(name: string, op: Args) {
@@ -451,7 +500,21 @@ async function pilot(name: string, op: Args) {
   xml.copy(p, 172);
   return p;
 }
-export async function pluginEdit(m: Score, op: Args, previous?: Buffer) {
+// Scope the cache to one preview or commit. Never reuse an edited UUID,
+// parameter payload or mono donor for another slot in the same batch.
+export function stockLoader(load = factory) {
+  const states = new Map<string, Buffer>();
+  return async (name: string, input?: number) => {
+    const key = name + "/" + input;
+    let state = states.get(key);
+    if (!state) {
+      state = await load(name, input);
+      states.set(key, state);
+    }
+    return Buffer.from(state);
+  };
+}
+export async function pluginEdit(m: Score, op: Args, previous?: Buffer, loadStock = factory) {
   const t = selectTrack(m, op.track);
   if (op.op === "pilotMidi") {
     const instrument = unique(
@@ -585,9 +648,11 @@ export async function pluginEdit(m: Score, op: Args, previous?: Buffer) {
   }
   const slot = integer(op.slot, 1, 15);
   const oldSlots = t.plugins.filter(audioFX).map(insertIndex);
-  const chain = t.plugins.filter(audioFX).sort((a, b) => slotOf(t, a) - slotOf(t, b));
+  const chain = orderedChain(t);
   insist(
-    m.format.version === 2514 && ["audio", "instrument", "output", "aux"].includes(t.kind),
+    m.format.version === 2514 &&
+      (["audio", "instrument", "output", "aux"].includes(t.kind) ||
+        (op.op === "repairStereo" && t.kind === "stack" && returns(m).some((aux) => aux.strip === t.strip))),
     "Use a Logic 13 channel.",
   );
   const first = t.kind === "instrument" ? 1 : 2;
@@ -603,6 +668,17 @@ export async function pluginEdit(m: Score, op: Args, previous?: Buffer) {
   const old = chain[at];
   if (op.op !== "insert")
     insist(old && sha(old.p) === op.expectedPluginDigest, "Recheck target plug-in and digest.");
+  if (op.op === "repairStereo") {
+    insist(
+      (op.plugin === undefined || op.plugin === "ChromaVerb") &&
+        effectName(old) === "ChromaVerb" &&
+        slot >= 2 &&
+        insertInput(m, t, chain, at) === 2,
+      "Only repair ChromaVerb on a confirmed stereo feed.",
+    );
+    repairChromaVerb(old, await loadStock("ChromaVerb", 2));
+    return;
+  }
   if (op.op === "sidechain") {
     const previous = compressorKey(old);
     insist(
@@ -712,7 +788,7 @@ export async function pluginEdit(m: Score, op: Args, previous?: Buffer) {
       );
       payload = ["Pilot Rack", "Pilot Bridge", "Vital"].includes(name)
         ? await pilot(name, op)
-        : await factory(name);
+        : await loadStock(name, insertInput(m, t, chain, at));
     }
     const sample =
       old ?? chain[0] ?? m.rs.find((r) => r.tag === "UCuA" && audioFX(r) && r.header.readUInt16LE(4) === 5);
@@ -770,4 +846,7 @@ export async function pluginEdit(m: Score, op: Args, previous?: Buffer) {
   insist(anchor >= 0, "Missing mixer channel.");
   m.rs.splice(anchor + 1, 0, ...chain);
   t.plugins = [...reserved, ...chain];
+  // A summing stack and its aux reference the same strip. A replacement
+  // changes the record objects, so refresh the arrangement view as well.
+  for (const row of m.tracks) if (row.strip === t.strip) row.plugins = t.plugins;
 }

@@ -1,9 +1,11 @@
 import { homedir } from "node:os";
+import { stereoConflicts } from "./score-plugins.ts";
 import { join, dirname, basename, isAbsolute, resolve, extname } from "node:path";
 import { lstat, realpath } from "node:fs/promises";
 import {
   directProfile,
   directFolder,
+  stereoFolder,
   pilotUnits,
   prepareDirect,
   installDirectCopy,
@@ -357,6 +359,7 @@ export async function template(a: Args, signal?: AbortSignal, run: Driver = nati
         directory: root,
         projectPath: target,
         removed: next.removed,
+        stereoRepairs: next.stereoRepairs,
         vitalProgramSHA256: next.replacements,
         projectDataSHA256: next.projectDataSHA256,
         opened: false,
@@ -406,16 +409,25 @@ export async function template(a: Args, signal?: AbortSignal, run: Driver = nati
       return { status: "verified", ...preview, checksum, package: verified, originalPreserved: true };
     }
     if (action === "standard") {
-      const direct = join(templates, directFolder);
-      const present = await lstat(direct).catch((e: NodeJS.ErrnoException) => {
-        if (e.code !== "ENOENT") throw e;
-        return null;
-      });
-      const loaded = await readTemplate(present ? direct : join(templates, "电子制作"), signal, run);
+      let location = join(templates, "电子制作");
+      for (const name of [stereoFolder, directFolder]) {
+        const candidate = join(templates, name);
+        const present = await lstat(candidate).catch((e: NodeJS.ErrnoException) => {
+          if (e.code !== "ENOENT") throw e;
+          return null;
+        });
+        if (present) {
+          location = candidate;
+          break;
+        }
+      }
+      const loaded = await readTemplate(location, signal, run);
       insist(loaded.manifest.kind === "template", "Select a captured template.");
       const bytes = await readLocal(join(loaded.source, projectCore), [""], 128 * 1024 * 1024, signal);
+      insist(sha(bytes) === loaded.manifest.package.projectDataSHA256, "Template contents changed.");
+      const model = projectModel(bytes);
       insist(
-        sha(bytes) === loaded.manifest.package.projectDataSHA256 && !pilotUnits(projectModel(bytes)).length,
+        !pilotUnits(model).length,
         "This template contains legacy Pilot devices. Use previewDirect and createDirect for an empty template first.",
       );
       insist(
@@ -429,6 +441,7 @@ export async function template(a: Args, signal?: AbortSignal, run: Driver = nati
         scope:
           "Direct instruments and effects only. Collaboration uses the task window, no Pilot audio or MIDI insert.",
         pilotDevices: 0,
+        stereoConflicts: stereoConflicts(model),
         display: "task_window",
       };
     }

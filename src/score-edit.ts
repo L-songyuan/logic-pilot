@@ -13,7 +13,7 @@ import {
   addMedia,
   recoverAudio,
 } from "./score-media.ts";
-import { bus, returns, pluginEdit, selectTrack, slotOf } from "./score-plugins.ts";
+import { bus, returns, pluginEdit, selectTrack, slotOf, stockLoader } from "./score-plugins.ts";
 import { type Args } from "./catalog.ts";
 import { insist, stable, sha, nameOf } from "./local.ts";
 import { curve, addressOf, lanes, patchCurve, restoreCurve } from "./score-automation.ts";
@@ -368,6 +368,7 @@ export async function editScore(input: Buffer, a: Args, restore?: Buffer) {
     changes.push({ operation: "maps" });
   }
   const aliases = new Map<string, string>();
+  const loadStock = stockLoader();
   const controls: Control[] = [];
   for (const original of (a.edits ?? []) as Args[]) {
     const op = { ...original };
@@ -501,6 +502,7 @@ export async function editScore(input: Buffer, a: Args, restore?: Buffer) {
         "pilotMidi",
         "insert",
         "replacePlugin",
+        "repairStereo",
         "removePlugin",
         "orderPlugin",
         "parameters",
@@ -528,16 +530,17 @@ export async function editScore(input: Buffer, a: Args, restore?: Buffer) {
         "pilotMidi",
         "insert",
         "replacePlugin",
+        "repairStereo",
         "removePlugin",
         "orderPlugin",
         "parameters",
         "restorePlugin",
       ].includes(String(kind))
     ) {
-      await pluginEdit(m, op, restore);
+      await pluginEdit(m, op, restore, loadStock);
       if (
         op.as !== undefined &&
-        ["insert", "replacePlugin", "parameters", "sidechain", "bypass"].includes(String(kind))
+        ["insert", "replacePlugin", "repairStereo", "parameters", "sidechain", "bypass"].includes(String(kind))
       ) {
         const channel = track(m, trackID);
         const current = unique(
@@ -845,11 +848,14 @@ export async function editScore(input: Buffer, a: Args, restore?: Buffer) {
     if (m.clips.includes(c)) {
       insist(!m.clips.some((o) => o !== c && overlap(m, o, c)), "Destination overlaps an existing region.");
     }
-  m.clips.sort((a, b) => a.start - b.start);
-  m.clips.forEach((c, i) => {
-    if (c.audio) c.id = "a" + c.audio.key + "-" + serial(c.audio) + "-" + i;
-  });
-  m.arrangement.p = Buffer.concat([...m.clips.map((c) => c.placement), endWord]);
+  // A channel-only repair must not reorder simultaneous or unsorted regions.
+  if (!changes.every((c) => c.operation === "repairStereo")) {
+    m.clips.sort((a, b) => a.start - b.start);
+    m.clips.forEach((c, i) => {
+      if (c.audio) c.id = "a" + c.audio.key + "-" + serial(c.audio) + "-" + i;
+    });
+    m.arrangement.p = Buffer.concat([...m.clips.map((c) => c.placement), endWord]);
+  }
   const bytes = pack(m.format);
   insist(media.length || !bytes.equals(input), "No effective change.");
   insist(

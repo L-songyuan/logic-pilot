@@ -107,6 +107,17 @@ export function presetBlock(r: RecordData) {
   insist(bytes > 0 && offset >= 172, "Unknown plug-in payload.");
   return { tail, bytes, offset, data: p.subarray(offset, -tail) };
 }
+export function audioChannels(r: RecordData) {
+  if (
+    r.tag !== "UCuA" ||
+    r.p.length < 172 ||
+    r.p.readUInt16LE(4) !== 1 ||
+    ![4, 5].includes(r.header.readUInt16LE(4))
+  )
+    return;
+  return { inputChannels: r.p[118], outputChannels: r.p[119] };
+}
+
 export function effectName(r: RecordData) {
   if (r.p.length < 144 || ![1, 2].includes(r.p.readUInt16LE(4))) return;
   if (r.p.toString("ascii", 132, 144) === "liPLxfua2blP") return "Pilot Bridge";
@@ -156,6 +167,7 @@ export function describeTrack(t: Track) {
         slot: r.p[4] === 2 ? null : r.p.readUInt16LE(6) + (t.kind === "instrument" ? 1 : 2),
         midiSlot: r.p[4] === 2 ? r.p.readUInt16LE(6) + 1 : undefined,
         name: effectName(r),
+        ...audioChannels(r),
         sidechain: compressorKey(r),
         bypass: r.p[112] === 0 ? false : r.p[112] === 1 ? true : undefined,
         digest: sha(r.p),

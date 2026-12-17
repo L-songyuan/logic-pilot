@@ -1,5 +1,5 @@
 import { pilotUnits } from "./direct-template.ts";
-import { bus, returns } from "./score-plugins.ts";
+import { bus, returns, stereoConflicts } from "./score-plugins.ts";
 import { presetBlock } from "./score-presets.ts";
 import { mapPerformance, fromTake, mapMix } from "./production-plan.ts";
 import { join, basename, resolve, sep } from "node:path";
@@ -192,14 +192,22 @@ export async function auditPackage(input: Package, m: Score, signal?: AbortSigna
       (t.kind === "output" ? t.output !== -1 : t.output !== 0) ||
       t.sends.some((s) => aux.filter((a) => a.input === s.bus).length !== 1),
   );
-  add("routing", broken.length || !all.output || detectors.some((v) => !v.confirmed) ? "review" : "ok", {
-    compressorSidechains: detectors,
-    returns: aux.map((t) => ({ name: t.name, input: t.input })),
-    check: broken.map((t) => t.name),
-    stereoOutput: !!all.output,
-    scope:
-      "Saved stereo paths, sends and dedicated Compressor bus keys. Actual routing and gain reduction require listening.",
-  });
+  const foldDowns = stereoConflicts(m);
+  add(
+    "routing",
+    broken.length || !all.output || detectors.some((v) => !v.confirmed) || foldDowns.some((v) => !v.bypass)
+      ? "review"
+      : "ok",
+    {
+      stereoConflicts: foldDowns,
+      compressorSidechains: detectors,
+      returns: aux.map((t) => ({ name: t.name, input: t.input })),
+      check: broken.map((t) => t.name),
+      stereoOutput: !!all.output,
+      scope:
+        "Saved stereo paths, sends and dedicated Compressor bus keys. Actual routing and gain reduction require listening.",
+    },
+  );
   const ids = new Map<string, string[]>();
   for (const r of m.rs.filter((x) => x.tag === "UCuA")) {
     const id = component(r);
