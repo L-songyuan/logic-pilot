@@ -1,0 +1,35 @@
+# 安全与隐私
+
+[English](#security-and-privacy)
+
+## 报告安全问题
+
+请勿在公开 Issue 或拉取请求中粘贴漏洞细节、未脱敏日志、配置文件、工程包或音频。
+
+如果 GitHub 的 [Security 页面](https://github.com/L-songyuan/logic-pilot/security)提供 **Report a vulnerability**，请通过该入口私下提交。若没有此入口，可在 [Issues](https://github.com/L-songyuan/logic-pilot/issues) 只留下“需要安全问题私下联系”的请求，等待维护者提供联系渠道。无需在公开请求中描述问题或附上文件。
+
+私下报告时请提供受影响的版本、必要条件、可复现的最小示例和影响范围。尽量使用独立测试工程和合成信号。
+
+## 使用自己的工程
+
+- 服务通过标准输入输出连接本地客户端。客户端可以将返回的工程信息、文件路径、图像和音频传给模型。分享前请确认自己有权提供这些内容。
+- 后台运行仍允许受支持的写入。需要限制写入时，在服务启动前设置 `LOGIC_PILOT_READ_ONLY=1`。只读模式仍允许读取数据。详见[权限和策略](docs/开发与接口.md#权限和策略)。
+- 使用可恢复的工程副本。若看到非预期修改，请暂停任务，保留现场，核对已执行的步骤，再决定是否恢复。不要直接重试部分完成的批次。
+
+---
+
+# Security and privacy
+
+## Reporting a security issue
+
+Keep vulnerability details, raw logs, configuration files, projects and audio out of public issues and pull requests.
+
+If the [Security tab](https://github.com/L-songyuan/logic-pilot/security) offers **Report a vulnerability**, use it for a private report. Otherwise, open an [issue](https://github.com/L-songyuan/logic-pilot/issues) asking only for a private contact channel. Wait for the maintainer to provide one before sharing details.
+
+In private, include affected versions, prerequisites, a minimal reproduction and the impact. Use a disposable project and synthetic signals where possible.
+
+## Working with your projects
+
+- The server connects to a local client over standard input and output. The client may pass project data, file paths, images and audio to the model. Share only material you have permission to provide.
+- Background mode allows supported edits. To restrict writes, set `LOGIC_PILOT_READ_ONLY=1` before starting the server. Read-only mode still permits data access.
+- Work on a recoverable copy. If an unexpected edit occurs, pause the task, preserve the current state and review completed operations before deciding what to restore. Avoid replaying a partially completed batch.

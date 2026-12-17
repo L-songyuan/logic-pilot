@@ -2,6 +2,13 @@
   "name": "logic-pilot-mcp",
   "version": "3.1.1",
   "description": "Local MCP control for Logic Pro",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/L-songyuan/logic-pilot.git"
+  },
+  "homepage": "https://github.com/L-songyuan/logic-pilot#readme",
+  "bugs": "https://github.com/L-songyuan/logic-pilot/issues",
   "type": "module",
   "private": true,
   "engines": {

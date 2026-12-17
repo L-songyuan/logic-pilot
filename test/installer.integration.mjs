@@ -43,6 +43,13 @@ try {
   assert.ok(!existsSync(server) && !existsSync(au));
   const install = setup("install");
   assert.equal(install.enabled, true);
+  const license = readFileSync(join(root, "LICENSE"), "utf8");
+  assert.equal(readFileSync(join(server, "LICENSE"), "utf8"), license);
+  assert.equal(readFileSync(join(skill, "LICENSE"), "utf8"), license);
+  assert.equal(
+    readFileSync(join(server, "dist/THIRD-PARTY.txt"), "utf8"),
+    readFileSync(join(root, "dist/THIRD-PARTY.txt"), "utf8"),
+  );
   const inventory = JSON.parse(check(tool, ["tools"]));
   assert.equal(install.toolCount, inventory.length);
   assert.ok(inventory.find((t) => t.name === "logic_surface"));
@@ -79,6 +86,11 @@ try {
   assert.equal(component("install", "--midi", "--skip-validation").installed, true);
   assert.equal(component("install", "--midi", "--skip-validation").changed, false);
   assert.equal(component("status", "--midi").installed, true);
+  for (const plugin of [au, midi]) {
+    const resources = join(plugin, "Contents/Resources");
+    assert.equal(readFileSync(join(resources, "LogicPilot-LICENSE.txt"), "utf8"), license);
+    assert.ok(existsSync(join(resources, "AudioUnitSDK-LICENSE.txt")));
+  }
   const mf = component("uninstall", "--midi");
   assert.ok(existsSync(au) && !existsSync(midi) && existsSync(mf.previous));
   const removed = component("uninstall");

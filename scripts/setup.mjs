@@ -32,7 +32,7 @@ const cfg = join(codexHome, "config.toml");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-") + "-" + randomUUID().slice(0, 8);
 const backup = join(base, "Backups", stamp);
 const manifest = ".logic-pilot-owner.json";
-const files = ["logic-pilot", "dist/main.mjs", "dist/logic-bridge", "dist/THIRD-PARTY.txt"];
+const files = ["logic-pilot", "LICENSE", "dist/main.mjs", "dist/logic-bridge", "dist/THIRD-PARTY.txt"];
 function insist(ok, why) {
   if (!ok) throw new Error(why);
 }
@@ -166,8 +166,9 @@ function setup() {
       for (const f of ["logic-pilot", "dist/logic-bridge"]) chmodSync(join(stage, "server", f), 0o700);
       const ss = join(stage, "skill");
       cpSync(join(root, "skills/logic-pro"), ss, { recursive: true, errorOnExist: true, force: false });
+      copyFileSync(join(root, "LICENSE"), join(ss, "LICENSE"));
       own(join(stage, "server"), files);
-      own(ss, skillFiles);
+      own(ss, [...skillFiles, "LICENSE"]);
       const check = run(join(stage, "server/logic-pilot"), ["tools"]);
       insist(
         check.status === 0 && JSON.parse(check.stdout).some((x) => x.name === "logic_state"),

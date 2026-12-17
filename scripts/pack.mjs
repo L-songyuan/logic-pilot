@@ -22,8 +22,14 @@ const name = "Logic-Pilot-" + product.version + "-macOS-" + process.arch;
 const release = join(root, "release");
 const tmp = mkdtempSync(join(tmpdir(), "logic-pilot-pack-"));
 const stage = join(tmp, name);
+const screenshots = ["docs/images/progress.png", "docs/images/tracks.png"];
 const base = [
   "README.md",
+  "README.en.md",
+  "LICENSE",
+  "CONTRIBUTING.md",
+  "SECURITY.md",
+  ...screenshots,
   ".gitignore",
   ".prettierrc.json",
   ".swift-format",
@@ -56,7 +62,7 @@ const components = [
   { folder: "dist/Logic Pilot Rack.component", unit: "PilotRack", type: "aumu", subtype: "PlRk" },
   { folder: "dist/Logic Pilot MIDI.component", unit: "PilotMIDI", type: "aumi", subtype: "Plm2" },
 ];
-const binaries = new Set(["dist/logic-bridge"]);
+const binaries = new Set(["dist/logic-bridge", ...screenshots]);
 for (const { folder, unit } of components) {
   const binary = folder + "/Contents/MacOS/" + unit;
   binaries.add(binary);
@@ -64,6 +70,7 @@ for (const { folder, unit } of components) {
     binary,
     ...[
       "Info.plist",
+      "Resources/LogicPilot-LICENSE.txt",
       "Resources/AudioUnitSDK-LICENSE.txt",
       "Resources/NOTICE.txt",
       "_CodeSignature/CodeResources",
@@ -106,6 +113,11 @@ try {
   run("/usr/bin/codesign", ["--verify", "--strict", join(stage, "dist/logic-bridge")]);
   for (const { folder, unit, type, subtype } of components) {
     run("/usr/bin/codesign", ["--verify", "--strict", join(stage, folder)]);
+    if (
+      digest(join(stage, folder, "Contents/Resources/LogicPilot-LICENSE.txt")) !==
+      digest(join(stage, "LICENSE"))
+    )
+      throw Error("Rebuild the Audio Units with the current project license.");
     const info = JSON.parse(
       run("/usr/bin/plutil", ["-convert", "json", "-o", "-", join(stage, folder, "Contents/Info.plist")]),
     );

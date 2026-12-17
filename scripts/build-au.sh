@@ -48,6 +48,7 @@ for unit in PilotBridge PilotMIDI PilotRack; do
   out="$tmp/$name"
   mkdir -p "$out/Contents/MacOS" "$out/Contents/Resources"
   cp "audio-unit/$unit.plist" "$out/Contents/Info.plist"
+  cp LICENSE "$out/Contents/Resources/LogicPilot-LICENSE.txt"
   cp "$sdk/LICENSE.txt" "$out/Contents/Resources/AudioUnitSDK-LICENSE.txt"
   printf '%s\n' "Apple AudioUnitSDK 1.4.0 ($sdkRev), Copyright Apple Inc., Apache 2.0" "https://github.com/apple/AudioUnitSDK" >"$out/Contents/Resources/NOTICE.txt"
   plutil -lint "$out/Contents/Info.plist"
