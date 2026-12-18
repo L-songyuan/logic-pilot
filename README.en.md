@@ -82,6 +82,8 @@ The [3.1.0 benchmark](https://github.com/L-songyuan/logic-pilot/releases/tag/v3.
 <details>
 <summary><strong>Troubleshooting, updates and removal</strong></summary>
 
+From 3.3, ask Codex to inspect `logic_diagnostics` for slow calls, failed actions and recovery evidence across connections. Local diagnostics are enabled by default and retain up to 30,000 events within 30 days. They exclude conversation text, raw arguments, paths, audio, images and MIDI contents. No automatic uploads. Queried results go to the client. Run `./logic-pilot diagnostics status` to check, `./logic-pilot diagnostics disable --confirm` to stop recording and `./logic-pilot diagnostics clear --confirm` to delete history. Use `enable --confirm` to resume.
+
 Open Terminal in the extracted folder to check the MCP registration and local setup. Neither command plays or edits the project.
 
 ```sh

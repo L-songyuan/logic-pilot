@@ -1,3 +1,4 @@
+import { observeNative } from "./diagnostic-events.ts";
 import { spawn } from "node:child_process";
 import type { Duplex } from "node:stream";
 import { ReadPipe } from "./read-pipe.ts";
@@ -18,6 +19,15 @@ export function useReadPipe(enabled: boolean) {
   reads = enabled ? new ReadPipe() : undefined;
 }
 export function native(
+  op: string,
+  args: Args,
+  signal?: AbortSignal,
+  cooperate = false,
+  authorize?: () => boolean,
+): Promise<Outcome> {
+  return observeNative(op, args, invoke(op, args, signal, cooperate, authorize));
+}
+function invoke(
   op: string,
   args: Args,
   signal?: AbortSignal,

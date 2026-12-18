@@ -52,6 +52,7 @@ enum ControlMode {
     static let interactive = ProcessInfo.processInfo.environment["LOGIC_PILOT_INTERACTIVE"] == "1"
     static let name = interactive ? "interactive" : "background"
     static let read: [String: Set<String>] = [
+        "diagnostics": ["status", "summary", "events"],
         "master": ["status", "preview", "restorePreview", "authorization"],
         "project": ["switchStatus"],
         "session": ["open", "read", "page", "delta", "preview", "detail", "resume", "close"],
@@ -169,7 +170,8 @@ enum ControlMode {
                 "backgroundActions": allowed.mapValues { $0.sorted() },
                 "readActions": read.mapValues { $0.sorted() },
                 "offline": [
-                    "audio", "ear", "match", "patch", "template", "mix", "listen", "reference", "package", "library",
+                    "diagnostics", "audio", "ear", "match", "patch", "template", "mix", "listen", "reference",
+                    "package", "library",
                     "midi",
                     "automation",
                     "arrange",

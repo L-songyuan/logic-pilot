@@ -71,6 +71,7 @@ try {
   const names = Object.keys(server.tools);
   for (const required of [
     "logic_state",
+    "logic_diagnostics",
     "logic_midi",
     "logic_surface",
     "logic_au",
@@ -146,6 +147,7 @@ try {
       assert.ok(data.backgroundActions.project.includes("authorizeSwitch"));
       assert.ok(data.readActions.score.includes("verifyVersion"));
       assert.ok(data.readActions.score.includes("readBatch"));
+      assert.ok(data.readActions.diagnostics.includes("summary"));
       assert.ok(data.backgroundActions.hear.includes("localFile"));
       assert.ok(data.readActions.session.includes("delta"));
       assert.ok(data.backgroundActions.session.includes("commit"));

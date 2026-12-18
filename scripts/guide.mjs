@@ -13,14 +13,14 @@ const cli = (...args) =>
   JSON.parse(
     execFileSync(process.execPath, [join(root, "dist/main.mjs"), ...args], {
       encoding: "utf8",
-      env: { ...process.env, LOGIC_PILOT_INTERACTIVE: "0" },
+      env: { ...process.env, LOGIC_PILOT_INTERACTIVE: "0", LOGIC_PILOT_DIAGNOSTICS: "0" },
     }),
   );
 const all = cli("tools");
 const policy = cli("call", "mode");
 const version = JSON.parse(read(join(root, "package.json"))).version;
 const order =
-  "session master production progress dictionary score workspace template edit mapping sync arrange automation snapshot state mode doctor project package history transfer files transport tracks regions events notes midi live_midi midi_fx synth patch vital rack surface mixer au curve plugins batch library bounce audio hear sample listen ear reference match mix find menu commands inspect dialog ui options key screen gesture".split(
+  "session master production progress dictionary score workspace template edit mapping sync arrange automation snapshot state mode doctor diagnostics project package history transfer files transport tracks regions events notes midi live_midi midi_fx synth patch vital rack surface mixer au curve plugins batch library bounce audio hear sample listen ear reference match mix find menu commands inspect dialog ui options key screen gesture".split(
     " ",
   );
 const controls = [...rows]

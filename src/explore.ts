@@ -14,6 +14,7 @@ export async function discover(args: Args, signal?: AbortSignal): Promise<Outcom
   const normalized = query.normalize("NFKC").toLowerCase();
   const compact = normalized.replace(/[\s_\-]+/g, "");
   const specialized: [RegExp, string][] = [
+    [/(诊断|埋点|运行日志|操作日志|异常日志|故障排查|diagnostics|telemetry)/i, "diagnostics"],
     [/(工作目录|接续工程|恢复进度|跨会话|跨对话|增量同步|重绑|手动冲突)/, "workspace"],
     [/(工程模板|复制模板|模板配置|模板复用|工程蓝图)/, "template"],
     [/(音符同步|力度同步|同步音高|同步音符)/, "notes"],

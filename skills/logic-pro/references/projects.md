@@ -9,6 +9,13 @@
 - 如发生中断，先用 status 核对两边。recoveryRequired 时用 `recover` 加 source、当前主工程 expectedDigest、confirm=true，只对账，不重做换入。conflict 时保留两份数据，先合并人工改动。放弃草稿须明确意图，使用 discard 加 source、revision、当前主工程 expectedDigest 和 confirm。恢复最近两个换入前的状态时先 restorePreview 加 source、restore=恢复点 id、expectedDigest，再按上述暂存和应用流程处理。
 - 跨工程切换须用户明确要求，先用 `logic_project authorizeSwitch` 给 project、path、expectedDigest、confirm=true。收到 switchStatus 返回 consent=approved 的实际许可后才准备检查点并用 loadVersion。未批准时留在当前工程，不重复请求。暂停、接手或任务结束时不得继续使用先前授权。
 
+## 诊断记录
+
+1. 用 `logic_diagnostics status` 检查版本、是否启用和本连接漏记数。历史审查从 `{"action":"summary","hours":24}` 开始。指定作品时可加已知的 source 绝对工程路径，或用摘要中已有的 projectKey。未指定时先看 problems、frequent、slowest、recent 和 phases，按 run、task、sessionKey、tool 缩小范围。run 是服务连接或 CLI 进程，不能当成聊天编号。
+2. 用 `{"action":"events","issuesOnly":true,"limit":10}` 看异常。对上次失败的 diagnosticId 或汇总中的 lastId 用 eventId 精确定位。查前后操作时去掉 issuesOnly，用相同 run 或 task 查时间线，按 nextBefore 继续。核对最先失败的原生步骤、已写入和待复核的数量、saveSent、播放恢复、音频来源与人工接手标记。按观察事实、可能原因和未确认项分别给结论。正常保护性拒绝单列。
+3. 新版进度里程碑示例为 `{"action":"update","done":3,"milestone":{"stage":"transcription","method":"localScript","expectedEvents":52,"actualEvents":50,"decision":"recheckNeeded"}}`。数字只能来自实际核对。换音源用 soundDesign 与 sourceChanged，完成同段实听复核后用 audition 与 recheckPassed。未经监听不能标记实听通过。任务受阻或交接时用 blocked 或 handoff。
+4. pending 仅表示缺最终回执。对停播、保存、部分写入和重载，先核实现场、恢复日志或检查点。不能依据诊断日志自动重试或恢复。不要把同一次录音的多次读取算作多次试听。不要自动关闭、清理、外发日志或查询与当前问题无关的工程。当前连接缺少诊断工具时可用已安装的 `logic-pilot call diagnostics '{"action":"summary"}'` 只读查询。
+
 ## 大工程与失败恢复
 
 - `logic_mode` 传空对象。会话优先 delta。需要反复核对 state、snapshot、tracks.list、regions.list 或 score.inspect 时，沿用相同参数和上次 revision 作为 ifRevision。按 more 与 nextOffset 翻页，常规列表每页最多 200。进度用里程碑更新，暂停时才做 check 与 resume，保留写入前必要的新鲜检查。

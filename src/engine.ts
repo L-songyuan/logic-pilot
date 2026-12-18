@@ -1,3 +1,5 @@
+import { queued } from "./diagnostic-events.ts";
+import type { Diagnostics } from "./diagnostics.ts";
 import { sha, stable } from "./local.ts";
 import { batchRecovery } from "./batch-recovery.ts";
 import { production } from "./production.ts";
@@ -47,17 +49,44 @@ export class Engine {
   private polling = false;
   stopped = false;
   readonly readOnly: boolean;
-  constructor(readOnly = process.env.LOGIC_PILOT_READ_ONLY === "1") {
+  private diagnostics?: Diagnostics;
+  constructor(readOnly = process.env.LOGIC_PILOT_READ_ONLY === "1", diagnostics?: Diagnostics) {
+    this.diagnostics = diagnostics;
+    this.progress.onPanelRequest = () => {
+      const scope = this.progress.diagnosticScope;
+      void diagnostics?.record(
+        "logic_progress",
+        { action: "status" },
+        "panel",
+        () => scope,
+        async () => ({ status: "observed" }),
+      );
+    };
     this.readOnly = readOnly;
     this.progress.onUserStop = () => {
       this.consent.revoke();
     };
   }
-  async call(name: string, a: Args = {}, signal?: AbortSignal): Promise<Outcome> {
+  async call(
+    name: string,
+    a: Args = {},
+    signal?: AbortSignal,
+    entry: "mcp" | "resource" | "cli" = "mcp",
+  ): Promise<Outcome> {
+    const run = () => this.request(name, a, signal);
+    return this.diagnostics
+      ? this.diagnostics.record(name, a, entry, () => this.progress.diagnosticScope, run)
+      : run();
+  }
+  private async request(name: string, a: Args, signal?: AbortSignal): Promise<Outcome> {
     const invalid = validate(name, a);
     if (invalid) return problem("invalid_arguments", invalid);
     if (this.readOnly && !safe(name, a))
       return problem("read_only", "Read-only mode is enabled. No action was dispatched.");
+    if (name === "logic_diagnostics")
+      return (
+        this.diagnostics?.query(a) ?? problem("diagnostics_off", "No diagnostics service on this connection.")
+      );
     if (name === "logic_progress" && a.action === "status") return this.progress.control(a);
     if (
       (name === "logic_project" && a.action === "switchStatus") ||
@@ -75,6 +104,7 @@ export class Engine {
     this.waiting++;
     const work = this.queue
       .then(async () => {
+        queued(Date.now() - start);
         if (signal?.aborted || this.stopped) return problem("cancelled", "Cancelled before dispatch.");
         if (Date.now() - start > (name === "logic_listen" && a.action === "preview" ? 95000 : 12000))
           return problem("queue_expired", "Queue expired before dispatch. Refresh state.");
@@ -133,6 +163,7 @@ export class Engine {
     this.progress.shutdown();
     this.short.reset();
     this.sessions.reset();
+    this.diagnostics?.close();
   }
   pollSession(id: string): Promise<boolean> {
     if (this.stopped || this.waiting) return Promise.resolve(false);

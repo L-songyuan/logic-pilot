@@ -12,7 +12,7 @@ export async function connect({
     command: process.execPath,
     args: [script, "--stdio"],
     cwd,
-    env: { ...env },
+    env: { LOGIC_PILOT_DIAGNOSTICS: "0", ...env },
     stderr: "pipe",
   });
   let log = "";

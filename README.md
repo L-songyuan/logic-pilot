@@ -72,6 +72,12 @@ $logic-pro 只读检查当前工程。
 
 </details>
 
+## 本机诊断
+
+遇到异常时，可以直接问 Codex「检查 Logic Pilot 过去一天的失败和重复操作，找出需要复核的步骤」。3.3 起，`logic_diagnostics` 可跨连接查询工具耗时、回执、制作阶段和异常。首次运行后默认在本机保留最近 30 天内的至多 30,000 条记录。不会自动上传。日志不保存聊天、原始参数、工程路径、音频、截图或 MIDI 内容。独立脚本和手工操作只在明确上报时留下阶段记录。
+
+用 `./logic-pilot diagnostics status` 查看状态。停用用 `./logic-pilot diagnostics disable --confirm`，清空用 `./logic-pilot diagnostics clear --confirm`。详见[查询与隐私设置](docs/开发与接口.md#本机诊断)。
+
 ## 使用边界
 
 - **后台控制。** 默认不激活 Logic、不发送全局键鼠操作。后台仍能修改工程。先用副本试验，出现冲突或部分执行时，先核对已完成的步骤。

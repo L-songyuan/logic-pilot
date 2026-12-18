@@ -1,6 +1,13 @@
 // Short, operator-facing examples. A row is a route, not a claim that every subcommand is validated.
 export const rows = [
   [
+    "diagnostics",
+    "工程",
+    "本机诊断",
+    "跨连接按工程和任务查看故障、复核结果、重复读取与工具耗时。日志使用本机代号，不含对话、音频和工程路径。",
+    "查看过去 24 小时里需要复核的操作，并列出最慢的三个工具。",
+  ],
+  [
     "master",
     "工程",
     "主工程与恢复点",

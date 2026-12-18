@@ -65,6 +65,52 @@ export function add(
   });
   safeActions.set(toolName, new Set(readOnly));
 }
+// Only fixed categories and counts may be attached to a progress update.
+// Free-form titles, notes and track names never enter diagnostics.
+export const stages = [
+  "plan",
+  "reference",
+  "transcription",
+  "arrangement",
+  "soundDesign",
+  "routing",
+  "mix",
+  "audition",
+  "mastering",
+  "delivery",
+  "recovery",
+];
+export const decisions = [
+  "sourceChanged",
+  "recheckPassed",
+  "recheckNeeded",
+  "keep",
+  "revise",
+  "blocked",
+  "handoff",
+];
+const diagnosticKey = { type: "string", pattern: "^[0-9a-f]{16}$" };
+add(
+  "diagnostics",
+  "Local Logic Pilot history across connections. Start with summary for errors, repeated reads, latency and recent runs. Use events with issuesOnly or a run, task, projectKey, absolute source .logicx or eventId. before is an exclusive cursor. Reports contain no conversation text. Never replay a pending or failed operation from this history.",
+  {
+    hours: int(1, 720),
+    tool: str(64, "Exact logic_ tool name"),
+    operation: str(48),
+    run: diagnosticKey,
+    task: diagnosticKey,
+    sessionKey: diagnosticKey,
+    projectKey: diagnosticKey,
+    source: file,
+    issuesOnly: bool,
+    limit: int(1, 50),
+    before: int(1, Number.MAX_SAFE_INTEGER),
+    eventId: int(1, Number.MAX_SAFE_INTEGER),
+  },
+  [],
+  ["status", "summary", "events"],
+  ["*"],
+);
 add(
   "mode",
   "Read the effective interaction policy and supported silent operations. No automatic foreground fallback. Background is the default.",
@@ -1109,6 +1155,16 @@ add(
     display: choice("auto", "manual"),
     versionLabel: str(48),
     listeningNote: str(120),
+    milestone: obj(
+      {
+        stage: choice(...stages),
+        decision: choice(...decisions),
+        method: choice("pilot", "localScript", "manual"),
+        expectedEvents: int(0, 10000000),
+        actualEvents: int(0, 10000000),
+      },
+      ["stage"],
+    ),
     trackStatus: array(
       obj({ name: str(48), note: str(52), track: str(64, "Live track reference for duplicate names.") }, [
         "name",
@@ -1698,7 +1754,7 @@ const eventProperties = {
   controller: int(0, 127),
   value: int(-8192, 8191),
 };
-const editSpec = obj(
+export const editSpec = obj(
   {
     preset: str(64),
     presetName: str(160),
@@ -2340,7 +2396,21 @@ export function validate(name: string, a: Args): string | undefined {
     if (a.enabled && ["arm", "monitor"].includes(String(a.action)) && (!a.allowInput || !a.allowSound))
       return "Explicit input and sound consent is required to enable record readiness or monitoring.";
   }
+  if (name === "logic_diagnostics") {
+    if (a.action === "status" && Object.keys(a).length !== 1) return "Use status without filters.";
+    if (a.action !== "events" && ["limit", "before", "eventId", "issuesOnly"].some((k) => a[k] !== undefined))
+      return "Use events for paging or issue filters.";
+    if (a.eventId !== undefined && a.before !== undefined) return "Use one event ID or a cursor.";
+    if (
+      a.source !== undefined &&
+      (a.projectKey !== undefined || !/^\/[^\0]+\.logicx\/?$/i.test(String(a.source)))
+    )
+      return "Use one absolute .logicx source or projectKey.";
+    if (a.tool !== undefined && !safeActions.has(String(a.tool))) return "Specify a known logic_ tool.";
+  }
   if (name === "logic_progress") {
+    if (a.milestone !== undefined && !["begin", "update", "finish"].includes(String(a.action)))
+      return "Attach milestones only to begin, update or finish.";
     if (
       a.action === "bind" &&
       (!a.confirm ||

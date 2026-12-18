@@ -10,6 +10,12 @@
 
 私下报告时请提供受影响的版本、必要条件、可复现的最小示例和影响范围。尽量使用独立测试工程和合成信号。
 
+## 本机运行记录
+
+3.3 起默认在 `~/Library/Application Support/Logic Pilot/Diagnostics/` 保存诊断信息。工程路径通过本机密钥转换为代号。时间、操作类型、异常类别和关联代号仍可反映使用习惯。请将其视为私有数据。插件不会自动上传，查询后返回的结果仍可随对话发送给客户端或模型。不要将数据库、密钥或整份历史提交到仓库。
+
+后台模式也会记录调用。只读模式不新增记录，仍可查询已有历史。对敏感任务，可在启动服务前设置 `LOGIC_PILOT_DIAGNOSTICS=0`，当前进程不会读写诊断库。升级和卸载保留已有诊断数据。需要删除时在卸载前使用 `./logic-pilot diagnostics clear --confirm`。此操作不影响用于恢复工程的工作目录日志和检查点。
+
 ## 使用自己的工程
 
 - 服务通过标准输入输出连接本地客户端。客户端可以将返回的工程信息、文件路径、图像和音频传给模型。分享前请确认自己有权提供这些内容。
@@ -19,6 +25,8 @@
 ---
 
 # Security and privacy
+
+Local diagnostics include timings, tool outcomes and pseudonymous identifiers. Queries may be visible to the client and model. Treat the database as private. Set `LOGIC_PILOT_DIAGNOSTICS=0` before launch to prevent that process from reading or writing diagnostic history. Read-only mode permits queries and skips recording. Use `./logic-pilot diagnostics clear --confirm` before uninstalling to remove retained events. This does not delete project recovery journals or checkpoints.
 
 ## Reporting a security issue
 

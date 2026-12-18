@@ -1,3 +1,4 @@
+import { sessionResult } from "./diagnostic-events.ts";
 import { batchRecovery } from "./batch-recovery.ts";
 import type { Args } from "./catalog.ts";
 import { problem, type Outcome } from "./bridge.ts";
@@ -215,6 +216,7 @@ export class Sessions {
           step.tool === "project"
             ? await projectCommit(step, this.invoke, () => this.snapshot(s, signal), now, signal)
             : await this.invoke(step.tool, step.args, signal);
+        sessionResult(step.tool, step.action, current);
         if (current.status !== "verified")
           throw Error(String(current.message ?? current.code ?? "Incomplete readback."));
         completed.push(summary(step, current, this.details));

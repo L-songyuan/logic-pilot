@@ -345,6 +345,10 @@ export class Progress {
   // A pending permission prompt can outlive the start of a write. The
   // engine rechecks this flag at the point of dispatch on its private pipe.
   onUserStop?: () => void;
+  onPanelRequest?: () => void;
+  get diagnosticScope() {
+    return this.id && !this.finished ? { job: this.id, project: this.project, pause: this.paused } : {};
+  }
   get attachedProject() {
     return this.id && !this.finished ? this.project : "";
   }
@@ -361,6 +365,7 @@ export class Progress {
     this.ownedPlayback = undefined;
     this.paused = "editor_" + name;
     if (name === "pause" || name === "takeover") this.onUserStop?.();
+    this.onPanelRequest?.();
     this.window.update(this.packet());
   };
   private displayResult?: Outcome;
@@ -392,6 +397,7 @@ export class Progress {
     this.ownedPlayback = undefined;
     this.paused = "editor_" + command;
     if (command === "pause" || command === "takeover") this.onUserStop?.();
+    this.onPanelRequest?.();
   }
   private describe(a: Args) {
     if (Array.isArray(a.trackStatus)) {

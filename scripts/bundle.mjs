@@ -1,11 +1,24 @@
 import { build } from "esbuild";
-import { mkdir, readFile, writeFile, realpath } from "node:fs/promises";
+import { mkdir, readFile, writeFile, realpath, readdir } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 process.chdir(root);
 await mkdir("dist", { recursive: true });
 const meta = JSON.parse(await readFile("package.json", "utf8"));
+// Log only error identifiers declared by the product. Never copy exception
+// messages, plug-in supplied strings, or arbitrary caller data into history.
+const codes = new Set();
+for (const dir of ["src", "native"]) {
+  for (const file of (await readdir(dir)).sort()) {
+    if (!/\.(ts|swift)$/.test(file)) continue;
+    const source = await readFile(join(dir, file), "utf8");
+    for (const [, code] of source.matchAll(
+      /(?:\b[Pp]roblem\(|\bcode:|"code":|\bkill\(|\binvalid\()\s*"([a-z][a-z0-9_]{0,63})"/g,
+    ))
+      codes.add(code);
+  }
+}
 const { metafile } = await build({
   entryPoints: ["src/main.ts"],
   outfile: "dist/main.mjs",
@@ -17,6 +30,7 @@ const { metafile } = await build({
   legalComments: "eof",
   define: {
     __PILOT_VERSION__: JSON.stringify(meta.version),
+    __PILOT_DIAGNOSTIC_CODES__: JSON.stringify([...codes].sort()),
     __LISTENING_ROOM__: JSON.stringify(await readFile("scripts/listening.html", "utf8")),
     __SCRIPTER__: JSON.stringify(await readFile("assets/PilotTargets.js", "utf8")),
   },
