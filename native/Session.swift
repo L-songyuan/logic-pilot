@@ -16,6 +16,20 @@ struct Window {
     var sheets: [Element] { element.children.filter { $0.role == "AXSheet" } }
 }
 
+// A system sharing indicator can appear in the AX window list as an
+// AXDialog. Never ignore a real sheet, modal, focused or document window.
+func sharingIndicator(
+    _ subrole: String, title: String, frame: CGRect?, modal: Bool, main: Bool, focused: Bool, document: String,
+    controls: [(String, String)]
+) -> Bool {
+    guard let f = frame, !modal, !main, !focused, document.isEmpty, subrole == "AXDialog",
+        title == "Window" || title == "窗口" || title.isEmpty, f.width > 0, f.height > 0, f.width <= 130,
+        f.height <= 40,
+        controls.count == 1
+    else { return false }
+    return controls[0].0 == "AXButton" && controls[0].1 == "WindowSharingSessionButton"
+}
+
 final class Session {
     let app: NSRunningApplication
     let root: Element
@@ -128,12 +142,21 @@ final class Session {
                     ? named.first : hit.count == 1 ? hit.first : byTitle.count == 1 ? byTitle.first : nil)
             let id = (row?["kCGWindowNumber"] as? NSNumber)?.uint32Value
             let key = "w_" + hashKey(processStamp, doc, title, id.map(String.init) ?? "ax")
-            let tracks = e.children.contains {
+            let children = e.children
+            let tracks = children.contains {
                 $0.role == "AXToolbar" && ($0.find(3, limit: 120) { $0.identifier.hasPrefix("controlBar/") } != nil)
             }
+            let main = e.bool("AXMain") == true
+            let modal = e.bool("AXModal") == true
+            let role = e.subrole
+            let indicator =
+                role == "AXDialog" && children.count == 1
+                && sharingIndicator(
+                    role, title: title, frame: frame, modal: modal, main: main, focused: e.bool("AXFocused") == true,
+                    document: doc, controls: [(children[0].role, children[0].title)])
             return Window(
-                element: e, key: key, document: doc, title: title, main: e.bool("AXMain") == true,
-                modal: e.bool("AXModal") == true || ["AXDialog", "AXSystemDialog"].contains(e.subrole),
+                element: e, key: key, document: doc, title: title, main: main,
+                modal: !indicator && (modal || ["AXDialog", "AXSystemDialog"].contains(role)),
                 isTracks: tracks, cgID: id)
         }
     }

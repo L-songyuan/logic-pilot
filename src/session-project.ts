@@ -91,11 +91,30 @@ export async function projectCommit(
   const { project } = step.args;
   const checkpoint = await invoke("project", { action: "checkpoint", project, confirm: true }, signal);
   if (checkpoint.status !== "verified" || !checkpoint.checkpoint)
-    return { ...checkpoint, status: "uncertain", retryWithoutInspection: false };
+    return {
+      ...checkpoint,
+      status: "uncertain",
+      saveSent: false,
+      switchSent: false,
+      retryWithoutInspection: false,
+    };
   const ticket = checkpoint.checkpoint;
   let sent = false;
   try {
-    insist(checkpoint.sha256 === step.preview.sourceDigest, "Source package changed after preflight.");
+    if (checkpoint.sha256 !== step.preview.sourceDigest)
+      return {
+        status: "partial",
+        code: "document_check",
+        checkpoint: ticket,
+        reason: "package_digest_changed",
+        saveSent: false,
+        switchSent: false,
+        expectedDigest: step.preview.sourceDigest,
+        actualDigest: checkpoint.sha256,
+        message:
+          "Package changed since preview. Check autosave, media and project data before a fresh preview.",
+        retryWithoutInspection: false,
+      };
     const now = await inspect();
     assertAvailable(now);
     insist(now.revision === old.revision, "Live state changed since checkpoint.");
@@ -104,7 +123,13 @@ export async function projectCommit(
     signal?.throwIfAborted();
     sent = true;
     const res = await invoke("project", { ...step.args, checkpoint: ticket, confirm: true }, signal);
-    if (res.status !== "verified") return { ...res, checkpoint: ticket };
+    if (res.status !== "verified")
+      return {
+        ...res,
+        checkpoint: ticket,
+        saveSent: res.saveSent ?? (step.action === "save" ? undefined : false),
+        switchSent: res.switchSent ?? (step.action === "loadVersion" ? undefined : false),
+      };
     if (step.action === "save") {
       const disk = await invoke("score", { action: "inspect", source: old.identity }, signal);
       const after = await inspect();
@@ -118,6 +143,7 @@ export async function projectCommit(
         project,
         checkpoint: ticket,
         path: old.identity,
+        saveSent: true,
         savedByLogic: verified,
         digest: disk.digest,
         projectDataSHA256: disk.projectDataSHA256,
@@ -153,6 +179,8 @@ export async function projectCommit(
   } catch (e) {
     return {
       status: sent ? "uncertain" : "partial",
+      saveSent: sent && step.action === "save" ? undefined : false,
+      switchSent: sent && step.action === "loadVersion" ? undefined : false,
       checkpoint: ticket,
       message: String(e),
       code: "document_check",

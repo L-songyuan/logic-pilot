@@ -62,11 +62,25 @@ export class AuditionSets {
     this.plans.reset();
   }
   private async scene(project: string, signal?: AbortSignal): Promise<Scene> {
-    const s = await this.driver("snapshot", { project, regions: true, mixer: false, limit: 100 }, signal, true);
+    const s = await this.driver(
+      "snapshot",
+      { project, regions: true, mixer: false, limit: 5000 },
+      signal,
+      true,
+    );
     const windows = list(s.windows),
       w = windows.find((x) => x.arrange);
     const t = s.transport as Args;
     const tracks = list(s.tracks);
+    insist(
+      !s.omittedTrackCount && !s.omittedRegionCount && Array.isArray(s.regions),
+      "Incomplete snapshot for audition: " +
+        String(s.renderedTracks ?? "?") +
+        " tracks, " +
+        String(s.renderedRegions ?? "?") +
+        " regions. " +
+        String(s.warnings ?? s.message ?? "Inspect complete visible lanes first."),
+    );
     insist(
       s.status === "observed" &&
         s.project === project &&
@@ -152,7 +166,7 @@ export class AuditionSets {
     const delivered: string[] = [],
       reports: Args[] = [],
       retained: string[] = [];
-    let original: Scene | undefined;
+    let original: Scene | undefined, interruption: Args | undefined;
     try {
       if (a.action === "planSet") {
         const clips = list(a.clips),
@@ -260,6 +274,11 @@ export class AuditionSets {
             signal,
             true,
           );
+          if (audition.status !== "verified")
+            interruption = fields(
+              audition,
+              "status code message details stopConfirmed playheadRestored audioDiscarded",
+            );
           if (audition.receipt && p.retain) retained.push(String(audition.receipt));
           insist(
             audition.status === "verified" &&
@@ -331,6 +350,7 @@ export class AuditionSets {
         message: String(e),
         audioCount: 0,
         finished: reports.length,
+        interruption,
         soloRestored: restored,
         originalSolo: original?.solos,
         reviewRequired: true,

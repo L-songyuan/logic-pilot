@@ -469,7 +469,7 @@ export async function sync(a: Args, signal?: AbortSignal): Promise<Outcome> {
     const scan = async () => {
       const state = await native(
         "snapshot",
-        { project: a.project, regions: true, mixer: false, limit: 100 },
+        { project: a.project, regions: true, mixer: false, limit: 5000 },
         signal,
       );
       insist(

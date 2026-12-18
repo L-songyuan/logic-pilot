@@ -27,6 +27,8 @@ const instructions = [
   "Background by default. Never raise Logic, change focus or permissions, send global input or bypass background_only. Require specific approval for sound, capture, recording, switches and destructive actions.",
   "Start real production on a named project with logic_progress begin (project, title, total); the task window opens automatically. Update milestones and finish. Use direct instruments and effects, never add a Pilot audio or MIDI device for collaboration.",
   "Stay on one named master. Viewing Logic is allowed. Use logic_session for live batches, logic_master for staged edits and same-path apply, with user approval for reloads. Never create numbered projects for iterations or approve your own switches. Distinguish disk, live, actual audio and save evidence. Use logic_hear status or planSet before real output. Only sourceVerified Logic WAVs count as project audio.",
+  "For transcriptions, validate one representative passage using permitted independent instruments. Recheck that same passage when sounds or processing change. Reconcile dropped, merged or stacked notes, transients and tails before expanding. Keep reference files distinct from solo tracks through the master.",
+  "Use revision deltas and digest-bound logic_score readBatch. Inspect project end and routing. Prefer retained receipts for analysis. Never transcribe Base64 into shell commands or edit raw ProjectData. Inspect partialBatch, saveSent and transport before recovery.",
   "Use a single project path and no automatic project switches. Check exact project, instance and current references before writes. Preserve manual edits and unsaved work. Never replay partial, uncertain or unverified actions. Check before resuming a paused job. Use the logic-pro skill for detailed workflows.",
 ].join("\n");
 const resources: [string, string, string, Args][] = [
@@ -54,7 +56,7 @@ const resources: [string, string, string, Args][] = [
 const prompts: Record<string, [string, string]> = {
   produce_session: [
     "制作可继续编辑的 Logic 工程",
-    "将用户的制作要求整理为简明目标。调用 logic_production plan 核对乐器和参考音频，基于真实轨道与片段写出音符、曲线和混音选择。默认固定一个已命名的主工程。优先在当前工程批量修改。深度编辑用 logic_master 在同一个工作区暂存，集中复核，获得面板授权后重载原路径，回读并按许可试听。听感候选用短音频或预设比较。用 audit 核对交付，除非用户明确要求，禁止创建独立编号工程、另行复制交付或切换到其他工程。确认具名工程后即用 logic_progress begin 自动开启协作窗口，按阶段更新并在结束时 finish。直接使用原生乐器、普通 Vital 和其他第三方音频单元。协作无需插入自研设备。遇到接手请求或未核实状态停止写入。",
+    "先确认素材授权和交付范围。扒谱或重制先确定代表性短段与独立音源，换源后重新等响度对照同段。核实漏音、合并和同音分层依据、逐击变化与低音演变。调用 logic_production plan 核对乐器和参考音频，基于真实轨道与片段写出音符、曲线和混音选择。默认固定一个已命名的主工程。优先在当前工程批量修改。深度编辑用 logic_master 在同一个工作区暂存，集中复核，获得面板授权后重载原路径，回读并按许可试听。听感候选用短音频或预设比较。用 readBatch 按整包摘要核对数据，用 audit 检查路由、结束点和交付，除非用户明确要求，禁止创建独立编号工程、另行复制交付或切换到其他工程。确认具名工程后即用 logic_progress begin 自动开启协作窗口，按阶段更新并在结束时 finish。直接使用原生乐器、普通 Vital 和其他第三方音频单元。协作无需插入自研设备。遇到接手请求或未核实状态停止写入。",
   ],
   inspect_session: [
     "只读检查当前工程",
@@ -66,7 +68,7 @@ const prompts: Record<string, [string, string]> = {
   ],
   blind_listen: [
     "等响度盲听并核对两个混音版本",
-    "用 logic_listen blind 返回已获准试听的本地音频片段。实际听到后再评价，先记录可定位的时间、乐器、听感、取舍和一项可撤回的修改，用 reveal 揭晓。客户端不支持音频时说明限制，保留测量结果或使用本地试听页，不声称听过。",
+    "用 logic_listen blind 返回已获准试听的本地音频片段。实际听到后再评价，先记录可定位的时间、乐器、听感、取舍和一项可撤回的修改，用 reveal 揭晓。只统计完成选择并揭晓的独立票据。标清源文件、系统输出、插件、Logic 回录和离线声音。客户端不支持音频时说明限制，保留测量结果或使用本地试听页，不声称听过。",
   ],
   mix_review: [
     "提交一份混音调整计划",
@@ -74,7 +76,7 @@ const prompts: Record<string, [string, string]> = {
   ],
   design_vital: [
     "离线设计 Vital 音色",
-    "先用 logic_synth list 确认 Vital 已注册。用 logic_vital render 或 refine 从独立实例生成音色，核对电平、频谱重心和目标误差。若我提供 MIDI，按指定轨道与小节试音。不要播放、启动 Logic 或改工程。需要输出文件时使用验证过的配方和快照，保留旧文件。",
+    "先用 logic_synth list 确认 Vital 已注册。用 logic_vital render 或 refine 从独立实例生成音色，核对电平、频谱重心和目标误差。对持续音核对完整包络、调制和释放，不用短瞬态代替整音。若我提供 MIDI，按指定轨道与小节试音。不要播放、启动 Logic 或改工程。需要输出文件时使用验证过的配方和快照，保留旧文件。",
   ],
   compose_midi: [
     "生成可编辑 MIDI 的工作流",

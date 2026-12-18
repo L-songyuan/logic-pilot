@@ -99,6 +99,7 @@ extension Session {
                 "stale_plan", "Use a fresh preview with identical changes, then pass plan and confirm=true.")
         }
         var completed = [Obj]()
+        var attempted = 0
         let started = ProcessInfo.processInfo.systemUptime
         do {
             for move in moves {
@@ -112,7 +113,11 @@ extension Session {
                         "possible_group",
                         "Another action affected a pending target. Inspect automation and mix groups.", move.summary)
                 }
-                let r = try trackCommand(move.request(w.projectRef))
+                attempted += 1
+                var r = try trackCommand(move.request(w.projectRef))
+                r["observedValue"] = move.current()
+                r["field"] = move.field
+                r["track"] = move.track.ref
                 completed.append(r)
                 guard r.str("status") == "verified" else {
                     throw Problem(
@@ -138,6 +143,7 @@ extension Session {
                 "partial",
                 [
                     "plan": planID, "code": p?.code ?? "batch", "message": p?.message ?? String(describing: error),
+                    "attempted": attempted, "unattempted": moves.count - attempted,
                     "results": completed, "before": moves.map(\.summary), "retryWithoutInspection": false,
                     "recovery":
                         "No automatic rollback. Review current values and request an explicit new preview to restore only the affected controls.",

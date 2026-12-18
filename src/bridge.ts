@@ -103,6 +103,23 @@ export function native(
       ),
     );
     child.on("close", (code) => {
+      if (reason && op === "hear" && args.action === "audition" && code === 0) {
+        try {
+          const out = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          if (out.details?.audioDiscarded === true && ["uncertain", "refused"].includes(out.status)) {
+            return finish({
+              status: "uncertain",
+              code: reason,
+              nativeCode: out.code,
+              message: out.message,
+              details: out.details,
+              retryWithoutInspection: false,
+            });
+          }
+        } catch {
+          /* No verified readback. */
+        }
+      }
       if (!reason && code === 0) {
         try {
           const out = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -112,6 +129,9 @@ export function native(
       finish({
         status: "uncertain",
         code: reason || "bridge_exit",
+        ...(op === "hear" && args.action === "audition"
+          ? { stopConfirmed: false, playheadRestored: false, audioDiscarded: true }
+          : {}),
         message: "Native call did not return a valid result. Check Logic before retrying.",
         exit: code,
         diagnostic: err.slice(0, 450),

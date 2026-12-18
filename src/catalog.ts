@@ -92,7 +92,7 @@ add(
 add(
   "snapshot",
   "Read transport, track and region headers, optional visible mixer and optional piano=true Piano Roll labels and selection. Does not open panels. Use the dedicated lists for a complete paginated inspection.",
-  { project, regions: bool, mixer: bool, piano: bool, limit: int(1, 512) },
+  { project, regions: bool, mixer: bool, piano: bool, limit: int(1, 5000) },
   [],
   [],
   ["*"],
@@ -1434,13 +1434,15 @@ add(
 );
 add(
   "hear",
-  "Actual Logic process output only. Use status(project,durationMs) then audition at bar or listen to existing playback. A stopped audition restores the playhead. Durations over 12s need retain=true; fetch consecutive WAV parts with readTake(receipt,firstFrame). Retention is 5 minutes, forget clears one. For 1–6 approved stopped excerpts use planSet(clips), then auditionSet with its single-use plan and allowSolo if temporarily switching solos. Use exact PID, confirm, allowCapture, allowSystemPrompt (macOS may prompt), allowSound for playback and includeAudio. Solo may include sends and returns. Never repeat automatically.",
+  "Actual Logic process output only. For local analysis set retain and localOnly on status and capture, omit includeAudio, then localFile with receipt, allowFile and confirm to obtain a short-lived private WAV. No model audio in that response. Use status(project,durationMs) then audition at bar or listen to existing playback. A stopped audition restores the playhead. Durations over 12s need retain=true; fetch consecutive WAV parts with readTake(receipt,firstFrame). Retention is 5 minutes, forget clears one. For 1–6 approved stopped excerpts use planSet(clips), then auditionSet with its single-use plan and allowSolo if temporarily switching solos. Use exact PID, confirm, allowCapture, allowSystemPrompt (macOS may prompt), allowSound for playback and includeAudio. Solo may include sends and returns. Never repeat automatically.",
   {
     project,
     retain: bool,
     receipt: str(64),
     beat: int(1, 64),
     absoluteTick: int(0, 380000000),
+    localOnly: bool,
+    allowFile: bool,
     reviewDirty: bool,
     soloTrack: str(80),
     expectedName: str(180),
@@ -1472,7 +1474,7 @@ add(
     includeAudio: bool,
   },
   ["project"],
-  ["status", "prepare", "listen", "audition", "forget", "planSet", "auditionSet", "readTake"],
+  ["status", "prepare", "listen", "audition", "forget", "planSet", "auditionSet", "readTake", "localFile"],
   ["status", "planSet"],
 );
 add(
@@ -1840,7 +1842,7 @@ const editSpec = obj(
 );
 add(
   "score",
-  "Inspect a saved .logicx. Default to logic_master for edits. Use this copy workflow only for a requested separate project. 960 PPQ. Region ticks are source-relative. Supply source and inspect digest as expectedDigest. Use preview with reply=brief then commit with only plan and confirm on this connection. Full previews require identical inputs. verifyVersion compares saved values to Version.json. Inspect stereoConflicts before cloning. To preserve settings on a confirmed stereo feed into mono-input ChromaVerb, preview op repairStereo with track, slot and expectedPluginDigest. Read event rows with reply=brief. Use logic_session detail for ref. No opening or in-place edits. Verify against the sole open project. from selects a saved restore/compare version.",
+  "Inspect a saved .logicx. readBatch with expectedDigest checks up to 1024 region event counts/digests or raw parameter targets in one pass. Use onlyDifferences for mismatch-only output. Review range and tailTicks, extendEndTick explicitly if needed. Default to logic_master for edits. Use this copy workflow only for a requested separate project. 960 PPQ. Region ticks are source-relative. Supply source and inspect digest as expectedDigest. Use preview with reply=brief then commit with only plan and confirm on this connection. Full previews require identical inputs. verifyVersion compares saved values to Version.json. Inspect stereoConflicts before cloning. To preserve settings on a confirmed stereo feed into mono-input ChromaVerb, preview op repairStereo with track, slot and expectedPluginDigest. Read event rows with reply=brief. Use logic_session detail for ref. No opening or in-place edits. Verify against the sole open project. from selects a saved restore/compare version.",
   {
     separateCopy: {
       type: "boolean",
@@ -1865,6 +1867,23 @@ add(
     bar: int(1, 99999),
     beat: int(1, 64),
     subTick: int(0, 3839),
+    extendEndTick: scoreTick,
+    tailTicks: scoreTick,
+    onlyDifferences: bool,
+    checks: array(
+      obj({
+        region: str(48),
+        track: str(32),
+        slot: int(1, 15),
+        index: int(0, 8191),
+        field: str(160),
+        expected: num(-1e10, 1e10),
+        eventCount: int(0, 1e7),
+        digest: str(64),
+      }),
+      1024,
+      1,
+    ),
     edits: array(editSpec, 256, 1),
     tempos: array(obj({ tick: scoreTick, bpm: num(5, 990) }, ["tick", "bpm"]), 1024, 1),
     meters: array(
@@ -1890,8 +1909,19 @@ add(
     "exportMidi",
     "verify",
     "verifyVersion",
+    "readBatch",
   ],
-  ["inspect", "events", "parameters", "automation", "compare", "preview", "verify", "verifyVersion"],
+  [
+    "inspect",
+    "events",
+    "parameters",
+    "automation",
+    "compare",
+    "preview",
+    "verify",
+    "verifyVersion",
+    "readBatch",
+  ],
 );
 add(
   "production",
@@ -1917,6 +1947,8 @@ add(
             "plan",
             "expectedDigest",
             "edits",
+            "extendEndTick",
+            "tailTicks",
             "meters",
             "markers",
             "tempos",
@@ -1966,6 +1998,8 @@ add(
         [
           "meters",
           "tempos",
+          "extendEndTick",
+          "tailTicks",
           "markers",
           "from",
           "midiPath",
@@ -2021,6 +2055,15 @@ add(
   ["open", "read", "page", "delta", "preview", "commit", "detail", "checkpoint", "resume", "close"],
   ["open", "read", "page", "delta", "preview", "detail", "resume", "close"],
 );
+for (const tool of descriptors.filter((t) =>
+  ["logic_state", "logic_tracks", "logic_regions", "logic_snapshot", "logic_score"].includes(t.name),
+)) {
+  const props = tool.inputSchema.properties as Input;
+  props.ifRevision = str(
+    64,
+    "On reads, return a compact confirmation only when the freshly read data still matches this revision.",
+  );
+}
 const ajv = new Ajv({ strict: true, allErrors: true, ownProperties: true });
 const validators = new Map<string, ReturnType<Ajv["compile"]>>();
 export function validate(name: string, a: Args): string | undefined {
@@ -2031,12 +2074,29 @@ export function validate(name: string, a: Args): string | undefined {
     fn = ajv.compile(tool.inputSchema);
     validators.set(name, fn);
   }
+  if (name === "logic_mode" && "action" in a)
+    return "logic_mode takes no action. Call it with {} to read the mode.";
   if (!fn(a))
     return (
       ajv.errorsText(fn.errors?.slice(0, 5), { dataVar: name }) +
       " " +
       JSON.stringify(fn.errors?.[0]?.params ?? {})
     );
+  if (
+    a.ifRevision !== undefined &&
+    !["logic_state", "logic_snapshot"].includes(name) &&
+    !((name === "logic_tracks" || name === "logic_regions") && a.action === "list") &&
+    !(name === "logic_score" && a.action === "inspect")
+  )
+    return "ifRevision only applies to state, snapshot, lists and score.inspect.";
+  if (name === "logic_score" && a.action === "readBatch" && (!a.expectedDigest || !a.checks))
+    return "Supply the digest and a checks list.";
+  if (
+    name === "logic_score" &&
+    a.action !== "readBatch" &&
+    (a.onlyDifferences !== undefined || a.checks !== undefined)
+  )
+    return "Use readBatch for checks.";
   if (name === "logic_score" && !a.source && !(a.action === "commit" && String(a.plan).startsWith("q_")))
     return "Supply source or a brief preview plan.";
   if (name === "logic_master") {
@@ -2044,7 +2104,7 @@ export function validate(name: string, a: Args): string | undefined {
     const keys: Record<string, string> = {
       status: "source",
       preview:
-        "source expectedDigest edits meters tempos markers from midiPath midiAssignments mixSource mixAssignments intensity style brief reply",
+        "source expectedDigest edits extendEndTick tailTicks meters tempos markers from midiPath midiAssignments mixSource mixAssignments intensity style brief reply",
       restorePreview: "source expectedDigest restore",
       stage: "source confirm plan",
       apply: "source confirm revision expectedDigest closedOnly project",
@@ -2061,7 +2121,7 @@ export function validate(name: string, a: Args): string | undefined {
     if (!a.source || (command !== "status" && !a.expectedDigest)) return "Supply source and its latest digest.";
     if (command === "status") return;
     if (command === "preview")
-      return a.edits || a.tempos || a.meters || a.markers || a.midiPath || a.mixSource
+      return a.extendEndTick || a.edits || a.tempos || a.meters || a.markers || a.midiPath || a.mixSource
         ? undefined
         : "Supply a batch of edits.";
     if (command === "restorePreview") return a.restore ? undefined : "Choose a recovery point.";
@@ -2308,6 +2368,19 @@ export function validate(name: string, a: Args): string | undefined {
     const only = (keys: string) =>
       Object.keys(a).every((k) => ["action", "project", ...keys.split(" ")].includes(k));
     if (!a.project) return "Provide the fresh project token.";
+    if (a.action === "localFile")
+      return only("receipt confirm allowFile") && a.receipt && a.confirm === true && a.allowFile === true
+        ? undefined
+        : "Use the same retained project and receipt and explicit allowFile=true, confirm=true.";
+    if (a.allowFile !== undefined) return "allowFile only applies to localFile.";
+    if (
+      a.localOnly !== undefined &&
+      (!["status", "audition", "listen"].includes(String(a.action)) ||
+        !a.retain ||
+        a.includeAudio ||
+        a.localOnly !== true)
+    )
+      return "localOnly requires retain=true on status and capture, without includeAudio.";
     if (a.action === "readTake")
       return only("receipt confirm includeAudio firstFrame durationMs") &&
         a.receipt &&
@@ -2327,6 +2400,8 @@ export function validate(name: string, a: Args): string | undefined {
         return "Specify up to 30 s total, unique track name and token together, and a beat for absoluteTick.";
       return;
     }
+    if (a.action === "auditionSet" && a.reviewDirty !== undefined)
+      return "Set reviewDirty on planSet only. Submit the original plan without changing its scope.";
     if (a.action === "auditionSet")
       return only(
         "plan expectedPID confirm allowCapture allowSystemPrompt allowSound allowSolo includeAudio",
@@ -2357,8 +2432,8 @@ export function validate(name: string, a: Args): string | undefined {
       (!a.expectedPID || !a.plan || !a.confirm || !a.allowCapture || !a.allowSystemPrompt)
     )
       return "Consent for this exact source and a possible system prompt is required.";
-    if (["listen", "audition"].includes(String(a.action)) && !a.includeAudio)
-      return "Explicitly authorize passing this audio to the client.";
+    if (["listen", "audition"].includes(String(a.action)) && !a.includeAudio && !a.localOnly)
+      return "Authorize either client audio or retained local-only analysis.";
     if (a.action === "audition" && (!a.bar || !a.allowSound))
       return "This action actually plays Logic. Confirm the intended bar and allowSound.";
     if (a.action === "listen" && a.bar !== undefined) return "Listening to current playback cannot seek.";

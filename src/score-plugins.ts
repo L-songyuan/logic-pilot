@@ -264,6 +264,8 @@ export async function pluginFields(m: Score, a: Args) {
       total: rows.length,
       offset,
       parameters: rows.slice(offset, offset + Number(a.limit ?? 80)),
+      more: offset + Number(a.limit ?? 80) < rows.length,
+      nextOffset: offset + Number(a.limit ?? 80) < rows.length ? offset + Number(a.limit ?? 80) : undefined,
       scope:
         "Stored base settings, not modulated or live values. Use bounded named fields with exact raw expected values. Only Vital supports physical unit moves.",
     };
@@ -300,6 +302,8 @@ export async function pluginFields(m: Score, a: Args) {
     total: filtered.length,
     offset: start,
     parameters: filtered.slice(start, start + Number(a.limit ?? 80)),
+    more: start + Number(a.limit ?? 80) < filtered.length,
+    nextOffset: start + Number(a.limit ?? 80) < filtered.length ? start + Number(a.limit ?? 80) : undefined,
     scope:
       "Local stored PST numeric values. Labels are catalog candidates. Edits restricted to bounded controls. Not live feedback.",
   };
@@ -313,7 +317,18 @@ function adjust(r: RecordData, moves: Args[]) {
       limits = bounds(name, i);
     insist(
       !used.has(i) && limits && Math.abs(Number(move.expected) - values[i]) < 0.00001,
-      "Check current parameter, bounds and unique index.",
+      name +
+        " index " +
+        i +
+        ": current raw " +
+        values[i] +
+        ", expected " +
+        move.expected +
+        (used.has(i)
+          ? ", duplicate edit"
+          : limits
+            ? ", writable " + limits.join(" ")
+            : ", no writable mapping"),
     );
     used.add(i);
     const value = Number(move.value);
@@ -322,7 +337,7 @@ function adjust(r: RecordData, moves: Args[]) {
         value >= limits[0] &&
         value <= limits[1] &&
         (!["switch", "semitones"].includes(limits[2]) || Number.isInteger(value)),
-      "Value outside control bounds.",
+      name + " index " + i + ": raw " + value + " outside " + limits.join(" ") + ".",
     );
     r.p.writeFloatLE(value, offset + 4 * i);
     insist(r.p.readFloatLE(offset + 4 * i) === Math.fround(value), "Parameter readback failed.");
@@ -652,7 +667,7 @@ export async function pluginEdit(m: Score, op: Args, previous?: Buffer, loadStoc
   insist(
     m.format.version === 2514 &&
       (["audio", "instrument", "output", "aux"].includes(t.kind) ||
-        (op.op === "repairStereo" && t.kind === "stack" && returns(m).some((aux) => aux.strip === t.strip))),
+        (t.kind === "stack" && returns(m).filter((aux) => aux.strip === t.strip).length === 1)),
     "Use a Logic 13 channel.",
   );
   const first = t.kind === "instrument" ? 1 : 2;
@@ -831,7 +846,7 @@ export async function pluginEdit(m: Score, op: Args, previous?: Buffer, loadStoc
   );
   if (!count) {
     insist(
-      !t.plugins.length && ["output", "aux"].includes(t.kind),
+      !t.plugins.length && ["output", "aux", "stack"].includes(t.kind),
       "Prepare this channel before inserting effects.",
     );
     t.strip.p = Buffer.concat([desc.subarray(0, 132), Buffer.alloc(64), desc.subarray(132)]);

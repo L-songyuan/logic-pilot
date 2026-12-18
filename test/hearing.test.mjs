@@ -1,6 +1,6 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, existsSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hearing, checkOutput } from "../src/hearing.ts";
@@ -134,7 +134,15 @@ test("All Logic output actions are background routes, including clearing retaine
     const metadata = tool._meta["local.logicpilot/mode"];
     assert.deepEqual(metadata.read, ["status", "planSet"]);
     assert.deepEqual(metadata.interactive, []);
-    assert.deepEqual(metadata.direct, ["prepare", "listen", "audition", "forget", "auditionSet", "readTake"]);
+    assert.deepEqual(metadata.direct, [
+      "prepare",
+      "listen",
+      "audition",
+      "forget",
+      "auditionSet",
+      "readTake",
+      "localFile",
+    ]);
     const out = await c.call("hear", {
       action: "forget",
       project: "not-bound",
@@ -391,7 +399,7 @@ test("one retained continuous take is paged losslessly without invoking another 
   assert.equal((await f.room.call(a)).status, "refused");
   assert.equal(f.writes.length, 1);
 });
-function setFixture() {
+function setFixture(numRegions = 0) {
   const tracks = [
     { track: "t1", solo: false, name: "低音" },
     { track: "t2", solo: false, name: "高音" },
@@ -407,7 +415,11 @@ function setFixture() {
         windows: [{ window: "w", document: "file:///Fixture.logicx", arrange: true, edited: false }],
         transport: { play: false, record: false, position: "1" },
         tracks: structuredClone(tracks),
-        regions: [],
+        regions: Array.from({ length: Math.min(numRegions, a.limit) }, (_, i) => ({
+          region: "r" + i,
+          track: "t1",
+        })),
+        omittedRegionCount: Math.max(0, numRegions - a.limit),
       };
     if (op === "batch") {
       for (const row of a.changes) assert.equal(tracks.find((t) => t.track === row.track).solo, row.expected);
@@ -426,7 +438,12 @@ function setFixture() {
     if (a.action === "status") return { ...meta, status: "observed", source: "logic_process_output", context };
     state.heard++;
     if (state.conflict) tracks[1].solo = true;
-    if (state.failAt === state.heard) return { status: "uncertain", code: "interrupted" };
+    if (state.failAt === state.heard)
+      return {
+        status: "uncertain",
+        code: "interrupted",
+        details: { stopConfirmed: false, audioDiscarded: true },
+      };
     return { ...sample(), observedStart: { bar: a.bar, beat: 1 }, context };
   });
   const plan = () =>
@@ -475,6 +492,7 @@ test("solo authorization, interruption cleanup and concurrent human solo takeove
   f.state.failAt = 2;
   const out = await f.room.call(f.act(await f.plan()));
   assert.equal(out.status, "partial");
+  assert.equal(out.interruption.details.stopConfirmed, false);
   assert(!out._clips && out.soloRestored && f.tracks.every((x) => !x.solo));
   const g = setFixture();
   g.state.conflict = true;
@@ -509,4 +527,67 @@ test("mixed labeled reference preview keeps original take proof separate from pr
   for (const action of ["blind", "export"]) assert.throws(() => f.room.comparison({ ...a, action }));
   assert.throws(() => f.room.comparison({ ...a, clips: [{ path }, { receipt: take.receipt }] }));
   f.room.clear();
+});
+
+test("local analysis is opt-in, project scoped, does not hand audio to the client and cleans up", async (t) => {
+  const { room, writes } = simulated();
+  t.after(() => room.clear());
+  const input = { ...args, retain: true, localOnly: true, action: "status" };
+  assert.equal(validate("logic_hear", input), undefined);
+  const status = await room.call(input);
+  const { includeAudio, ...options } = req;
+  const a = { ...options, retain: true, localOnly: true, plan: status.plan };
+  assert.equal(validate("logic_hear", a), undefined);
+  assert(validate("logic_hear", { ...a, includeAudio: true }));
+  assert.equal((await room.call({ ...a, localOnly: false, includeAudio: true })).code, "hear_plan");
+  const take = await room.call(a);
+  assert.equal(take.status, "verified", take.message);
+  assert(!take._audio && take.audioCount === 0 && take.sourceVerified && !take.clientListeningConfirmed);
+  const base = { project: args.project, receipt: take.receipt, confirm: true };
+  assert.equal((await room.call({ ...base, action: "readTake", includeAudio: true })).code, "hear_receipt");
+  const exportArgs = { ...base, action: "localFile", allowFile: true };
+  assert.equal(validate("logic_hear", exportArgs), undefined);
+  assert.equal(safe("logic_hear", exportArgs), false);
+  for (const wrong of [{ allowFile: false }, { confirm: false }, { project: "p_other" }]) {
+    assert.equal((await room.call({ ...exportArgs, ...wrong })).code, "hear_receipt");
+  }
+  assert.equal((await new Hearing().call(exportArgs)).code, "hear_receipt");
+  const file = await room.call(exportArgs);
+  assert.equal(file.status, "verified", file.message);
+  assert.equal(statSync(file.path).mode & 0o777, 0o600);
+  assert.deepEqual(readFileSync(file.path), fixture);
+  assert.equal(file.sha256, sha(fixture));
+  assert.equal((await room.call(exportArgs)).path, file.path);
+  assert((await room.call({ ...base, action: "forget" })).removed);
+  assert(!existsSync(file.path));
+  assert.equal(writes.length, 1);
+});
+test("retained temporary files expire with the capture and cannot be revived", async (t) => {
+  const { room, plan } = simulated();
+  t.after(() => room.clear());
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1000000 });
+  const take = await room.call(await plan(true));
+  const a = {
+    project: args.project,
+    receipt: take.receipt,
+    confirm: true,
+    action: "localFile",
+    allowFile: true,
+  };
+  t.mock.timers.tick(299000);
+  const file = await room.call(a);
+  assert(existsSync(file.path));
+  t.mock.timers.tick(1001);
+  assert(!existsSync(file.path));
+  assert.equal((await room.call(a)).code, "hear_receipt");
+});
+
+test("audition preflight handles large arrangements and refuses a truncated scene before playback", async () => {
+  for (const n of [101, 513, 5000, 5001]) {
+    const f = setFixture(n);
+    const plan = await f.plan();
+    assert.equal(plan.status, n === 5001 ? "refused" : "observed", JSON.stringify(plan).slice(0, 225));
+    assert.equal(f.state.heard, 0);
+    f.room.clear();
+  }
 });

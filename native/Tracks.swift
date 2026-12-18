@@ -70,7 +70,8 @@ struct Arrangement {
         return observed(
             compact([
                 "project": w.projectRef, "rendered": tracks.count, "matched": subset.count,
-                "offset": offset, "tracks": page.map { $0.summary(details: args.flag("detail")) },
+                "effectiveLimit": limit, "more": offset + page.count < subset.count, "offset": offset,
+                "tracks": page.map { $0.summary(details: args.flag("detail")) },
                 "nextOffset": offset + page.count < subset.count ? offset + page.count : nil,
                 "scope": "Rendered track headers only. Expand stacks and reveal hidden tracks to see their contents.",
             ]))

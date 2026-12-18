@@ -132,7 +132,7 @@ export function compactWrite(out: Outcome, details: Details, plan?: string): Out
   const ref = details.hold(out);
   const evidence = fields(
     out,
-    "source inLogic audioVerified savedByLogic packageWritten diskOnly output outputDigest candidateSHA256 resumeFile project code warnings pending partial",
+    "source inLogic audioVerified savedByLogic packageWritten diskOnly output outputDigest candidateSHA256 resumeFile project code warnings range sequences pending partial digest projectDataSHA256 readyForReview packageChecked delivered target evidence",
   );
   const result: Outcome = { status: out.status, ...evidence, ref, plan };
   if (!ref) result.detailUnavailable = true;
@@ -187,6 +187,8 @@ export function noteTable(result: Outcome, details: Details) {
     region: r.id,
     offset: result.offset,
     total: r.events,
+    more: result.more,
+    nextOffset: result.nextOffset,
     ref: details.hold(result),
     columns: ["tick", "pitch", "duration", "velocity", "channel"],
     ppq: 960,
@@ -207,7 +209,9 @@ export class ShortPlans {
     execute: (args: Args) => Promise<Outcome>,
   ): Promise<Outcome> {
     const { reply, ...args } = a;
-    const action = tool === "production" ? "build" : "commit";
+    const delivery = tool === "production" && ["previewDelivery", "deliver"].includes(String(a.action));
+    const action = delivery ? "deliver" : tool === "production" ? "build" : "commit";
+    const preview = delivery ? "previewDelivery" : "preview";
     if (a.action === action && String(a.plan).startsWith("q_")) {
       let known: SavedRequest;
       try {
@@ -216,7 +220,7 @@ export class ShortPlans {
           "Use only the exact plan and confirm. No input overrides.",
         );
         known = this.cache.get(a.plan, true);
-        insist(known.tool === tool, "This plan belongs to a different tool.");
+        insist(known.tool === tool && known.args.action === preview, "This plan belongs to a different tool.");
       } catch (e) {
         return problem("short_plan", String(e));
       }
@@ -225,8 +229,8 @@ export class ShortPlans {
     }
     const result = await execute(args);
     if (tool === "score" && a.action === "events" && reply === "brief") return noteTable(result, details);
-    if (reply !== "brief" || !["preview", action].includes(String(a.action))) return result;
-    if (a.action === "preview" && typeof result.plan === "string" && result.status === "observed") {
+    if (reply !== "brief" || ![preview, action].includes(String(a.action))) return result;
+    if (a.action === preview && typeof result.plan === "string" && result.status === "observed") {
       try {
         const plan = this.cache.put({ tool, args: { ...args, plan: result.plan } });
         return { ...compactWrite(result, details, plan), expiresInSeconds: 120 };

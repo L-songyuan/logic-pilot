@@ -502,3 +502,53 @@ test("a verified no-dispatch permission refusal leaves room to request consent; 
     p.shutdown();
   }
 });
+
+test("review survives read-only calls but fails on a real edit or replay", async () => {
+  const { p, world, begin } = host();
+  try {
+    await begin({ display: "manual" });
+    await p.control({ action: "pause" });
+    const { review } = await p.control({ action: "check" });
+    for (const [op, action] of [
+      ["score", "inspect"],
+      ["regions", "list"],
+      ["tracks", "list"],
+    ]) {
+      await p.around(op, { action, project }, async () => ({ status: "observed" }));
+    }
+    assert.equal((await p.control({ action: "check" })).review, review);
+    const resume = () => p.control({ action: "resume", review, confirm: true });
+    assert.equal((await resume()).status, "verified");
+    assert.equal((await resume()).code, "review_required");
+    await p.control({ action: "pause" });
+    const next = await p.control({ action: "check" });
+    world.tracks[0].pan = 15;
+    assert.equal(
+      (await p.control({ action: "resume", review: next.review, confirm: true })).code,
+      "review_required",
+    );
+  } finally {
+    p.shutdown();
+  }
+});
+test("only our own confirmed play and stop release transport_busy", async () => {
+  for (const mode of ["clean", "manual", "edit", "failed"]) {
+    const { p, world, begin } = host();
+    try {
+      await begin({ display: "manual" });
+      const send = (action) =>
+        p.around("transport", { action, project }, async () => {
+          world.transport.play = action === "play";
+          world.transport.position = "bar 4";
+          return { status: action === "stop" && mode === "failed" ? "uncertain" : "verified" };
+        });
+      assert.equal((await send("play")).status, "verified");
+      if (mode === "manual") await p.control({ action: "pause" });
+      if (mode === "edit") world.tracks[0].pan = 15;
+      await send("stop");
+      assert.equal(Boolean((await p.control({ action: "status" })).paused), mode !== "clean", mode);
+    } finally {
+      p.shutdown();
+    }
+  }
+});

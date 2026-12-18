@@ -9,6 +9,14 @@
 - 如发生中断，先用 status 核对两边。recoveryRequired 时用 `recover` 加 source、当前主工程 expectedDigest、confirm=true，只对账，不重做换入。conflict 时保留两份数据，先合并人工改动。放弃草稿须明确意图，使用 discard 加 source、revision、当前主工程 expectedDigest 和 confirm。恢复最近两个换入前的状态时先 restorePreview 加 source、restore=恢复点 id、expectedDigest，再按上述暂存和应用流程处理。
 - 跨工程切换须用户明确要求，先用 `logic_project authorizeSwitch` 给 project、path、expectedDigest、confirm=true。收到 switchStatus 返回 consent=approved 的实际许可后才准备检查点并用 loadVersion。未批准时留在当前工程，不重复请求。暂停、接手或任务结束时不得继续使用先前授权。
 
+## 大工程与失败恢复
+
+- `logic_mode` 传空对象。会话优先 delta。需要反复核对 state、snapshot、tracks.list、regions.list 或 score.inspect 时，沿用相同参数和上次 revision 作为 ifRevision。按 more 与 nextOffset 翻页，常规列表每页最多 200。进度用里程碑更新，暂停时才做 check 与 resume，保留写入前必要的新鲜检查。
+- 用 inspect 获取实际编辑源及整包 digest，检查 range、sequences、sharedReferences 和声道。预览后复查 requiredEnd 和尾音，必要时显式指定 tailTicks 和更大的 extendEndTick 重新预览。未知位置回 Logic 核实。先建立别名再引用。仅对唯一匹配的通道、效果器及摘要执行操作。
+- 同一保存版本用 `logic_score readBatch` 加 source、expectedDigest 和 checks，最多 1024 项。事件按 region 加 eventCount 或 digest，参数按 track、slot 与 index 或 field 加 expected。只查差异用 onlyDifferences。未带期望只证明可读。检查 mismatches 和 unreadable，必要时展开 events 或 parameters。摘要改变后重读 ID。
+- 工程核验区分折叠或隐藏、不可见、时间分格缺失与实际差异。按界面实际分格提供 division。先核查可见范围和遗漏计数，不要因为隐藏而新建重复轨道。检查总线、堆栈、发送与输出标识，路由审计不能证明音频已生效。
+- 遇到批次中断，按 verified、review、unsent 逐项核对。恢复建议也要预览和复核当前值，保留人工改动。若 saveSent 为 false，重新核对整包和 ProjectData。若为 true 或未知，先查保存结果。停止未经确认的后续写入。不得为绕过拒绝直接改包。使用外部分析脚本时启用 `set -o pipefail`，另查退出码、结构化状态和断言，保留首个失败。
+
 ## 原生制作
 
 - 接到完整制作指令后，优先用 `logic_production plan` 和用户授权的 `brief`、`source`、`referencePath` 核对轨道、音源和参考。已配置本机模板时，`logic_template standard` 返回实际模板包和摘要。模板缺失就从指定的已保存项目开始。编制中文声部和音色名。参考分析的 pitchSketch 是复音候选，需要结合实际听感判断。

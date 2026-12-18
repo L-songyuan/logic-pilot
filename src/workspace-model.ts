@@ -58,7 +58,7 @@ export function bar(p: unknown) {
   return Number(x.bar);
 }
 export async function observe(project: string, run: Driver = native, signal?: AbortSignal): Promise<Live> {
-  const s = await run("snapshot", { project, limit: 512, regions: true, mixer: false }, signal);
+  const s = await run("snapshot", { project, limit: 5000, regions: true, mixer: false }, signal);
   insist(
     s.status === "observed" &&
       s.project === project &&

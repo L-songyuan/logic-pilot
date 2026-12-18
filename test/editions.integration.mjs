@@ -87,6 +87,25 @@ try {
       moves: [move],
     });
   }
+  const probes = edits
+    .filter((e) => e.op === "parameters")
+    .map((e) => ({
+      track: e.track,
+      slot: e.slot,
+      digest: e.expectedPluginDigest,
+      field: e.moves[0].field,
+      index: e.moves[0].index,
+      expected: e.moves[0].expected,
+    }));
+  assert(probes.length >= 2);
+  const checked = await run("score", {
+    source: s.path,
+    action: "readBatch",
+    expectedDigest: s.digest,
+    onlyDifferences: true,
+    checks: [...probes, { region: m.id, eventCount: m.events }],
+  });
+  assert.equal(checked.mismatches, 0, JSON.stringify(checked.results));
   const prev = s.output.plugins.find((t) => t.name === "Limiter");
   assert(prev);
   edits.push(
@@ -192,8 +211,22 @@ try {
     { op: "mix", track: "$parent", volumeDb: -12 },
   ]);
   assert.equal(stacked.tracks[0].kind, "stack");
+  const report = await run("production", { action: "audit", source: stacked.path, diskOnly: true });
+  const routing = report.checks.find((c) => c.item === "routing");
+  assert.equal(routing.state, "ok", JSON.stringify(routing));
+  assert.equal(routing.details.verifiedStackChildren, 2);
+  const independent = stacked.tracks.find((t) => !t.depth && t.kind === "instrument");
+  assert(independent);
+  const appended = await commit(stacked, "顶层追加", [
+    { op: "cloneTrack", track: independent.id, name: "空白通道", blank: true },
+  ]);
+  assert.equal(appended.tracks.at(-1).depth ?? 0, 0);
+  assert.deepEqual(
+    appended.tracks.slice(0, -1).map((t) => [t.id, t.depth, t.output]),
+    stacked.tracks.map((t) => [t.id, t.depth, t.output]),
+  );
   const sum = stacked.returns.find((t) => t.name === name);
-  const targets = [first.id, audio.id, sum.id, stacked.output.id];
+  const targets = [first.id, audio.id, stacked.tracks[0].id, stacked.output.id];
   const inserts = await commit(
     stacked,
     "立体声插入",

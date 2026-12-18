@@ -357,12 +357,26 @@ export class Progress {
     const name = ["", "pause", "continue", "takeover", "compare", "restore"][command];
     if (!name) return;
     this.request = { command: name, sequence };
+    this.reviewEpoch++;
+    this.ownedPlayback = undefined;
     this.paused = "editor_" + name;
     if (name === "pause" || name === "takeover") this.onUserStop?.();
     this.window.update(this.packet());
   };
   private displayResult?: Outcome;
   private lastTime = timestamp();
+  private reviewEpoch = 0;
+  private reviewExpires = 0;
+  private ownedPlayback?: string;
+  private playbackKey(s: Outcome) {
+    const rest = Object.fromEntries(
+      Object.entries((s.transport ?? {}) as Args).filter(
+        ([k]) => k !== "play" && k !== "position" && !k.startsWith("position."),
+      ),
+    );
+    const current = stamp({ ...s, transport: rest }, this.project);
+    return sha(stable([current.hash, current.selection]));
+  }
   private evidence = "pending";
   private request?: { sequence: number; command: string };
   private details: Args = {};
@@ -374,6 +388,8 @@ export class Progress {
       return;
     this.lastRequest = sequence;
     this.request = { command, sequence };
+    this.reviewEpoch++;
+    this.ownedPlayback = undefined;
     this.paused = "editor_" + command;
     if (command === "pause" || command === "takeover") this.onUserStop?.();
   }
@@ -424,7 +440,7 @@ export class Progress {
     this.window = windowFactory ? windowFactory(this.onRequest) : new TaskWindow(this.onRequest);
   }
   private async probe() {
-    const s = await this.read("snapshot", { project: this.project, regions: true, mixer: false, limit: 512 });
+    const s = await this.read("snapshot", { project: this.project, regions: true, mixer: false, limit: 5000 });
     this.snapshot = s;
     return stamp(s, this.project);
   }
@@ -708,6 +724,8 @@ export class Progress {
       this.displayResult = undefined;
       this.evidence = "pending";
       this.paused = probe?.reason ?? "";
+      this.ownedPlayback = undefined;
+      this.reviewExpires = 0;
       this.baseline = probe;
       await this.present();
       if (!this.automatic) await this.notify();
@@ -725,6 +743,7 @@ export class Progress {
       const current = this.project ? await this.probe() : undefined;
       const changed = current?.hash !== this.baseline?.hash;
       const selectionChanged = current?.selection !== this.baseline?.selection;
+      if (action === "check" && Date.now() >= this.reviewExpires) this.reviewEpoch++;
       const key =
         "review_" +
         sha(
@@ -735,16 +754,33 @@ export class Progress {
             this.baseline?.hash,
             this.paused,
             this.request,
-            this.lastTime,
+            this.reviewEpoch,
           ]),
         ).slice(0, 24);
-      if (action === "check")
-        return { ...this.status(), review: key, changed, selectionChanged, current, before: this.baseline };
-      if (a.review !== key || !a.confirm || (current && (!current.ready || current.inputBusy)))
+      if (action === "check") {
+        this.reviewExpires = Date.now() + 120000;
+        return {
+          ...this.status(),
+          review: key,
+          expiresInSeconds: 120,
+          changed,
+          selectionChanged,
+          current,
+          before: this.baseline,
+        };
+      }
+      if (
+        a.review !== key ||
+        Date.now() >= this.reviewExpires ||
+        !a.confirm ||
+        (current && (!current.ready || current.inputBusy))
+      )
         return problem(
           "review_required",
           "Re-read progress check. Resume after review with the transport stopped, no active input and an unchanged fingerprint.",
         );
+      this.reviewEpoch++;
+      this.ownedPlayback = undefined;
       this.baseline = current;
       this.paused = "";
       this.request = undefined;
@@ -780,6 +816,8 @@ export class Progress {
       if (a.done !== undefined) this.done = Number(a.done);
       if (a.note !== undefined) this.note = String(a.note);
     } else if (action === "pause") {
+      this.reviewEpoch++;
+      this.ownedPlayback = undefined;
       this.paused = "manual";
       this.onUserStop?.();
     } else if (action === "show") {
@@ -918,7 +956,37 @@ export class Progress {
     try {
       if (stateful && this.paused)
         return problem("job_paused", "The editor or job requested a pause.", { request: this.request });
+      const transport = op === "transport" || op === "surface";
+      if (stateful || (transport && action === "stop")) this.reviewEpoch++;
+      if (isLive && transport && action === "play" && this.snapshot)
+        this.ownedPlayback = this.playbackKey(this.snapshot);
       outcome = await execute(isLive);
+      if (transport && action === "play" && outcome.status !== "verified") this.ownedPlayback = undefined;
+      if (transport && action === "stop" && this.ownedPlayback) {
+        const owned = this.ownedPlayback;
+        this.ownedPlayback = undefined;
+        if (
+          outcome.status === "verified" &&
+          this.paused === "transport_busy" &&
+          !this.request &&
+          (!a.project || a.project === this.project)
+        ) {
+          await this.pollEditor();
+          const stopped = await this.probe();
+          if (
+            stopped.ready &&
+            !stopped.inputBusy &&
+            this.snapshot &&
+            this.paused === "transport_busy" &&
+            !this.request &&
+            this.playbackKey(this.snapshot) === owned
+          ) {
+            this.baseline = stopped;
+            this.paused = "";
+            outcome = { ...outcome, taskPlaybackStopped: true };
+          }
+        }
+      }
       const saved = this.diskNames.collect(op, outcome);
       if (saved.length) {
         this.recentlyActive = new Set(saved);

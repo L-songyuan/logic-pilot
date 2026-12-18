@@ -103,6 +103,15 @@ try {
   ]) {
     assert.ok(names.includes(required), "Missing tool " + required);
   }
+  for (const [tool, action] of [
+    ["logic_score", "readBatch"],
+    ["logic_hear", "localFile"],
+  ]) {
+    const schema = server.tools[tool].inputSchema;
+    assert(schema.properties.action.enum.includes(action), "Missing " + tool + " " + action);
+  }
+  assert(server.tools.logic_master.inputSchema.properties.extendEndTick);
+  assert(server.tools.logic_snapshot.inputSchema.properties.ifRevision);
   for (const uri of [
     "logicpilot://surface",
     "logicpilot://au",
@@ -136,6 +145,8 @@ try {
       assert.ok(data.backgroundActions.master.includes("apply") && data.readActions.master.includes("status"));
       assert.ok(data.backgroundActions.project.includes("authorizeSwitch"));
       assert.ok(data.readActions.score.includes("verifyVersion"));
+      assert.ok(data.readActions.score.includes("readBatch"));
+      assert.ok(data.backgroundActions.hear.includes("localFile"));
       assert.ok(data.readActions.session.includes("delta"));
       assert.ok(data.backgroundActions.session.includes("commit"));
       assert.ok(data.backgroundActions.hear.includes("auditionSet"));

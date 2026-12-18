@@ -1,3 +1,4 @@
+import { AnalysisFile } from "./analysis-file.ts";
 import { randomUUID } from "node:crypto";
 import type { Args } from "./catalog.ts";
 import { native, problem, type Outcome } from "./bridge.ts";
@@ -127,16 +128,20 @@ export function checkOutput(s: Outcome, r: Outcome, a: Args) {
 export class Hearing {
   private sets: AuditionSets;
   private pending = new Map<string, SourcePlan>();
-  private takes = new Map<string, { bytes: Buffer; meta: Args; timer: NodeJS.Timeout; until: number }>();
+  private takes = new Map<
+    string,
+    { bytes: Buffer; meta: Args; timer: NodeJS.Timeout; until: number; file?: AnalysisFile }
+  >();
   private remove(key: string) {
     const t = this.takes.get(key);
     if (!t) return false;
     clearTimeout(t.timer);
+    t.file?.remove();
     t.bytes.fill(0);
     this.takes.delete(key);
     return true;
   }
-  private keep(receipt: string, wav: string, r: Outcome) {
+  private keep(receipt: string, wav: string, r: Outcome, localOnly = false) {
     this.remove(receipt);
     const bytes = Buffer.from(wav, "base64");
     while (
@@ -154,6 +159,7 @@ export class Hearing {
       timer,
       meta: {
         receipt,
+        localOnly: localOnly || undefined,
         project,
         pid,
         sha256,
@@ -196,6 +202,7 @@ export class Hearing {
     try {
       insist(a.confirm === true && a.includeAudio === true, "Confirm the retained excerpt.");
       const { bytes, meta, until } = this.take(a.receipt, a.project);
+      insist(!meta.localOnly, "This excerpt was retained for local analysis only.");
       const first = Number(a.firstFrame ?? 0),
         rate = Number(meta.sampleRate),
         frames = Number(meta.frames);
@@ -351,6 +358,33 @@ export class Hearing {
   }
   async call(a: Args, signal?: AbortSignal, guard = false): Promise<Outcome> {
     const { project, bar, durationMs } = a;
+    if (a.action === "localFile") {
+      try {
+        insist(a.confirm === true && a.allowFile === true, "Authorize only this temporary local WAV.");
+        const take = this.take(a.receipt, a.project);
+        take.file ??= new AnalysisFile(take.bytes, String(take.meta.sha256));
+        take.file.check();
+        insist(take.until > Date.now(), "Receipt expired.");
+        return {
+          status: "verified",
+          project: a.project,
+          receipt: a.receipt,
+          source: "logic_process_output",
+          sourceVerified: true,
+          clientListeningConfirmed: false,
+          audioCount: 0,
+          path: take.file.path,
+          sha256: take.meta.sha256,
+          sampleRate: take.meta.sampleRate,
+          frames: take.meta.frames,
+          expiresAt: new Date(take.until).toISOString(),
+          scope:
+            "Temporary WAV for authorized local analysis. Removed on forget, eviction, normal disconnect or expiry. Check SHA-256 before analysis. No playback.",
+        };
+      } catch (e) {
+        return problem("hear_receipt", String(e));
+      }
+    }
     if (a.action === "readTake") return this.part(a);
     if (a.action === "planSet" || a.action === "auditionSet") return this.sets.call(a, signal);
     if (a.action === "forget") {
@@ -361,7 +395,7 @@ export class Hearing {
         status: "verified",
         removed: this.remove(key),
         scope:
-          "Only the server-side excerpt buffer was cleared. Audio already delivered to the client is outside this store.",
+          "Released this retained take and requested cleanup of its private analysis file. Copies held by other processes are outside this store.",
       };
     }
     const query = stable([
@@ -374,6 +408,7 @@ export class Hearing {
       a.expectedName,
       durationMs,
       a.retain === true,
+      a.localOnly === true,
     ]);
     for (const [id, item] of this.pending) if (Date.now() - item.stamp >= 90000) this.pending.delete(id);
     if (a.action === "status") {
@@ -406,12 +441,30 @@ export class Hearing {
         "Check the requested playback mode against the project's current transport.",
       );
     this.pending.delete(String(a.plan));
-    const r = await this.driver("hear", { ...a, plan: known.status.plan }, signal, guard);
+    const r = await this.driver(
+      "hear",
+      { ...a, ...(a.localOnly ? { includeAudio: true } : {}), plan: known.status.plan },
+      signal,
+      guard,
+    );
     const { _audio, _clips, _image, ...metadata } = r;
     if (r.status !== "verified" || a.action === "prepare") return metadata;
     try {
       const receipt = checkOutput(known.status, r, a);
-      if (a.retain === true) this.keep(receipt, String(_audio), r);
+      if (a.retain === true) this.keep(receipt, String(_audio), r, a.localOnly === true);
+      if (a.localOnly === true)
+        return {
+          ...metadata,
+          plan: a.plan,
+          receipt,
+          sourceVerified: true,
+          audioOrigin: "logic_process_output",
+          clientListeningConfirmed: false,
+          retainedSeconds: 300,
+          audioCount: 0,
+          scope:
+            "Only metadata returned. Use localFile with explicit local analysis permission or forget the retained take.",
+        };
       if (Number(durationMs) > 12000) {
         const part = this.part({ project, receipt, confirm: true, includeAudio: true });
         insist(part.status === "verified", "Missing first part of a long take.");

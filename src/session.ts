@@ -1,6 +1,7 @@
+import { batchRecovery } from "./batch-recovery.ts";
 import type { Args } from "./catalog.ts";
 import { problem, type Outcome } from "./bridge.ts";
-import { Details, token, Tickets, list } from "./compact.ts";
+import { fields, Details, token, Tickets, list } from "./compact.ts";
 import { append, readJournal, type RecordOf } from "./journal.ts";
 import { insist, folderPath, makeDir, stable } from "./local.ts";
 import {
@@ -95,7 +96,7 @@ export class Sessions {
   private async start(a: Args, signal?: AbortSignal): Promise<Outcome> {
     insist(this.open.size < 8, "Close an unused session before opening another.");
     const resume = a.action === "resume";
-    keys(a, resume ? "directory project" : "source project standard mixer events piano");
+    keys(a, resume ? "directory project" : "source project standard mixer events piano limit");
     insist(!a.session, "A new session is assigned automatically.");
     let log: Log | undefined,
       target: Target = {};
@@ -155,7 +156,7 @@ export class Sessions {
       status: "observed",
       ...digest(s),
       resource: "logicpilot://session/" + s.id,
-      ...shortView(view),
+      ...shortView(view, Number(a.limit ?? 40)),
       ref: this.details.hold(view),
       history,
     };
@@ -259,13 +260,46 @@ export class Sessions {
       };
     } catch (e) {
       const recovery = rollbackMix(plan.steps, completed.length);
+      const failedStep = plan.steps[completed.length];
+      let partialBatch;
+      if (failedStep?.tool === "batch" && current?.status === "partial") {
+        if (current.partialBatch) partialBatch = current.partialBatch as ReturnType<typeof batchRecovery>;
+        else {
+          let fresh: Outcome | undefined;
+          try {
+            const snap = await this.invoke(
+              "snapshot",
+              { project: s.target.project, regions: false, mixer: false, limit: 512 },
+              signal,
+            );
+            if (
+              snap.status === "observed" &&
+              snap.project === s.target.project &&
+              !snap.omittedTrackCount &&
+              !snap.blockingWindow
+            )
+              fresh = snap;
+          } catch {
+            /* Partial results remain available even when the host goes away. */
+          }
+          partialBatch = batchRecovery(list(failedStep.preview.changes), current, fresh);
+        }
+        if (partialBatch.changes.length)
+          recovery.unshift({ tool: "batch", args: { changes: partialBatch.changes } });
+      }
       const failure = {
+        partialBatch,
+        remainingSteps: plan.steps.length - completed.length,
+        remainingMoves: partialBatch?.unsent.length,
+        completedMoves: partialBatch?.verified.length,
+        reviewMoves: partialBatch?.review.length,
         ...digest(s),
         code: current?.code ?? "session_interrupted",
         message: summaryError(e),
         completed,
         failedStep: completed.length + 1 <= plan.steps.length ? completed.length + 1 : undefined,
         issue: current,
+        ...fields(current ?? {}, "saveSent switchSent reason expectedDigest actualDigest"),
         remaining: plan.steps.length - completed.length,
         recovery,
         retryWithoutInspection: false,
@@ -278,6 +312,7 @@ export class Sessions {
             completed,
             recovery,
             code: failure.code,
+            ...(partialBatch ? { partialBatch } : {}),
           });
         } catch {
           /* An unfinished durable intent already forces a review. */

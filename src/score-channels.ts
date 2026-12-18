@@ -1,5 +1,6 @@
 // Independent channels in a flat Logic 13 project. Keep strip serial numbers,
 // environment pointers, automation holders and arrange lanes separate.
+import { allocateSequence } from "./score-safety.ts";
 import { type Args } from "./catalog.ts";
 import { insist, nameOf, sha, stable } from "./local.ts";
 import {
@@ -176,11 +177,7 @@ function automation(m: Score, donor: Track, slot: number, seed: string, copyCurv
     family.length === 3 && family.some((x) => x.tag === "karT" && !x.p.length),
     "Complex channel automation.",
   );
-  const key = Math.max(...m.rs.filter((r) => r.role === 23).map((r) => r.key)) + 4;
-  const used = new Set(m.rs.filter((x) => x.tag === "qSvE").map(serial));
-  let tag = 1;
-  while (used.has(tag)) tag++;
-  insist(tag < 256 && key < 65536, "No free automation slot.");
+  const { key, tag } = allocateSequence(m);
   const clones = family.map((r) => {
     const v = copy(r, key);
     if (v.tag === "qeSM") {
@@ -209,17 +206,34 @@ export function cloneChannel(m: Score, t: Track, op: Args): Track {
     aux ? t.kind === "aux" : ["audio", "instrument"].includes(t.kind),
     "Use an existing channel of the same kind.",
   );
+  const count = t.strip.p.readUInt16LE(26);
   insist(
-    m.format.version === 2514 &&
-      m.tracks.length < 254 &&
-      m.tracks.every((r, i) => r.row === i + 1 && r.kind !== "other") &&
-      ![...m.tracks, ...returns(m)].some((v) => v.name === name) &&
-      m.tracks.filter((x) => x.slot === t.slot).length <= 1 &&
-      t.strip.p.length === 253 &&
-      t.strip.p.readUInt16LE(26) === 13 &&
-      t.strip.p.readInt16LE(92) === 0,
-    "Use a unique name and a flat, unshared, direct-output channel with standard insert layout.",
+    m.format.version === 2514 && m.tracks.length < 254,
+    "Require a Logic 13 layout with room for a new channel.",
   );
+  insist(
+    m.tracks.every((r, i) => r.row === i + 1 && r.kind !== "other"),
+    "Use a flat, contiguous track list.",
+  );
+  insist(![...m.tracks, ...returns(m)].some((v) => v.name === name), "Duplicate channel name: " + name);
+  insist(m.tracks.filter((x) => x.slot === t.slot).length <= 1, "Cannot clone a shared channel.");
+  insist(t.strip.p.readInt16LE(92) === 0, "Choose a donor routed directly to Stereo Out.");
+  insist(
+    (count === 13 || (count === 14 && t.strip.header.readUInt16LE(4) === 7)) &&
+      t.strip.p.length === 201 + 4 * count,
+    "Unsupported strip layout: " + t.strip.p.length + " bytes, " + count + " slots.",
+  );
+  if (count === 14) {
+    const used = new Set(t.plugins.map(insertIndex));
+    insist(
+      used.size === t.plugins.length &&
+        Array.from(
+          { length: count },
+          (_, i) => t.strip.p.readUInt32LE(132 + i * 4) === Number(used.has(i)),
+        ).every(Boolean),
+      "Inconsistent 14-slot strip and device registry.",
+    );
+  }
   insist(
     !op.blank || (!op.copyAutomation && !op.copyRegions),
     "Blank channel cannot copy automation or regions.",
@@ -274,7 +288,10 @@ export function cloneChannel(m: Score, t: Track, op: Args): Track {
   for (const old of t.plugins) {
     const idx = insertIndex(old),
       kind = old.p[4];
-    insist([0, 1, 2, 5, 7].includes(kind) && idx < 13 && old.p.length >= 40, "Unsupported device in channel.");
+    insist(
+      [0, 1, 2, 5, 7].includes(kind) && idx < count && old.p.length >= 40,
+      "Unsupported device in channel.",
+    );
     if (op.blank && (kind !== 1 || t.kind !== "instrument" || idx !== 2)) {
       strip.p.writeUInt32LE(0, 132 + idx * 4);
       continue;

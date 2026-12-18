@@ -491,7 +491,7 @@ export async function template(a: Args, signal?: AbortSignal, run: Driver = nati
     const parent = !recording ? await readTemplate(a.source, signal, run) : undefined;
     if (parent && action === "inspect") return { status: "observed", ...parent };
     if (parent && action === "compare") {
-      const s = await run("snapshot", { project: a.project, regions: false, mixer: true, limit: 100 }, signal);
+      const s = await run("snapshot", { project: a.project, regions: false, mixer: true, limit: 5000 }, signal);
       insist(
         s.status === "observed" && s.project === a.project && s.omittedTrackCount === 0,
         "Choose one readable project with a complete track list.",

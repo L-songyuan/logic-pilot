@@ -132,6 +132,24 @@ export async function recoverAudio(m: Score, prior: Score, old: Clip, source: st
   m.clips.push(item);
   return item;
 }
+// Convert the audio duration across piecewise-constant tempo segments.
+export function audioEnd(m: Score, c: Clip, tempos: { tick: number; bpm: number }[]) {
+  const { rate } = fileOf(m, c);
+  insist(rate > 0 && c.audio && c.audio.p.readUInt32LE(26) === 0, "Unrecognized audio duration.");
+  let left = c.audio.p.readUInt32LE(22) / rate;
+  let pos = c.start;
+  for (const [i, t] of tempos.entries()) {
+    const next = tempos[i + 1]?.tick ?? Infinity;
+    if (next <= pos) continue;
+    const scaled = (t.bpm * 960) / 60;
+    insist(scaled > 0, "Invalid tempo.");
+    const duration = (next - pos) / scaled;
+    if (left <= duration) return pos + left * scaled;
+    left -= duration;
+    pos = next;
+  }
+  throw Error("No tempo for the audio clip.");
+}
 export function fixedAudioTick(m: Score, c: Clip, frames: number) {
   const d = fileOf(m, c),
     tempos = m.find("qSvE", 0, 3).p;

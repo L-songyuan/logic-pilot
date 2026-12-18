@@ -229,7 +229,15 @@ enum ProjectHearing {
                 waitFor(1.3, step: 35, { bar.toggle("play") == false && bar.toggle("record") == false ? true : nil })
                     == true
             else {
-                throw Problem("hear_restore", "The audition could not confirm a stopped transport. Check Logic.")
+                session.refresh()
+                throw Problem(
+                    "hear_restore",
+                    "Stop not confirmed. Check Logic for an alert and inspect transport. Do not repeat playback.",
+                    compact([
+                        "stopConfirmed": false, "play": bar.toggle("play"), "record": bar.toggle("record"),
+                        "position": bar.snapshot().str("position"), "blockingWindow": session.modalWindow?.key,
+                        "projectUnchanged": session.projectKey == a.str("project"), "audioDiscarded": true,
+                    ]))
             }
             if moved || requested {
                 guard !userIntervened, session.inputIssue == nil, !session.app.isHidden, session.modalWindow == nil
@@ -325,8 +333,43 @@ enum ProjectHearing {
             } while ProcessInfo.processInfo.systemUptime < deadline
             try restore()
         } catch {
-            try restore()
-            throw error
+            let initial = error as? Problem
+            var failure =
+                initial ?? Problem("hear_interrupted", "Capture interrupted. Verify transport before continuing.")
+            do { try restore() } catch let cleanup as Problem { failure = cleanup }
+            // Capture the last known clock and a fresh readback, without a
+            // second stop request or any attempt to dismiss a host alert.
+            session.refresh()
+            var details = failure.details
+            details["interruption"] = initial?.code
+            details["audioDiscarded"] = true
+            details["lastConfirmedPosition"] = checks > 0 ? last : start
+            details["clockChecks"] = checks
+            details["playRequested"] = requested
+            details["blockingWindow"] = session.modalWindow?.key
+            details["blockingSubrole"] = session.modalWindow?.element.subrole
+            details["projectUnchanged"] = session.projectKey == a.str("project")
+            if pass {
+                details["stopConfirmed"] = false
+                details["playheadRestored"] = false
+                if let w = try? session.checkProject(a), session.soleSurfaceProject(w),
+                    let live = try? Toolbar(w), (try? session.verifyPID()) != nil
+                {
+                    let play = live.toggle("play")
+                    let record = live.toggle("record")
+                    let stopped = play == false && record == false
+                    let position = Self.position(live.snapshot())
+                    details["play"] = play
+                    details["record"] = record
+                    details["stopConfirmed"] = stopped
+                    details["position"] = position
+                    if stopped && key(position) == key(scene.time) {
+                        details["playheadRestored"] =
+                            scene.rulerTick == nil || (try? Scene(session, a).rulerTick) == scene.rulerTick
+                    }
+                }
+            }
+            throw Problem(failure.code, failure.message, details)
         }
         let (audio, clock) = try tap.finish()
         guard tap.close() else { throw Problem("hear_cleanup", "Could not confirm private stream teardown.") }

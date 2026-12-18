@@ -1,3 +1,4 @@
+import { projectRange } from "./score-safety.ts";
 import { basename, dirname, join } from "node:path";
 import type { Args } from "./catalog.ts";
 import { insist, readLocal, sha, stable } from "./local.ts";
@@ -15,7 +16,7 @@ const scalar = (n: number) => Math.round(n * 1e5) / 1e5;
 
 // A host save rewrites IDs of placements, preset headers and cached
 // interpolation. Compare musical values and addresses, not package bytes.
-export function expectation(m: Score, controls: Control[]) {
+export function expectation(m: Score, controls: Control[], checkEnd = false) {
   const points: Args = {},
     automated: Args = {};
   const tracks = [...m.tracks, ...returns(m)];
@@ -25,6 +26,7 @@ export function expectation(m: Score, controls: Control[]) {
     /* no recognized output in this document */
   }
   points.timeline = hash(readMaps(m));
+  if (checkEnd) points.projectEnd = projectRange(m).endTick;
   for (const t of tracks) {
     const key = t.id;
     const { plugins, ...info } = describeTrack(t);
@@ -96,7 +98,7 @@ export async function compareSaved(
         hash({ controls: expected.controls, points: expected.points, automated: expected.automated }),
     "No intact matching 3.1 version checks.",
   );
-  const state = expectation(m, expected.controls),
+  const state = expectation(m, expected.controls, Object.hasOwn(expected.points, "projectEnd")),
     actual = state.points;
   const all = new Set([...Object.keys(expected.points), ...Object.keys(actual)]);
   const diff: Args[] = [],

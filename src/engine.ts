@@ -1,3 +1,5 @@
+import { sha, stable } from "./local.ts";
+import { batchRecovery } from "./batch-recovery.ts";
 import { production } from "./production.ts";
 import { Sessions } from "./session.ts";
 import { ShortPlans } from "./compact.ts";
@@ -74,7 +76,7 @@ export class Engine {
     const work = this.queue
       .then(async () => {
         if (signal?.aborted || this.stopped) return problem("cancelled", "Cancelled before dispatch.");
-        if (Date.now() - start > 12000)
+        if (Date.now() - start > (name === "logic_listen" && a.action === "preview" ? 95000 : 12000))
           return problem("queue_expired", "Queue expired before dispatch. Refresh state.");
         if (name === "logic_progress") return this.progress.control(a);
         if (name === "logic_session") return this.sessions.run(a, signal);
@@ -86,6 +88,22 @@ export class Engine {
           return this.short.run(op, a, this.sessions.details, (args) => this.dispatch(op, args, signal));
         }
         return this.dispatch(name.slice(6), a, signal);
+      })
+      .then((out: Outcome) => {
+        if (
+          out.status !== "observed" ||
+          !(
+            ["logic_state", "logic_snapshot"].includes(name) ||
+            (["logic_tracks", "logic_regions"].includes(name) && a.action === "list") ||
+            (name === "logic_score" && a.action === "inspect")
+          )
+        )
+          return out;
+        const { ifRevision, ...input } = a;
+        const revision = sha(stable([name, input, out]));
+        return revision === ifRevision
+          ? { status: "observed", unchanged: true, revision, project: out.project, digest: out.digest }
+          : { ...out, revision };
       })
       .catch((e: unknown) => ({
         status: "uncertain",
@@ -198,6 +216,23 @@ export class Engine {
       }
     }
     const out = await native(op, a, signal, guard);
+    if (op === "batch" && out.status === "partial" && Array.isArray(out.before)) {
+      const current: Outcome = await native(
+        "snapshot",
+        { project: a.project, regions: false, mixer: false, limit: 512 },
+        signal,
+      ).catch(() => ({ status: "unavailable" }));
+      out.partialBatch = batchRecovery(
+        out.before,
+        out,
+        current.status === "observed" &&
+          current.project === a.project &&
+          !current.omittedTrackCount &&
+          !current.blockingWindow
+          ? current
+          : undefined,
+      );
+    }
     if (op === "doctor") out.readOnly = this.readOnly;
     return out;
   }

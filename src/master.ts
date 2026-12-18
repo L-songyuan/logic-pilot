@@ -86,7 +86,7 @@ export async function permissionScope(
   return { kind, project: String(s.project), pid: s.pid, source, target: path, digest };
 }
 function proof(out: Outcome) {
-  return sha(stable([out.digest, out.candidateSHA256, out.media, out.changes, out.diff]));
+  return sha(stable([out.digest, out.candidateSHA256, out.media, out.changes, out.diff, out.range]));
 }
 function summary(book: Book, input: FileInfo) {
   const p = book.pending;
@@ -110,7 +110,7 @@ function proposal(master: string, a: Args, base: string, digest: string, dir: st
   const args = {
     ...fields(
       a,
-      "edits from meters tempos markers midiPath midiAssignments mixSource mixAssignments intensity style brief",
+      "edits extendEndTick tailTicks from meters tempos markers midiPath midiAssignments mixSource mixAssignments intensity style brief",
     ),
     action: "preview",
     source: base,
@@ -248,6 +248,15 @@ export class Masters {
     const request = proposal(master, a, s.editSource, s.editDigest, join(dirname(master), plan.id));
     const result = await this.invoke(request, signal);
     if (result.status !== "observed") return result;
+    if ((result.range as Args | undefined)?.overflow) {
+      const { plan: ignored, output, ...details } = result;
+      return {
+        ...details,
+        status: "refused",
+        code: "project_end",
+        message: "Preview again with extendEndTick covering range.requiredEnd. No stage allocated.",
+      };
+    }
     plan.request = request;
     plan.proof = proof(result);
     const { output, plan: ignored, ...data } = result;

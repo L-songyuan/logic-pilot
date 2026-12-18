@@ -1,3 +1,5 @@
+import { batchRead } from "./score-batch.ts";
+import { capacity, projectRange } from "./score-safety.ts";
 import { basename, join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -135,7 +137,16 @@ async function verifyLive(input: Awaited<ReturnType<typeof packageInfo>>, a: Arg
   const m = projectModel(input.bytes);
   insist(!a.division || 3840 % Number(a.division) === 0, "Choose a supported display division.");
   const get = async () => {
-    const s = await native("snapshot", { project: a.project, regions: true, limit: 100 }, signal);
+    const s = await native("snapshot", { project: a.project, regions: true, limit: 5000 }, signal);
+    insist(
+      !s.omittedTrackCount && !s.omittedRegionCount && Array.isArray(s.regions) && Array.isArray(s.tracks),
+      "Incomplete visible arrangement: " +
+        String(s.renderedTracks ?? "?") +
+        " tracks, " +
+        String(s.renderedRegions ?? "?") +
+        " regions. " +
+        String(s.warnings ?? s.message ?? "Read all regions by nextOffset or by track before verification."),
+    );
     const windows = s.windows as Args[],
       w = windows?.find((v) => v.arrange);
     insist(
@@ -163,8 +174,15 @@ async function verifyLive(input: Awaited<ReturnType<typeof packageInfo>>, a: Arg
     matched: t.name === tracks[i]?.name && t.row === tracks[i]?.index,
   }));
   const maps = readMaps(m);
+  const missingDivision = !a.division && regions.some((r) => !!(r.start as Args)?.division);
+  const byLane = new Map<unknown, Args[]>();
+  for (const r of regions) {
+    const lane = byLane.get(r.track) ?? [];
+    lane.push(r);
+    byLane.set(r.track, lane);
+  }
   const matches = m.clips.map((c) => {
-    const hits = regions.filter((x) => {
+    const hits = (byLane.get(tracks[c.track.row - 1]?.track) ?? []).filter((x) => {
       if (
         x.track !== tracks[c.track.row - 1]?.track ||
         x.kind !== c.kind ||
@@ -279,6 +297,35 @@ async function verifyLive(input: Awaited<ReturnType<typeof packageInfo>>, a: Arg
     projectDataSHA256: input.projectDataSHA256,
     edited: w.edited,
     arrangementMatched,
+    verificationIssues: [
+      ...(tracks.length !== m.tracks.length
+        ? [
+            {
+              code: "track_visibility",
+              saved: m.tracks.length,
+              visible: tracks.length,
+              check: "Check folded stacks or hidden tracks before assuming missing content.",
+            },
+          ]
+        : []),
+      ...(regions.length !== m.clips.length
+        ? [{ code: "region_visibility", saved: m.clips.length, visible: regions.length }]
+        : []),
+      ...(missingDivision
+        ? [
+            {
+              code: "missing_division",
+              check: "Pass the actual display division, for example 16 for /16. No sub-beat grid was guessed.",
+            },
+          ]
+        : []),
+      ...(!arrangementMatched &&
+      tracks.length === m.tracks.length &&
+      regions.length === m.clips.length &&
+      !missingDivision
+        ? [{ code: "name_order_or_start_mismatch" }]
+        : []),
+    ],
     trackMatches,
     matches,
     eventCheck,
@@ -308,15 +355,36 @@ export async function score(a: Args, signal?: AbortSignal): Promise<Outcome> {
       return checked;
     }
     const m = projectModel(bytes);
+    if (a.action === "readBatch") {
+      insist(a.expectedDigest === digest, "Pin the latest full package digest before batch reads.");
+      const result = batchRead(m, a);
+      const final = await native("template", { action: "inspect", source, requireSaved: false }, signal);
+      insist(
+        final.status === "observed" && final.digest === digest,
+        "Package changed during batch verification.",
+      );
+      return { status: "observed", ...identity, ...result };
+    }
     if (a.action === "verifyVersion")
       return await compareSaved(source, digest, m, Number(a.offset ?? 0), Number(a.limit ?? 24));
     if (a.action === "inspect") {
       const maps = readMaps(m);
+      const links = new Map<number, string[]>();
+      for (const c of m.clips)
+        if (c.seq) {
+          const key = c.placement.readUInt32LE(8);
+          if (key !== c.seq.key) links.set(key, [...(links.get(key) ?? []), c.id]);
+        }
       return {
         status: "observed",
+        sharedReferences: m.clips.flatMap((c) =>
+          c.seq && links.has(c.seq.key) ? [{ source: c.id, linked: links.get(c.seq.key) }] : [],
+        ),
         ...identity,
         ...summarizeScore(m),
         stereoConflicts: stereoConflicts(m),
+        range: projectRange(m, Number(a.tailTicks ?? 0)),
+        sequences: capacity(m),
         metadata: await header(source),
         tick: a.bar
           ? tickFromBar(Number(a.bar), Number(a.beat ?? 1), Number(a.subTick ?? 0), maps.meters)
@@ -341,6 +409,9 @@ export async function score(a: Args, signal?: AbortSignal): Promise<Outcome> {
             key: eventKey(w, i + offset),
           })),
           offset,
+          total: c.words.length,
+          more: offset + limit < c.words.length,
+          nextOffset: offset + limit < c.words.length ? offset + limit : undefined,
           units: "Source-relative ticks, 960 PPQ. Raw performance, before trim/loop and effects.",
         };
       insist(a.confirm, "Confirm export to a new directory.");
@@ -405,7 +476,19 @@ export async function score(a: Args, signal?: AbortSignal): Promise<Outcome> {
     const media = result.media.map(({ data, ...rest }) => rest);
     const plan =
       "score_" +
-      sha(stable([source, digest, restore?.digest, hash, output, result.changes, media, !!a.diskOnly]));
+      sha(
+        stable([
+          source,
+          digest,
+          restore?.digest,
+          hash,
+          output,
+          result.changes,
+          media,
+          result.range,
+          !!a.diskOnly,
+        ]),
+      );
     const summary = {
       ...identity,
       diskOnly: !!a.diskOnly,
@@ -415,8 +498,12 @@ export async function score(a: Args, signal?: AbortSignal): Promise<Outcome> {
       changes: result.changes,
       diff: diff(result.before, result.after),
       candidateSHA256: hash,
+      range: result.range,
+      warnings: result.warnings,
+      sequences: result.sequences,
     };
     if (a.action === "preview") return { status: "observed", ...summary };
+    insist(!result.range.overflow, result.warnings[0] ?? "Project end is too early.");
     insist(a.confirm === true && plan === a.plan, "Confirm the matching preview. No automatic replay.");
     signal?.throwIfAborted();
     await makeDir(dir);

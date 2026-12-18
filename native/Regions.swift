@@ -91,11 +91,16 @@ extension Session {
             let found = all.filter {
                 (q.isEmpty || norm($0.name).contains(q)) && (!args.flag("selectedOnly") || $0.selected)
             }
-            return observed([
-                "project": w.projectRef, "matched": found.count, "offset": offset, "rendered": all.count,
-                "regions": found.dropFirst(offset).prefix(limit).map { $0.item(args.flag("detail")) },
-                "scope": "AX track lanes. Times are parsed only when given by Logic. Inspect raw help for precision.",
-            ])
+            let next = min(found.count, offset + limit)
+            return observed(
+                compact([
+                    "effectiveLimit": limit, "more": next < found.count,
+                    "nextOffset": next < found.count ? next : nil,
+                    "project": w.projectRef, "matched": found.count, "offset": offset, "rendered": all.count,
+                    "regions": found.dropFirst(offset).prefix(limit).map { $0.item(args.flag("detail")) },
+                    "scope":
+                        "AX track lanes. Times are parsed only when given by Logic. Inspect raw help for precision.",
+                ]))
         }
         let wanted = args.str("region")
         guard let target = all.first(where: { $0.ref == wanted }),

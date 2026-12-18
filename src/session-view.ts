@@ -117,7 +117,7 @@ export async function observe(
     insist(target.project, "Supply the current live project token.");
     const s = await invoke(
       "snapshot",
-      { project: target.project, regions: true, mixer: !!target.mixer, piano: !!target.piano, limit: 512 },
+      { project: target.project, regions: true, mixer: !!target.mixer, piano: !!target.piano, limit: 5000 },
       signal,
     );
     const windows = list(s.windows),
@@ -234,7 +234,7 @@ export function changes(before: View, after: View) {
     if (!before.rows[id]) changed.push({ id: "@" + id, added: row });
   return changed;
 }
-export function shortView(v: View) {
+export function shortView(v: View, limit = 40) {
   const summary: Args = {
     ...fields(
       v.data,
@@ -259,12 +259,15 @@ export function shortView(v: View) {
     });
   const index = Object.entries(v.rows).filter(([id]) => /^[trs]\d+$/.test(id));
   summary.items = index.length;
-  summary.objects = index.slice(0, 40).map(([id, v]) => ({
+  summary.objects = index.slice(0, limit).map(([id, v]) => ({
     id: "@" + id,
     ...fields(v, "name track kind row index notes selected start length mute muteMasked solo volumeDb pan"),
     ...(v.plugins ? { plugins: list(v.plugins).map((p) => [p.slot, p.name]) } : {}),
   }));
-  if (index.length > 40) summary.truncated = true;
+  if (index.length > limit) {
+    summary.truncated = true;
+    summary.shown = limit;
+  }
   return summary;
 }
 

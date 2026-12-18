@@ -140,8 +140,11 @@ try {
     expectedDigest: audit.digest,
     diskOnly: true,
   };
-  const d = await run("production", { ...delivery, action: "previewDelivery" });
-  const copy = await run("production", { ...delivery, action: "deliver", confirm: true, plan: d.plan });
+  const d = await run("production", { ...delivery, action: "previewDelivery", reply: "brief" });
+  assert(d.target && d.readyForReview && d.pending.includes("logicOutput"));
+  assert.match(d.plan, /^q_/);
+  const copy = await run("production", { action: "deliver", confirm: true, plan: d.plan });
+  assert(copy.delivered && copy.target === d.target);
   assert.equal(copy.digest, (await run("score", { source: copy.target, action: "inspect" })).digest);
   assert(JSON.parse(readFileSync(join(delivery.directory, "Delivery.json"))).pending.includes("logicOutput"));
   // Simulate an independent metadata edit and a changed recovery record.

@@ -7,6 +7,13 @@
 - 收到后核对 sourceVerified、audioOrigin、receipt、sha256、走带位置和恢复状态。只有模型实际收到 WAV 并听过才能陈述听感。模型可能无法分辨声道宽度，结合相关度和中侧能量另查。取音包含整个 Logic 进程的声音，包括独奏、发送及任何混入的声音。
 - 只有用户需要比对或分析时在 status 和取音两步都给 retain=true，同一连接保留 5 分钟，可用 forget 清除。将 project 和 receipt 用于 logic_reference、logic_match 或 logic_listen，过期时不自动补录。用 blind 比较多个真实版本时保持相同的工程、起点和时长。原版与候选可以同时保留，不按单次偏好覆盖工程。
 
+## 低开销分析与来源
+
+- 优先用 `logic_reference` 或 `logic_match` 直接读取本次留存凭据。用户允许取音和本地分析、无需听感时，在 status 和 listen 或 audition 两步都设 `retain=true, localOnly=true`，不传 includeAudio。其余取音、声音和系统提示授权照常。此凭据不能读取音频给模型。
+- 确需本机 Python 且获准临时落盘时，以同一连接、工程和 receipt 调用 `logic_hear localFile`，附 `allowFile=true, confirm=true`。验证 SHA-256、帧数与采样率后在原路径分析，仅回传小型结果。禁止复制、上传或把 Base64 写进命令、日志和提示词。完成即 forget。文件随凭据到期，异常退出时检查受保护的临时目录。
+- 原始参考直接读取原文件。工程里的独奏参考可能仍过发送和母带。分别标明原文件、实际 Logic 进程、插件、系统输出、离线渲染。用户指定系统输出时不得偷偷换来源。盲听须实际听完、选择、揭晓，按票据去重，未判断或未揭晓单列。
+- 多段取音只在 planSet 传 reviewDirty。长段能拆时优先用短段。需要连续数据时遵守时长限制。出现中断先读取走带状态，确认本任务启动的播放已停止、播放头已恢复。弹窗、录音、外部播放或归属不明时停止写入，报告未确认项，禁止自动重放。
+
 ## 音频判断
 
 - `logic_match recommend` 提供三款合成器与本机预设候选，fit 只适合明确的单音，返回离线 Vital 配方。分析不同来源时明确标识。遇到复音、噪声或不稳定音高不强制拟合。

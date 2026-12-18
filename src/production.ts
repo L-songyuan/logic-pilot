@@ -1,3 +1,4 @@
+import { auditRoutes, projectRange } from "./score-safety.ts";
 import { pilotUnits } from "./direct-template.ts";
 import { bus, returns, stereoConflicts } from "./score-plugins.ts";
 import { presetBlock } from "./score-presets.ts";
@@ -142,6 +143,8 @@ export async function auditPackage(input: Package, m: Score, signal?: AbortSigna
     protected: problems.map((c) => c.id),
     notes: all.regions.reduce((x, c) => x + (c.notes ?? 0), 0),
   });
+  const range = projectRange(m);
+  add("projectEnd", range.review ? "review" : "ok", range);
   const automation = all.tracks.filter((t) => !t.automation);
   const invalid: string[] = [];
   for (const track of m.tracks) {
@@ -187,11 +190,8 @@ export async function auditPackage(input: Package, m: Score, signal?: AbortSigna
       ];
     }),
   );
-  const broken = chain.filter(
-    (t) =>
-      (t.kind === "output" ? t.output !== -1 : t.output !== 0) ||
-      t.sends.some((s) => aux.filter((a) => a.input === s.bus).length !== 1),
-  );
+  const routing = auditRoutes(m),
+    broken = routing.issues;
   const foldDowns = stereoConflicts(m);
   add(
     "routing",
@@ -199,6 +199,7 @@ export async function auditPackage(input: Package, m: Score, signal?: AbortSigna
       ? "review"
       : "ok",
     {
+      ...routing,
       stereoConflicts: foldDowns,
       compressorSidechains: detectors,
       returns: aux.map((t) => ({ name: t.name, input: t.input })),
@@ -396,8 +397,8 @@ async function audit(input: Package, m: Score, a: Args, h: Hearing, signal?: Abo
   };
 }
 function recipe(a: Args) {
-  const { edits, tempos, meters, markers, diskOnly, from } = a;
-  return { edits, tempos, meters, markers, diskOnly, from };
+  const { edits, tempos, meters, markers, diskOnly, from, extendEndTick, tailTicks } = a;
+  return { edits, tempos, meters, markers, diskOnly, from, extendEndTick, tailTicks };
 }
 export async function production(a: Args, h: Hearing, signal?: AbortSignal): Promise<Outcome> {
   let staged = "";

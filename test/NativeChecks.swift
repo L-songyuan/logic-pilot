@@ -41,6 +41,23 @@ struct NativeChecks {
             )
         }
         let main = scene([c(0, 8), c(18, 20)])
+        func indicator(
+            _ role: String = "AXDialog", _ control: String = "WindowSharingSessionButton", modal: Bool = false,
+            focused: Bool = false, width: CGFloat = 66, extra: Bool = false
+        ) -> Bool {
+            var controls = [("AXButton", control)]
+            if extra { controls.append(("AXButton", "Cancel")) }
+            return sharingIndicator(
+                role, title: "Window", frame: CGRect(x: 1, y: 2, width: width, height: 20), modal: modal, main: false,
+                focused: focused, document: "", controls: controls)
+        }
+        try check("incidental sharing indicator", indicator())
+        try check(
+            "sheets and real prompts still block",
+            !indicator("AXSheet") && !indicator("AXDialog", "OK") && !indicator(extra: true))
+        try check(
+            "modal, large or focused windows still block",
+            !indicator(modal: true) && !indicator(focused: true) && !indicator(width: 250))
         try check("whole-beat units", EditLayout.unit(["bar": 3, "beat": 2], meter: 4) == 9)
         try check("tick is never rounded", EditLayout.unit(["bar": 9, "beat": 1, "tick": 35], meter: 4) == nil)
         try check(

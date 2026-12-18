@@ -55,7 +55,7 @@ extension Session {
         let initial = w.projectRef
         if args["project"] != nil { _ = try checkProject(args) }
         let toolbar = try Toolbar(w)
-        let n = max(1, min(512, args.int("limit", 30)))
+        let n = max(1, min(5000, args.int("limit", 30)))
         let a = try Arrangement(w)
         let start = toolbar.snapshot()
         var data = overview()
@@ -92,7 +92,7 @@ extension Session {
         }
         data["warnings"] = gaps
         if args.flag("piano") {
-            data["piano"] = try visibleRoll(current, limit: n)
+            data["piano"] = try visibleRoll(current, limit: min(512, n))
             refresh()
             guard projectKey == initial else { throw Problem("roll_changed", "Project changed.") }
         }
