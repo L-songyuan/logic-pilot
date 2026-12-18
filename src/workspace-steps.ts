@@ -176,7 +176,7 @@ export class WorkspaceSteps {
     const next = await observe(this.current.project, this.run, this.signal);
     insist(
       !next.blocked.length && next.stamp === this.current.stamp,
-      "Transport, project, visible content or user focus changed before dispatch.",
+      "Transport, project, visible content, selection or user input changed before dispatch.",
     );
     this.current = next;
   }

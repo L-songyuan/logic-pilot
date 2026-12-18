@@ -4,7 +4,7 @@ import Foundation
 extension Session {
     /// Explicit, opt-in project replacement. Never import foreign document types
     /// or reply to Logic's questions. Keep the old document intact on disk.
-    func loadVersion(_ a: Obj) throws -> Obj {
+    func loadVersion(_ a: Obj, authorize: () throws -> Void) throws -> Obj {
         guard !ControlMode.interactive, a.flag("confirm"), a.flag("allowSwitch"),
             !a.str("expectedDigest").isEmpty, let appURL = app.bundleURL
         else {
@@ -39,6 +39,7 @@ extension Session {
         let core = try SurfaceProjectFile.digest(target)
         guard try current().key == old.key else { throw Problem("project_changed", "Refresh the project.") }
         try ControlMode.checkCooperation()
+        try authorize()
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
         config.createsNewApplicationInstance = false

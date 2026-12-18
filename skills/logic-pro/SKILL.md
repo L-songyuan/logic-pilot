@@ -10,8 +10,13 @@ description: 用 Logic Pilot MCP 读取和编辑本机 Logic Pro 工程、扒谱
 ## 先识别目标
 
 - 操作打开的工程前先用 `logic_doctor`、`logic_state`，核对 PID、文档、project、未保存状态、走带和弹窗。只处理明确授权的工程。离线处理无需启动 Logic。
-- 保持后台。不要为了补足能力激活应用、更改权限、发送全局键鼠、绕过后台限制或自动回答提示。用户正在操作、接手或暂停时停止写入。先检查人工修改再继续。保留用户改动。
+- 保持后台。不要为了补足能力激活应用、更改权限、发送全局键鼠、绕过后台限制或自动回答提示。用户只查看 Logic、浏览轨道或切到前台时继续工作。遇到拖动、文本输入、录音、目标变化或人工修改时避让相关写入，复核后保留用户的改动。暂停、接手时停止写入。
 - 播放、录音、取音、切换工程、保存和破坏性操作须符合用户明确意图。每次按最新目标和预期旧值执行。遇到 partial、uncertain、unverified 或连接中断，先查现场和记录，禁止盲目重放。
+
+## 一个主工程
+
+- 每首歌固定一个已命名的主工程路径。优先在当前工程中批量修改，局部对照用短音频、预设和差异记录。不要为轮次、实验或试听创建编号工程，不要用外部脚本复制整首歌或绕过插件授权。
+- 深度编辑优先用 `logic_master` 合并到一个私有草稿，须按[主工程流程](references/projects.md#主工程)预览、复核、集中应用。同路径重载由用户在面板授权。切到不同工程必须单独取得用户面板许可。不得模拟点击批准、猜测许可或因拒绝改用其他途径。
 
 ## 制作任务默认开启协作
 
@@ -24,7 +29,7 @@ description: 用 Logic Pilot MCP 读取和编辑本机 Logic Pro 工程、扒谱
 1. 持久连接用 `logic_session open`。选择实时 `project`、已保存 `source` 或 `standard:true` 之一。按需加 `mixer`、`events`、`piano`。短编号如 `@t1`、`@r2` 只在本会话内有效。隐藏内容可能不可见。
 2. 需要刷新时用 `delta` 加 session、revision。用 `page` 分页查已读对象，`read` 批量查细节。默认看摘要，`detail` 用 ref 和可选 path 数组只取所需字段。
 3. `preview` 携带 session、revision 和 steps。每步为 `{"tool":"tracks","args":{"action":"pan","track":"@t1","value":8}}` 这样的对象。实时可合并多步，磁盘修改在一个 score 步骤里列多条 edits。核对预览后用 `commit` 加 session、plan、confirm。实时批次逐步执行，可部分完成。
-4. 直接修改磁盘工程时，`logic_score inspect` 取摘要，`preview` 设 `reply:"brief"`，复核后仅凭 plan 和 confirm 提交。新工程在新目录中，原件不变。多轨优先传本地 MIDI 路径和轨号，或用 `noteRows`，按起点 Tick、音高、时值 Tick、力度、可选通道排列，每四分音符 960 Tick。控制器等事件用完整 events。
+4. 用 `logic_score inspect` 读实际编辑源和摘要。仅在用户明确需要独立工程时才以 separateCopy=true 使用副本流程。多轨优先传本地 MIDI 路径和轨号，或用 `noteRows`，按起点 Tick、音高、时值 Tick、力度、可选通道排列，每四分音符 960 Tick。控制器等事件用完整 events。
 5. 分别报告磁盘版本、实际载入、听到的音频和 Logic 保存状态。用 `verify` 匹配打开的编排，用 `verifyVersion` 检查保存后与预期的差异。不要把未核实项写成已完成。
 
 ## 按任务读取

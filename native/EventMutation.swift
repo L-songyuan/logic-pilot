@@ -36,7 +36,7 @@ struct EventMutation {
         let matching = clips.filter {
             $0.kind == "midi" && [label, label + "，已静音", label + ", muted", label + ", Muted"].contains($0.name)
         }
-        guard !s.app.isActive, !s.app.isHidden, !ControlMode.interactive, !w.temporaryProject,
+        guard s.inputIssue == nil, !s.app.isHidden, !ControlMode.interactive, !w.temporaryProject,
             s.soleSurfaceProject(w),
             try w.key == a.require("window"), try Toolbar(w).toggle("record") == false,
             t.selected, project.tracks.filter(\.selected).count == 1, matching.count == 1, let clip = matching.first,
@@ -239,7 +239,7 @@ extension Session {
                         "event": n.str("event"), "field": field, "value": value, "silentOnly": true,
                         "timing": field.hasPrefix("length"),
                     ]
-                    guard !app.isActive, !app.isHidden, try eventCommand(args).str("status") == "verified" else {
+                    guard inputIssue == nil, !app.isHidden, try eventCommand(args).str("status") == "verified" else {
                         throw Problem(
                             "note_insert_field", "Inspect the inserted event before continuing.",
                             ["field": field, "completedFields": count])

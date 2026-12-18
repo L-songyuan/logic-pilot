@@ -3,11 +3,24 @@ import Foundation
 
 @main
 struct LogicBridge {
+    // Private duplex pipe to the MCP process that owns the user's panel.
+    // Neither tool arguments nor a stored receipt can grant a switch.
+    static func requirePanel(_ input: Obj) throws {
+        guard input.flag("permissionPipe") else {
+            throw Problem("switch_consent", "Request approval in the project permission window first.")
+        }
+        let pipe = FileHandle(fileDescriptor: 3, closeOnDealloc: false)
+        try pipe.write(contentsOf: Data([63]))
+        guard try pipe.read(upToCount: 1) == Data([89]) else {
+            throw Problem("switch_consent", "The approval expired, was revoked or does not match this operation.")
+        }
+    }
+
     static func run(_ input: Obj) throws -> Obj {
         let operation = try input.require("op")
         let a = input["args"] as? Obj ?? [:]
         try ControlMode.policy(operation, a)
-        try ControlMode.checkCooperation()
+        try ControlMode.checkDispatch(operation, a)
         if operation == "dictionary" { return try UnitDictionary.handle(a) }
         if operation == "template" { return try TemplatePackage.handle(a) }
         if operation == "mode" { return ControlMode.status() }
@@ -57,6 +70,16 @@ struct LogicBridge {
         if operation == "surface", a.str("action") == "status" { return try SurfaceService.handle(a) }
         if operation == "curve", a.str("action") != "apply" { return try BridgeCurve.handle(a) }
         let lock = try ExclusiveAccess()
+        if operation == "master", a.str("action") == "status" {
+            defer { lock.release() }
+            return observed(["idle": true])
+        }
+        if operation == "masterReload" {
+            defer { lock.release() }
+            return try MasterReload.handle(a) {
+                try requirePanel(input)
+            }
+        }
         if operation == "curve" {
             defer { lock.release() }
             return try BridgeCurve.handle(a)
@@ -123,7 +146,17 @@ struct LogicBridge {
             return try s.plugins(a)
         case "mixer": return try s.mixer(a)
         case "ui": return try s.ui(a)
-        case "project": return try s.project(a)
+        case "project":
+            if a.str("action") == "loadVersion" {
+                return try s.loadVersion(a, authorize: { try requirePanel(input) })
+            }
+            if ["open", "new", "templates", "close"].contains(a.str("action")), s.projectKey != nil {
+                throw Problem(
+                    "switch_consent",
+                    "Use an approved loadVersion to replace an open project. Close it manually before creating another."
+                )
+            }
+            return try s.project(a)
         case "live_midi": return try s.liveMidi(a)
         case "files": return try s.files(a)
         case "transfer": return try s.transfer(a)
@@ -169,6 +202,14 @@ struct LogicBridge {
         }
     }
     static func main() {
+        if CommandLine.arguments.dropFirst().first == "--master-lock" {
+            MasterLock.run()
+            return
+        }
+        if CommandLine.arguments.dropFirst().first == "--switch-consent" {
+            SwitchConsent.run()
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "--serve-reads" {
             serveReads()
             return

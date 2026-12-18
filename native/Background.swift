@@ -4,16 +4,56 @@ import Foundation
 /// The bridge enforces this policy on every invocation. Even an older connected
 /// MCP client cannot activate Logic or post a global event with default settings.
 enum ControlMode {
-    static func checkCooperation() throws {
-        if ProcessInfo.processInfo.environment["LOGIC_PILOT_COOPERATE"] == "1",
-            NSWorkspace.shared.frontmostApplication?.bundleIdentifier == logicBundle
-        {
-            throw Problem("user_in_logic", "Logic is in use. Check the current state and resume explicitly.")
+    // Watching Logic is not a takeover. Sample input only while Logic itself
+    // is frontmost. Never record keys, cursor locations or other apps' data.
+    static func inputIssue(front: Bool, pointerDown: Bool, role: String, editable: Bool) -> String? {
+        guard front else { return nil }
+        if pointerDown { return "pointer_down" }
+        if role.hasPrefix("AXMenu") || ["AXSheet", "AXDialog", "AXPopover"].contains(role) {
+            return "menu_tracking"
         }
+        if editable && ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role) {
+            return "text_editing"
+        }
+        return nil
+    }
+    static func inputIssue(focus: Element?) -> String? {
+        let role = focus?.role ?? ""
+        return inputIssue(
+            front: true, pointerDown: NSEvent.pressedMouseButtons != 0, role: role,
+            editable: ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role)
+                && focus?.canSet() == true)
+    }
+    static func checkCooperation(force: Bool = false) throws {
+        guard !interactive, force || ProcessInfo.processInfo.environment["LOGIC_PILOT_COOPERATE"] == "1",
+            let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == logicBundle
+        else { return }
+        let root = Element(AXUIElementCreateApplication(app.processIdentifier))
+        if let issue = inputIssue(focus: root.ref("AXFocusedUIElement")) {
+            throw Problem(
+                "user_input", "Finish the current gesture or text edit in Logic, then refresh the target.",
+                ["reason": issue])
+        }
+    }
+    static func checkDispatch(_ op: String, _ args: Obj) throws {
+        let action = args.str("action")
+        guard allowed[op]?.contains(action) == true else { return }
+        if ["surface", "transport"].contains(op) && action == "stop" { return }
+        if op == "live_midi" && action == "release" { return }
+        if op == "project" && ["revokeSwitch", "checkpoint"].contains(action) { return }
+        if [
+            "master", "template", "production", "session", "score", "mix", "listen", "vital", "patch", "midi",
+            "arrange", "progress", "dictionary",
+        ].contains(op) {
+            return
+        }
+        try checkCooperation(force: true)
     }
     static let interactive = ProcessInfo.processInfo.environment["LOGIC_PILOT_INTERACTIVE"] == "1"
     static let name = interactive ? "interactive" : "background"
     static let read: [String: Set<String>] = [
+        "master": ["status", "preview", "restorePreview", "authorization"],
+        "project": ["switchStatus"],
         "session": ["open", "read", "page", "delta", "preview", "detail", "resume", "close"],
         "production": ["plan", "preview", "resume", "audit", "feedback", "previewDelivery"],
         "dictionary": ["logic", "effects", "units"],
@@ -44,6 +84,8 @@ enum ControlMode {
         "bounce": ["inspect"],
     ]
     static let allowed: [String: Set<String>] = [
+        "master": ["stage", "discard", "apply", "recover", "authorize", "revoke"],
+        "masterReload": ["apply"],
         "session": ["commit", "checkpoint"],
         "workspace": ["relink", "create", "update", "attach", "apply", "restore", "accept"],
         "template": ["capture", "instantiate", "createDirect"],
@@ -64,7 +106,9 @@ enum ControlMode {
         "production": ["build", "deliver"],
         "dictionary": ["probe", "convert"],
         "score": ["commit", "exportMidi"],
-        "project": ["acknowledgeMissingUnit", "loadVersion", "checkpoint", "hide", "save"],
+        "project": [
+            "acknowledgeMissingUnit", "loadVersion", "checkpoint", "hide", "save", "authorizeSwitch", "revokeSwitch",
+        ],
         "history": ["undo", "redo"],
         "tracks": [
             "volume", "pan", "mute", "solo", "select", "stack", "protect", "power", "freeze", "arm", "monitor",
@@ -132,6 +176,7 @@ enum ControlMode {
                 ],
                 "conditions": [
                     "Hidden controls cannot be assumed available.",
+                    "Viewing Logic is allowed. Active gestures, text entry, modal dialogs and conflicting edits block writes.",
                     "MCU ports are optional. First discovery may open Logic’s setup window. An active port alone does not prove pairing.",
                     "Pilot Bridge commands address its own instances only, across all local hosts.",
                     "Range uses the visible custom LCD or trusted whole-bar geometry, with no popup fallback.",

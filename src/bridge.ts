@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import type { Duplex } from "node:stream";
 import { ReadPipe } from "./read-pipe.ts";
 import { fileURLToPath } from "node:url";
 import type { Args } from "./catalog.ts";
@@ -16,15 +17,34 @@ export function useReadPipe(enabled: boolean) {
   reads?.stop();
   reads = enabled ? new ReadPipe() : undefined;
 }
-export function native(op: string, args: Args, signal?: AbortSignal, cooperate = false): Promise<Outcome> {
+export function native(
+  op: string,
+  args: Args,
+  signal?: AbortSignal,
+  cooperate = false,
+  authorize?: () => boolean,
+): Promise<Outcome> {
   const read = cooperate ? undefined : reads?.read(bridge, op, args, signal);
   if (read) return read;
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve(problem("cancelled", "Cancelled before dispatch."));
     const child = spawn(bridge, [], {
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe", authorize ? "pipe" : "ignore"],
       env: { ...process.env, ...(cooperate ? { LOGIC_PILOT_COOPERATE: "1" } : {}) },
     });
+    if (authorize) {
+      const pipe = child.stdio[3] as Duplex;
+      pipe.on("error", () => {});
+      pipe.once("data", (challenge: Buffer) => {
+        let ok = false;
+        try {
+          ok = challenge.length === 1 && challenge[0] === 63 && !signal?.aborted && authorize();
+        } catch {
+          /* Reject unreadable or expired grants. */
+        }
+        pipe.end(ok ? "Y" : "N");
+      });
+    }
     let reason = "",
       done = false,
       bytes = 0,
@@ -43,14 +63,20 @@ export function native(op: string, args: Args, signal?: AbortSignal, cooperate =
         } else child.kill("SIGKILL");
       }
     };
-    const abort = () => kill("cancelled");
+    // Never kill a process between closing, exchanging and reopening a
+    // master. The grant callback checks cancellation before the first write.
+    const abort = () => {
+      if (op !== "masterReload") kill("cancelled");
+    };
     const timeout = setTimeout(
       () => kill("timeout"),
-      op === "hear" || (op === "events" && args.action === "applySequence")
-        ? 90000
-        : op === "mix" || (op === "project" && args.action === "checkpoint")
-          ? 55000
-          : 40000,
+      op === "masterReload"
+        ? 180000
+        : op === "hear" || (op === "events" && args.action === "applySequence")
+          ? 90000
+          : op === "mix" || (op === "project" && args.action === "checkpoint")
+            ? 55000
+            : 40000,
     );
     signal?.addEventListener("abort", abort, { once: true });
     const finish = (out: Outcome) => {
@@ -60,15 +86,15 @@ export function native(op: string, args: Args, signal?: AbortSignal, cooperate =
       signal?.removeEventListener("abort", abort);
       resolve(out);
     };
-    child.stdout.on("data", (chunk: Buffer) => {
+    child.stdout!.on("data", (chunk: Buffer) => {
       bytes += chunk.length;
       if (bytes > (op === "hear" && args.retain === true ? 34 * 1024 * 1024 : LIMIT)) kill("oversize");
       else chunks.push(chunk);
     });
-    child.stderr.on("data", (c: Buffer) => {
+    child.stderr!.on("data", (c: Buffer) => {
       if (err.length < 1600) err += c.toString("utf8").slice(0, 1600);
     });
-    child.stdin.on("error", () => {});
+    child.stdin!.on("error", () => {});
     child.on("error", (e) =>
       finish(
         problem("bridge_start", "Unable to start the signed Logic bridge. Run the installer.", {
@@ -92,6 +118,6 @@ export function native(op: string, args: Args, signal?: AbortSignal, cooperate =
         retryWithoutInspection: false,
       });
     });
-    child.stdin.end(JSON.stringify({ op, args }));
+    child.stdin!.end(JSON.stringify({ op, args, permissionPipe: !!authorize }));
   });
 }

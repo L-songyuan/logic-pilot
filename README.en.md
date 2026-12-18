@@ -43,6 +43,10 @@ changes. Flag anything unreadable.
 
 Check the project name and tracks against Logic. **Read-only checks leave the collaboration window closed.** It opens automatically for production tasks, with controls to pause or take over. No extra track or custom Audio Unit is required.
 
+## Working in one project
+
+Starting with 3.2, prefer live edits in the current project. Batch structural changes into one private draft, approve a same-path reload and keep two recovery points. Viewing Logic alone does not pause the job. Changing to a different project requires separate approval. See [the master project guide](docs/原生工程制作.md#同一个主工程) in Chinese.
+
 ## From inspection to playback
 
 | Task | Try asking Codex | What to verify |

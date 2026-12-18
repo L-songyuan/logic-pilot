@@ -85,7 +85,7 @@ extension Session {
         let until = ProcessInfo.processInfo.systemUptime + 2.5
         repeat {
             ms(110)
-            guard let observed = try? EditScene(self, a), !app.isActive, !app.isHidden, modalWindow == nil,
+            guard let observed = try? EditScene(self, a), inputIssue == nil, !app.isHidden, modalWindow == nil,
                 observed.bar.toggle("play") == false, observed.bar.toggle("record") == false
             else { break }
             details["afterLayout"] = observed.layout.key

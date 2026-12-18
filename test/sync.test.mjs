@@ -147,7 +147,7 @@ test("visible track verification demands a unique matching clip, kind, identity 
   ])
     assert.equal(correlate(t, { ...s, ...diff }).matched, false);
 });
-test("collaboration interlocks handle foreground, hidden lanes, fresh review and a later hand edit", async () => {
+test("foreground viewing permits writes; active input, incomplete lanes, actual edits and stale reviews block them", async () => {
   const s = {
     status: "observed",
     active: false,
@@ -172,9 +172,16 @@ test("collaboration interlocks handle foreground, hidden lanes, fresh review and
   };
   const dispatch = () => p.around("tracks", { action: "pan", project: "p" }, execute);
   s.active = true;
-  assert.equal((await dispatch()).code, "job_paused");
+  s.focus = { role: "AXLayoutArea" };
+  s.inputBusy = "pointer_down";
+  assert.equal((await dispatch()).code, "user_input");
   assert.equal(writes, 0);
-  s.active = false;
+  assert.equal((await p.control({ action: "status" })).paused, "");
+  delete s.inputBusy;
+  assert.equal((await dispatch()).status, "verified");
+  s.tracks[0].pan = 3;
+  assert.equal((await dispatch()).code, "job_paused");
+  assert.equal(writes, 1);
   const stale = await p.control({ action: "check" });
   s.tracks[0].pan = 4;
   assert.equal((await p.control({ action: "resume", review: stale.review, confirm: true })).status, "refused");
@@ -182,10 +189,10 @@ test("collaboration interlocks handle foreground, hidden lanes, fresh review and
   assert.equal(check.changed, true);
   assert.equal((await p.control({ action: "resume", review: check.review, confirm: true })).status, "verified");
   assert.equal((await dispatch()).status, "verified");
-  assert.equal(writes, 1);
+  assert.equal(writes, 2);
   s.tracks[0].name = "New";
   assert.equal((await dispatch()).code, "job_paused");
-  assert.equal(writes, 1);
+  assert.equal(writes, 2);
   s.omittedRegionCount = 1;
   const incomplete = await p.control({ action: "check" });
   assert.equal(incomplete.current.ready, false);

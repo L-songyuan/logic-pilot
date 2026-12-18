@@ -15,6 +15,8 @@ import {
 type Reader = typeof native;
 type Stamp = {
   hash: string;
+  selection: string;
+  inputBusy?: string;
   active: boolean;
   ready: boolean;
   reason?: string;
@@ -24,6 +26,7 @@ type Stamp = {
 };
 type Log = { at: string; action: string; result: string };
 const labels: Record<string, string> = {
+  master: "主工程",
   workspace: "工程同步",
   template: "工程模板",
   production: "制作与交付",
@@ -66,6 +69,10 @@ const labels: Record<string, string> = {
   reference: "参考分析",
 };
 const ops: Record<string, string> = {
+  restorePreview: "核对恢复点",
+  discard: "丢弃暂存",
+  authorize: "确认授权",
+  recover: "核对中断",
   catalog: "读取命令目录",
   learn: "发送学习信号",
   attest: "确认绑定",
@@ -171,7 +178,8 @@ export function stamp(s: Outcome, project: string): Stamp {
   const rows = s.tracks as Args[] | undefined,
     regions = s.regions as Args[] | undefined,
     t = s.transport as Args | undefined;
-  const edited = !!(s.windows as Args[] | undefined)?.find((w) => w.window === s.arrangeWindow)?.edited;
+  const arrange = (s.windows as Args[] | undefined)?.find((w) => w.window === s.arrangeWindow);
+  const edited = !!arrange?.edited;
   const reason =
     s.status !== "observed" || s.project !== project || s.blockingWindow
       ? "project_unavailable"
@@ -182,30 +190,35 @@ export function stamp(s: Outcome, project: string): Stamp {
         ? "incomplete_snapshot"
         : t?.play !== false || t.record !== false
           ? "transport_busy"
-          : s.active !== false
-            ? "user_in_logic"
-            : undefined;
+          : undefined;
   // Logic pulses the readout of other mute buttons during solo. The solo
-  // state and every other field remain part of the collaboration check.
+  // state remains protected. A focus change or looking at a different
+  // selection is not an edit. Selection-sensitive commands check it below.
   const solo = rows?.some((t) => t.solo === true);
+  const selection = sha(
+    stable([
+      rows?.filter((t) => t.selected).map((t) => t.track),
+      regions?.filter((r) => r.selected).map((r) => r.region),
+      s.selectedRegions,
+    ]),
+  );
+  const { panels, ...transport } = t ?? {};
   const hash = sha(
     stable({
       project: s.project,
-      rows: solo ? rows?.map((row) => (row.solo === true ? row : { ...row, mute: "masked" })) : rows,
-      regions,
+      pid: s.pid,
+      window: s.arrangeWindow,
+      document: arrange?.document,
+      rows: rows?.map(({ selected, ...row }) => (solo && row.solo !== true ? { ...row, mute: "masked" } : row)),
+      regions: regions?.map(({ selected, ...row }) => row),
       edited,
-      tempo: t?.tempo,
-      meter: t?.meter,
-      cycle: t?.cycle,
-      position: t?.position,
-      panels: t?.panels,
-      window: s.frontWindow,
-      focused: s.focus,
-      selection: s.selectedRegions,
+      transport,
     }),
   );
   return {
     hash,
+    selection,
+    inputBusy: typeof s.inputBusy === "string" ? s.inputBusy : undefined,
     active: s.active === true,
     ready: !reason,
     reason,
@@ -214,8 +227,60 @@ export function stamp(s: Outcome, project: string): Stamp {
     edited,
   };
 }
+// A foreground user (or a linked channel) may have touched another fader
+// during a verified operation. Never silently accept it as the next baseline.
+function faderConflict(before: Outcome | undefined, after: Outcome | undefined, op: string, args: Args) {
+  if (!before || !after || !Array.isArray(before.tracks) || !Array.isArray(after.tracks)) return false;
+  const moves: Args[] =
+    op === "tracks"
+      ? [{ track: args.track, field: args.action, target: args.value }]
+      : op === "batch" && Array.isArray(args.changes)
+        ? args.changes
+        : [];
+  if (
+    !moves.length ||
+    !moves.every((m) => typeof m.track === "string" && ["pan", "volume"].includes(String(m.field)))
+  )
+    return false;
+  const expected = new Map<string, Set<string>>();
+  for (const move of moves) {
+    const ref = String(move.track),
+      volume = move.field === "volume";
+    const targets = after.tracks.filter((t) => t.track === ref);
+    if (targets.length !== 1) return true;
+    const value = targets[0][volume ? "volumeDb" : "pan"];
+    if (
+      typeof move.target === "number" &&
+      (typeof value !== "number" || Math.abs(value - move.target) > (volume ? 0.051 : 0))
+    )
+      return true;
+    const skip = expected.get(ref) ?? new Set<string>();
+    for (const key of volume ? ["volume", "volumeDb"] : ["pan", "panDisplay"]) skip.add(key);
+    expected.set(ref, skip);
+  }
+  const remainder = (rows: Args[]) => {
+    const solo = rows.some((v) => v.solo);
+    return stable(
+      rows.map((t) => {
+        const skip = expected.get(String(t.track));
+        return Object.fromEntries(
+          Object.entries(t).filter(
+            ([key]) => key !== "selected" && !skip?.has(key) && !(key === "mute" && t.solo !== true && solo),
+          ),
+        );
+      }),
+    );
+  };
+  return remainder(before.tracks) !== remainder(after.tracks);
+}
 export function liveCommand(op: string, action: string) {
-  if ((op === "transport" && action === "stop") || (op === "live_midi" && action === "release")) return false;
+  if (op === "master") return action === "apply";
+  if (op === "project" && ["switchStatus", "authorizeSwitch", "revokeSwitch"].includes(action)) return false;
+  if (
+    (["surface", "transport"].includes(op) && action === "stop") ||
+    (op === "live_midi" && action === "release")
+  )
+    return false;
   if (op === "hear" && !["audition", "auditionSet"].includes(action)) return false;
   if (op === "notes" && (action === "applySync" || action === "applyPatch")) return true;
   if (op === "workspace") return action === "apply" || action === "restore";
@@ -277,6 +342,15 @@ export class Progress {
   private idle?: NodeJS.Timeout;
   private recentlyActive = new Set<string>();
   private unresolvedTracks: string[] = [];
+  // A pending permission prompt can outlive the start of a write. The
+  // engine rechecks this flag at the point of dispatch on its private pipe.
+  onUserStop?: () => void;
+  get attachedProject() {
+    return this.id && !this.finished ? this.project : "";
+  }
+  get blockingWrites() {
+    return !!this.paused && !this.finished;
+  }
   private readonly window: Pick<TaskWindow, "open" | "update" | "close" | "status" | "active">;
   private onRequest = (id: string, command: number, sequence: number) => {
     if (this.finished || id !== this.id) return;
@@ -284,6 +358,7 @@ export class Progress {
     if (!name) return;
     this.request = { command: name, sequence };
     this.paused = "editor_" + name;
+    if (name === "pause" || name === "takeover") this.onUserStop?.();
     this.window.update(this.packet());
   };
   private displayResult?: Outcome;
@@ -300,6 +375,7 @@ export class Progress {
     this.lastRequest = sequence;
     this.request = { command, sequence };
     this.paused = "editor_" + command;
+    if (command === "pause" || command === "takeover") this.onUserStop?.();
   }
   private describe(a: Args) {
     if (Array.isArray(a.trackStatus)) {
@@ -450,6 +526,7 @@ export class Progress {
     this.finished = true;
   }
   private async show() {
+    if (this.window.active) return this.window.update(this.packet());
     await this.window.open(this.packet(), !!this.project);
   }
   private async present() {
@@ -647,16 +724,26 @@ export class Progress {
       await this.pollEditor();
       const current = this.project ? await this.probe() : undefined;
       const changed = current?.hash !== this.baseline?.hash;
+      const selectionChanged = current?.selection !== this.baseline?.selection;
       const key =
         "review_" +
         sha(
-          stable([this.id, current?.hash, this.baseline?.hash, this.paused, this.request, this.lastTime]),
+          stable([
+            this.id,
+            current?.hash,
+            current?.selection,
+            this.baseline?.hash,
+            this.paused,
+            this.request,
+            this.lastTime,
+          ]),
         ).slice(0, 24);
-      if (action === "check") return { ...this.status(), review: key, changed, current, before: this.baseline };
-      if (a.review !== key || !a.confirm || (current && !current.ready))
+      if (action === "check")
+        return { ...this.status(), review: key, changed, selectionChanged, current, before: this.baseline };
+      if (a.review !== key || !a.confirm || (current && (!current.ready || current.inputBusy)))
         return problem(
           "review_required",
-          "Re-read progress check. Resume only after review with Logic inactive, transport stopped and an unchanged fingerprint.",
+          "Re-read progress check. Resume after review with the transport stopped, no active input and an unchanged fingerprint.",
         );
       this.baseline = current;
       this.paused = "";
@@ -692,8 +779,10 @@ export class Progress {
       this.describe(a);
       if (a.done !== undefined) this.done = Number(a.done);
       if (a.note !== undefined) this.note = String(a.note);
-    } else if (action === "pause") this.paused = "manual";
-    else if (action === "show") {
+    } else if (action === "pause") {
+      this.paused = "manual";
+      this.onUserStop?.();
+    } else if (action === "show") {
       if (!a.confirm)
         return problem("confirmation_required", "Showing a Logic-only overlay requires confirmation.");
       try {
@@ -707,6 +796,7 @@ export class Progress {
       this.close();
     } else if (action === "finish") {
       this.finished = true;
+      this.onUserStop?.();
       this.note = String(a.note ?? this.note);
       this.close();
     } else return problem("progress_action", "Unknown job command.");
@@ -725,6 +815,13 @@ export class Progress {
       if (started.status !== "verified") return started;
     }
     if (!this.id || this.finished) return execute(false);
+    // Cancellation and permission queries remain reachable even if the
+    // named project has been closed or the user has taken over.
+    if (
+      (op === "master" && ["revoke", "authorization", "status"].includes(String(a.action))) ||
+      (op === "project" && ["revokeSwitch", "switchStatus"].includes(String(a.action)))
+    )
+      return execute(false);
     if (
       this.project &&
       ((op === "rack" && ["apply", "restore"].includes(String(a.action))) ||
@@ -735,8 +832,18 @@ export class Progress {
         "display_only",
         "Use a direct instrument, effect or native automation. Pilot components only relay task progress in production.",
       );
-    const action = String(a.action ?? "call"),
-      isLive = liveCommand(op, action);
+    const action = String(a.action ?? "call");
+    const offlineApply = op === "master" && action === "apply" && a.closedOnly === true;
+    if (op === "master" && action === "apply" && this.project && (offlineApply || a.project !== this.project))
+      return problem(
+        "wrong_job",
+        "Finish the attached live job before a closed-project apply, or use its exact live project token.",
+      );
+    const isLive = !offlineApply && liveCommand(op, action);
+    const usesSelection =
+      ["edit", "events", "notes", "regions", "history", "live_midi", "workspace"].includes(op) ||
+      (op === "tracks" && action === "select") ||
+      (op === "surface" && ["select", "instrumentStep", "instrumentPage", "pageStep"].includes(action));
     if (
       op === "sample" &&
       action === "sample" &&
@@ -745,12 +852,17 @@ export class Progress {
       return problem("sample_job", "Check the paused job or the attached instance before sampling.");
     const stateful =
       isLive ||
+      (op === "project" && action === "authorizeSwitch") ||
+      (op === "master" && !["preview", "restorePreview"].includes(action)) ||
       (["score", "template", "production", "mix", "sync", "arrange"].includes(op) && !safe("logic_" + op, a));
     if (stateful) {
       await this.pollEditor();
-      if (this.paused && this.request) {
+      if (this.paused) {
         await this.notify();
-        return problem("job_paused", "Review the editor request before continuing.", { request: this.request });
+        return problem("job_paused", "Review and resume the task before continuing.", {
+          reason: this.paused,
+          request: this.request,
+        });
       }
     }
     if (isLive) {
@@ -761,25 +873,36 @@ export class Progress {
         );
       if (a.project !== undefined && a.project !== this.project)
         return problem("wrong_job", "Another project is active in this job.");
-      if (this.paused)
-        return problem("job_paused", "Check and resume after reviewing the latest Logic state.", {
-          reason: this.paused,
-        });
       const state = await this.probe();
       if (!state.ready || state.hash !== this.baseline?.hash) {
         this.paused = state.reason ?? "user_edit";
         await this.notify();
         return problem(
           "job_paused",
-          "No edit sent. Logic is in use, unavailable or changed since the last verified read.",
+          "No edit sent. The project or transport is unavailable or changed since the last verified read.",
           { reason: this.paused },
         );
       }
+      if (state.inputBusy && !(op === "project" && action === "checkpoint"))
+        return problem("user_input", "No edit sent. Finish the current gesture or text edit, then refresh.", {
+          reason: state.inputBusy,
+        });
+      if (state.selection !== this.baseline?.selection && usesSelection)
+        return problem(
+          "selection_changed",
+          "Review the current selection with progress check and resume before editing it.",
+        );
     }
     if (!labels[op] || (op === "au" && ["read", "list"].includes(action))) return execute(isLive);
     const detail = op === "edit" && typeof a.operation === "string" ? ops[a.operation] : undefined;
+    const masterLabel =
+      op === "master"
+        ? ({ stage: "暂存修改", apply: "更新主工程" } as Record<string, string>)[action]
+        : undefined;
     const title =
-      labels[op] + (action === "call" ? "" : " · " + (ops[action] ?? "处理")) + (detail ? " · " + detail : "");
+      labels[op] +
+      (action === "call" ? "" : " · " + (masterLabel ?? ops[action] ?? "处理")) +
+      (detail ? " · " + detail : "");
     const names = this.trackNames(a);
     clearTimeout(this.idle);
     if (isLive && names.length) {
@@ -791,6 +914,7 @@ export class Progress {
     this.runningSince = timestamp();
     await this.notify();
     let outcome: Outcome = { status: "uncertain" };
+    let cleanRefusal = false;
     try {
       if (stateful && this.paused)
         return problem("job_paused", "The editor or job requested a pause.", { request: this.request });
@@ -803,6 +927,11 @@ export class Progress {
       }
       if ((op === "score" || op === "production") && outcome.status === "verified")
         this.evidence = action === "verify" ? "visible" : "package";
+      if (op === "master" && outcome.status === "verified") {
+        if (action === "stage") this.evidence = "masterPending";
+        if (action === "discard" || action === "recover") this.evidence = "pending";
+        if (action === "apply") this.evidence = outcome.inLogic === true ? "masterReloaded" : "masterApplied";
+      }
       if (op === "hear" && outcome.sourceVerified === true) {
         this.evidence = "captured";
         if (outcome.reviewRequired === true) this.paused = "audition_review";
@@ -818,16 +947,15 @@ export class Progress {
         this.evidence = "offline";
       if (
         isLive &&
-        op === "project" &&
-        a.action === "loadVersion" &&
+        ((op === "project" && action === "loadVersion") ||
+          (op === "master" && action === "apply" && outcome.inLogic === true)) &&
         outcome.status === "verified" &&
         typeof outcome.project === "string" &&
-        this.automatic &&
-        outcome.project !== this.project
+        (outcome.project !== this.project || op === "master")
       ) {
         if (this.bridge) await this.notify(true);
         if (this.window.status?.reason === "dismissed") this.dismissed = true;
-        this.close();
+        if (this.automatic && op !== "master") this.close();
         this.project = outcome.project;
         this.displayResult = undefined;
         this.lastRequest = 0;
@@ -836,19 +964,52 @@ export class Progress {
         this.baseline = await this.probe();
         this.resetVisibleTracks();
         if (!this.baseline.ready) this.paused = this.baseline.reason ?? "readback_needed";
-        await this.present();
+        if (this.automatic) await this.present();
       }
       if (isLive) {
-        const before = (this.snapshot?.tracks ?? []) as Args[];
+        const original = this.snapshot;
+        const before = (original?.tracks ?? []) as Args[];
         const next = await this.probe();
+        if (outcome.status === "verified" && next.ready && faderConflict(original, this.snapshot, op, a)) {
+          this.paused = "user_edit";
+          outcome = {
+            status: "uncertain",
+            code: "concurrent_edit",
+            message: "Track state diverged during the write. Inspect before continuing.",
+            retryWithoutInspection: false,
+            readback: outcome,
+          };
+          return outcome;
+        }
         if (outcome.status === "verified" && next.ready) {
-          this.baseline = next;
+          // An unrelated fader change cannot silently accept a user's new
+          // MIDI/region selection as the target of a subsequent operation.
+          this.baseline =
+            this.baseline && !usesSelection ? { ...next, selection: this.baseline.selection } : next;
           this.refreshLayout(before, names, op, a, outcome);
-        } else this.paused = next.reason ?? "readback_needed";
+        } else {
+          // A refused permission or an unfinished gesture is recoverable
+          // only with affirmative evidence of no dispatch and no drift.
+          cleanRefusal =
+            outcome.status === "refused" &&
+            (outcome.code === "user_input" ||
+              (op === "master" && action === "apply") ||
+              (op === "project" && action === "loadVersion")) &&
+            Array.isArray(outcome.dispatched) &&
+            !outcome.dispatched.length &&
+            !outcome.closeSent &&
+            !outcome.openSent &&
+            !outcome.swapped &&
+            !outcome.recoveryRequired &&
+            next.ready &&
+            next.hash === this.baseline?.hash;
+          if (!cleanRefusal && !this.paused) this.paused = next.reason ?? "readback_needed";
+        }
       }
       return outcome;
     } finally {
-      if (isLive && outcome.status !== "verified" && !this.paused) this.paused = "readback_needed";
+      if (isLive && outcome.status !== "verified" && !this.paused && !cleanRefusal)
+        this.paused = "readback_needed";
       const suffix =
         op === "workspace" && typeof outcome.steps === "number" ? " · " + outcome.steps + " 项" : "";
       const label =
@@ -863,7 +1024,7 @@ export class Progress {
           this.note = label;
         }
         if (outcome.status === "verified" && op === "project" && action === "save") this.evidence = "saved";
-        else if (outcome.status === "verified" && op !== "hear") this.evidence = "visible";
+        else if (outcome.status === "verified" && op !== "hear" && op !== "master") this.evidence = "visible";
         this.annotate(
           names,
           title +

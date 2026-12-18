@@ -132,6 +132,7 @@ export async function observe(
       String(s.message ?? "Select the sole named Logic project and refresh."),
     );
     identity = fileURLToPath(String(w.document)).replace(/\/$/, "");
+    const { panels, ...transport } = (s.transport ?? {}) as Args;
     data = {
       origin: "logic_visible",
       mode: s.mode,
@@ -144,9 +145,10 @@ export async function observe(
       windows: windows.map((x) => fields(x, "window modal sheets")),
       visibleOnly: true,
       active: s.active,
+      inputBusy: s.inputBusy,
       hidden: s.hidden,
       blocked: !!s.blockingWindow || windows.some((v) => v.modal || v.sheets),
-      transport: s.transport,
+      transport,
       warnings: s.warnings,
       omittedTracks: s.omittedTrackCount,
       omittedRegions: s.omittedRegionCount,
@@ -191,7 +193,10 @@ export async function observe(
       for (const e of list(exposed.events)) add("e" + String(e.row), e);
     }
   }
-  const revision = finger([data, rows]);
+  // App activation is diagnostic only. Keep the exact target context,
+  // transport and selection in a session's one-shot edit precondition.
+  const { active, inputBusy, ...observed } = data;
+  const revision = finger([observed, rows]);
   return { identity, revision, data, rows };
 }
 
@@ -202,10 +207,10 @@ export function assertAvailable(v: View) {
     v.data.mode === "background" &&
       transport?.play === false &&
       transport.record === false &&
-      !v.data.active &&
+      !v.data.inputBusy &&
       !v.data.blocked &&
       !v.data.hidden,
-    "Logic must be stopped, visible, in the background and free of dialogs. User edits take priority.",
+    "Use background mode with Logic visible, transport stopped, no active gesture, text edit or dialog.",
   );
   insist(
     !v.data.omittedTracks && !v.data.omittedRegions && v.data.regionsVisible,
@@ -233,7 +238,7 @@ export function shortView(v: View) {
   const summary: Args = {
     ...fields(
       v.data,
-      "origin path project visibleOnly edited active hidden blocked omittedTracks omittedRegions regionsVisible mixerVisible omittedStrips eventContext events inLogic savedByLogic audioVerified warnings",
+      "origin path project visibleOnly edited active inputBusy hidden blocked omittedTracks omittedRegions regionsVisible mixerVisible omittedStrips eventContext events inLogic savedByLogic audioVerified warnings",
     ),
   };
   if (v.data.piano)

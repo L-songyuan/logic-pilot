@@ -6,7 +6,7 @@ import Foundation
 /// It has no app UI, login item, network listener or periodic MIDI transmission.
 enum SurfaceService {
     static let endpoint = "surface"
-    static let build = "3.1.2"
+    static let build = "3.2.0"
     static func request(_ a: Obj, write: Bool = false) throws -> Obj {
         var args = a
         if write, ProcessInfo.processInfo.environment["LOGIC_PILOT_COOPERATE"] == "1" {
@@ -15,7 +15,7 @@ enum SurfaceService {
                 throw Problem(
                     "surface_upgrade", "This port owner predates collaboration checks. Reconnect when safe.")
             }
-            try ControlMode.checkCooperation()
+            if args.str("action") != "stop" { try ControlMode.checkCooperation(force: true) }
             args["cooperation"] = true
         }
         args["protocolVersion"] = 2
@@ -274,9 +274,7 @@ enum SurfaceService {
         }
     }
     static func checkAlive(_ args: Obj, _ fd: Int32) throws {
-        if args.flag("cooperation"), Session.running.contains(where: { $0.isActive }) {
-            throw Problem("user_in_logic", "No controller message sent while Logic is in front.")
-        }
+        if args.str("action") != "stop" { try ControlMode.checkCooperation(force: true) }
         var byte: UInt8 = 0
         let n = recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
         let left = (args.number("deadline") ?? 0) - ProcessInfo.processInfo.systemUptime

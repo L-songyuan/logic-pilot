@@ -126,7 +126,8 @@ extension SurfaceMIDI {
             let w = try s.allowProjectWrite(a, stopRequired: true)
             let map = try Arrangement(w)
             let t = try map.target(a)
-            guard !s.app.isActive, !s.app.isHidden, s.soleSurfaceProject(w), try Toolbar(w).toggle("record") == false,
+            guard s.inputIssue == nil, !s.app.isHidden, s.soleSurfaceProject(w),
+                try Toolbar(w).toggle("record") == false,
                 t.name == a.str("stripName"), t.selected,
                 map.tracks.filter({ $0.selected || $0.name == t.name }).count == 1,
                 !["arm", "monitor", "freeze", "protect"].contains(where: { t.controls[$0]?.number == 1 })

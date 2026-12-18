@@ -302,6 +302,9 @@ void statusBadge(NSString *title, NSRect frame, unsigned fill, unsigned ink) {
     label(msg, NSMakeRect(34, 111, 520, 21), 13, fg, NSFontWeightMedium);
     NSDictionary *states = @{
         @"package" : @"已生成工程副本 · 待载入",
+        @"masterPending" : @"修改已暂存 · 主工程保持原样",
+        @"masterApplied" : @"已更新磁盘上的主工程 · 待载入",
+        @"masterReloaded" : @"已重新载入主工程 · 待试听",
         @"captured" : @"已核对 Logic 输出来源",
         @"staged" : @"分轨已就绪 · 待导入",
         @"visible" : @"已核对工程中的轨道和片段",

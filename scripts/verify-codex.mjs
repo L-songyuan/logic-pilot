@@ -96,6 +96,7 @@ try {
     "logic_template",
     "logic_workspace",
     "logic_score",
+    "logic_master",
     "logic_session",
     "logic_dictionary",
     "logic_production",
@@ -132,6 +133,8 @@ try {
       assert.ok(data.readActions.match.includes("fit"));
       assert.ok(data.backgroundActions.workspace.includes("restore"));
       assert.ok(data.backgroundActions.score.includes("commit"));
+      assert.ok(data.backgroundActions.master.includes("apply") && data.readActions.master.includes("status"));
+      assert.ok(data.backgroundActions.project.includes("authorizeSwitch"));
       assert.ok(data.readActions.score.includes("verifyVersion"));
       assert.ok(data.readActions.session.includes("delta"));
       assert.ok(data.backgroundActions.session.includes("commit"));

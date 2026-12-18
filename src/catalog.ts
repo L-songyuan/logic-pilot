@@ -115,7 +115,7 @@ add(
 );
 add(
   "project",
-  "acknowledgeMissingUnit only acknowledges a separately reviewed one-button zh-CN missing Pilot plug-in alert using window, expectedPID, missingUnit, button and confirm. Never treat that as recovery or auto-dismiss. loadVersion requires allowSwitch, saved named project, checkpoint and verified target .logicx path and expectedDigest. Never dismiss a prompt. Background permits checkpoints, save via a paired MCU with a fresh checkpoint and session (confirm=true and no path), and explicitly hiding an inactive single-project instance (hide, confirm=true). Other project window actions require separately enabled interactive mode. For open/new/templates/close, protect the current project first. Save As before switching dirty projects. Checkpoint copies the on-disk .logicx package, excluding external media and memory edits. Import/export/bounce actions open dialogs. Inspect them before proceeding.",
+  "acknowledgeMissingUnit only acknowledges a separately reviewed one-button zh-CN missing Pilot plug-in alert using window, expectedPID, missingUnit, button and confirm. Never treat that as recovery or auto-dismiss. Before loadVersion request authorizeSwitch with current project, path, expectedDigest and confirm and wait for switchStatus approved. Never approve the panel for the user. revokeSwitch cancels it. loadVersion requires allowSwitch, saved named project, checkpoint and verified target .logicx path and expectedDigest. Never dismiss a prompt. Background permits checkpoints, save via a paired MCU with a fresh checkpoint and session (confirm=true and no path), and explicitly hiding an inactive single-project instance (hide, confirm=true). Other project window actions require separately enabled interactive mode. For open/new/templates/close, protect the current project first. Save As before switching dirty projects. Checkpoint copies the on-disk .logicx package, excluding external media and memory edits. Import/export/bounce actions open dialogs. Inspect them before proceeding.",
   {
     ...uiBase,
     path: file,
@@ -130,6 +130,9 @@ add(
   [],
   [
     "acknowledgeMissingUnit",
+    "authorizeSwitch",
+    "switchStatus",
+    "revokeSwitch",
     "loadVersion",
     "launch",
     "activate",
@@ -149,6 +152,7 @@ add(
     "importMidi",
     "importAudio",
   ],
+  ["switchStatus"],
 );
 add(
   "transport",
@@ -1099,7 +1103,7 @@ add(
 );
 add(
   "progress",
-  "Start each real Logic production task with begin, current project, title and total. Automatically opens the non-activating task window and mirrors to a uniquely identified existing Logic Bridge when available. No AU insertion. Pass display=manual to opt out. Use update for milestones and per-track notes, finish at completion. Without project the job stays offline. Live edits pause on foreground activity or drift. Review check before resume. Bind is for explicit legacy selection only.",
+  "Start each real Logic production task with begin, current project, title and total. Automatically opens the non-activating task window and mirrors to a uniquely identified existing Logic Bridge when available. No AU insertion. Pass display=manual to opt out. Use update for milestones and per-track notes, finish at completion. Without project the job stays offline. Viewing Logic is allowed. Active input, conflicting edits, changed targets and recording block affected writes. Review check before resume. Bind is for explicit legacy selection only.",
   {
     project,
     display: choice("auto", "manual"),
@@ -1220,6 +1224,10 @@ add(
   "template",
   "Reuse an intact, saved .logicx project as an offline template. standard verifies a direct-instrument starter and reports stereoConflicts. previewDirect/createDirect copies a sealed empty starter without Pilot processors and repairs confirmed stereo ChromaVerb mismatches. Optional diskSnapshot pins the exact saved digest for offline copying only, excluding any live edits. blueprint suggests a trio or layout=studio for six channels, direct instruments, effects and returns. For capture use preview with source=.logicx, name, new directory and optional profile. For a new independent project use previewInstance with source=template folder. Repeat with capture/instantiate, plan, confirm. inspect rechecks the sealed folder. compare reads visible channel labels against an existing project. Preserves preconfigured inserts and buses, never installs or opens anything. External assets may be needed.",
   {
+    separateCopy: {
+      type: "boolean",
+      description: "Only for a user-requested separate project during an attached job.",
+    },
     diskSnapshot: str(64),
     project,
     name: str(80),
@@ -1290,7 +1298,7 @@ add(
 );
 add(
   "edit",
-  "Guarded, background-only native Tracks edits in one named, stopped, inactive Logic project. inspect checks exposed controls. Select the exact track and (for clip edits) the sole target region first. preview then apply with the same inputs, plan and confirm. Direct split requires the toolbar. moveToPlayhead, moveToBar, trimStart and trimEnd use the visible bar grid. Supply bar for absolute moves and trims. duplicateTrack creates a new empty track with copied settings. captureMIDI commits the existing Flashback buffer only with explicit captureExisting consent. A mapped route requires the matching user-declared assignment. For direct moves and edge trims, use restore with the project, receipt and confirm on the same connection. Avoid global undo for geometry. Re-read after one operation. Do not retry an unverified change.",
+  "Guarded, background-only native Tracks edits in one named, stopped Logic project without active user edits. inspect checks exposed controls. Select the exact track and (for clip edits) the sole target region first. preview then apply with the same inputs, plan and confirm. Direct split requires the toolbar. moveToPlayhead, moveToBar, trimStart and trimEnd use the visible bar grid. Supply bar for absolute moves and trims. duplicateTrack creates a new empty track with copied settings. captureMIDI commits the existing Flashback buffer only with explicit captureExisting consent. A mapped route requires the matching user-declared assignment. For direct moves and edge trims, use restore with the project, receipt and confirm on the same connection. Avoid global undo for geometry. Re-read after one operation. Do not retry an unverified change.",
   {
     ...routeIdentity,
     operation: choice(...editOperations, "moveToBar"),
@@ -1832,8 +1840,12 @@ const editSpec = obj(
 );
 add(
   "score",
-  "Inspect and revise a saved .logicx in a new folder. 960 PPQ. Region ticks are source-relative. Supply source and inspect digest as expectedDigest. Use preview with reply=brief then commit with only plan and confirm on this connection. Full previews require identical inputs. verifyVersion compares saved values to Version.json. Inspect stereoConflicts before cloning. To preserve settings on a confirmed stereo feed into mono-input ChromaVerb, preview op repairStereo with track, slot and expectedPluginDigest. Read event rows with reply=brief. Use logic_session detail for ref. No opening or in-place edits. Verify against the sole open project. from selects a saved restore/compare version.",
+  "Inspect a saved .logicx. Default to logic_master for edits. Use this copy workflow only for a requested separate project. 960 PPQ. Region ticks are source-relative. Supply source and inspect digest as expectedDigest. Use preview with reply=brief then commit with only plan and confirm on this connection. Full previews require identical inputs. verifyVersion compares saved values to Version.json. Inspect stereoConflicts before cloning. To preserve settings on a confirmed stereo feed into mono-input ChromaVerb, preview op repairStereo with track, slot and expectedPluginDigest. Read event rows with reply=brief. Use logic_session detail for ref. No opening or in-place edits. Verify against the sole open project. from selects a saved restore/compare version.",
   {
+    separateCopy: {
+      type: "boolean",
+      description: "Only for a user-requested separate project during an attached job.",
+    },
     source: file,
     reply: choice("brief", "full"),
     from: file,
@@ -1883,8 +1895,12 @@ add(
 );
 add(
   "production",
-  "Plan from a brief, channels and optional authorized reference file. source is a saved .logicx, defaults to the local standard template. Render no music implicitly. Supply native edits or midiPath/mixSource mappings and digest for preview/build. With reply=brief on preview, use only plan and confirm for build. Use feedback with a retained targeted receipt for a gain trial. resume checks a recorded candidate. audit checks dependencies, routing, automation, optionally an open project and a retained actual output receipt. previewDelivery/deliver copy to a new folder and report unresolved checks. No automatic playback, import or publish.",
+  "Plan from a brief, channels and optional authorized reference file. Prefer logic_master for in-project revisions. Use build/deliver only for requested separate copies. source is a saved .logicx, defaults to the local standard template. Render no music implicitly. Supply native edits or midiPath/mixSource mappings and digest for preview/build. With reply=brief on preview, use only plan and confirm for build. Use feedback with a retained targeted receipt for a gain trial. resume checks a recorded candidate. audit checks dependencies, routing, automation, optionally an open project and a retained actual output receipt. previewDelivery/deliver copy to a new folder and report unresolved checks. No automatic playback, import or publish.",
   {
+    separateCopy: {
+      type: "boolean",
+      description: "Only for a user-requested separate project during an attached job.",
+    },
     reply: choice("brief", "full"),
     ...Object.fromEntries(
       Object.entries(descriptors.find((t) => t.name === "logic_score")!.inputSchema.properties as Input).filter(
@@ -1924,6 +1940,59 @@ add(
   [],
   ["plan", "preview", "build", "resume", "audit", "feedback", "previewDelivery", "deliver"],
   ["plan", "preview", "resume", "audit", "feedback", "previewDelivery"],
+);
+const productionFields = descriptors.find((t) => t.name === "logic_production")!.inputSchema
+  .properties as Input;
+add(
+  "master",
+  "Default for deep edits to ONE named .logicx. status(source) gives editSource/editDigest. preview(source,expectedDigest=editDigest,edits as logic_score or MIDI/mix assignments) creates no package. stage(plan,confirm) replaces the one private draft. Inspect editSource for the next edits but keep source fixed. Before reloading request authorize with project, revision, expectedDigest=master digest and confirm, wait for authorization approved. apply with the same fields reloads only that path. closedOnly=true is strictly for a closed package. Keeps two pre-apply recovery points. restorePreview(source,restore,expectedDigest) then stage. discard requires revision and master digest. If interrupted inspect status then recover with current digest.",
+  {
+    source: file,
+    project,
+    expectedDigest: str(64),
+    plan: str(80),
+    confirm,
+    revision: str(64),
+    restore: str(64),
+    closedOnly: bool,
+    reply: choice("brief", "full"),
+    edits: array(
+      { type: "object", description: "One edit in logic_score format. Validated by the same schema." },
+      256,
+      1,
+    ),
+    ...Object.fromEntries(
+      Object.entries(productionFields).filter(([k]) =>
+        [
+          "meters",
+          "tempos",
+          "markers",
+          "from",
+          "midiPath",
+          "midiAssignments",
+          "mixSource",
+          "mixAssignments",
+          "intensity",
+          "style",
+          "brief",
+        ].includes(k),
+      ),
+    ),
+  },
+  [],
+  [
+    "status",
+    "preview",
+    "restorePreview",
+    "stage",
+    "authorize",
+    "authorization",
+    "revoke",
+    "apply",
+    "discard",
+    "recover",
+  ],
+  ["status", "preview", "restorePreview", "authorization"],
 );
 add(
   "session",
@@ -1970,6 +2039,43 @@ export function validate(name: string, a: Args): string | undefined {
     );
   if (name === "logic_score" && !a.source && !(a.action === "commit" && String(a.plan).startsWith("q_")))
     return "Supply source or a brief preview plan.";
+  if (name === "logic_master") {
+    const command = String(a.action);
+    const keys: Record<string, string> = {
+      status: "source",
+      preview:
+        "source expectedDigest edits meters tempos markers from midiPath midiAssignments mixSource mixAssignments intensity style brief reply",
+      restorePreview: "source expectedDigest restore",
+      stage: "source confirm plan",
+      apply: "source confirm revision expectedDigest closedOnly project",
+      authorize: "source project revision expectedDigest confirm",
+      discard: "source confirm revision expectedDigest",
+      recover: "source confirm expectedDigest",
+      revoke: "",
+      authorization: "",
+    };
+    if (Object.keys(a).some((k) => k !== "action" && !keys[command]?.split(" ").includes(k)))
+      return "Only pass fields for the selected master action.";
+    if (["authorization", "revoke"].includes(command)) return;
+    if (command === "stage") return a.plan && a.confirm === true ? undefined : "Confirm a current stage plan.";
+    if (!a.source || (command !== "status" && !a.expectedDigest)) return "Supply source and its latest digest.";
+    if (command === "status") return;
+    if (command === "preview")
+      return a.edits || a.tempos || a.meters || a.markers || a.midiPath || a.mixSource
+        ? undefined
+        : "Supply a batch of edits.";
+    if (command === "restorePreview") return a.restore ? undefined : "Choose a recovery point.";
+    if (!a.confirm || (command !== "recover" && !a.revision))
+      return "Confirm the master digest and exact revision.";
+    if ((command === "apply" || command === "authorize") && !!a.project === !!a.closedOnly)
+      return "Choose a live project or explicitly specify closedOnly for a closed document.";
+  }
+  if (
+    name === "logic_project" &&
+    a.action === "authorizeSwitch" &&
+    (!a.path || !a.expectedDigest || !a.project || !a.confirm)
+  )
+    return "Identify the current project and exact other package with digest and confirm to request permission.";
   if (name === "logic_events" && ["previewSequence", "applySequence"].includes(String(a.action))) {
     const count = ((a.noteRows as unknown[])?.length ?? 0) + ((a.remove as unknown[])?.length ?? 0);
     if (

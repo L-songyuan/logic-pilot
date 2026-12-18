@@ -1,10 +1,19 @@
 # 工程、进度与恢复
 
+## 主工程
+
+- 先核对唯一的具名工程、保存状态和用户授权。将主工程的绝对路径固定为 `source`。新歌只创建或接管一份主工程。需要首次存储时保留系统交互。外部素材、程序和试听片段放在工程包外单独管理，保留正在使用的素材。不得在工程目录按轮次堆积整包。
+- 优先用实时工具和 `logic_session`。仅查看时无需退出 Logic。切换选区只影响依赖该选区的命令。实际输入、未保存内容、录音或工程漂移必须先核对；不得为满足写入条件擅自保存用户修改。
+- 深度修改先用 `logic_master status`，用 `logic_score inspect` 读其 editSource，之后仍以主路径为 source。用 `logic_master preview` 给 expectedDigest=editDigest 和合并后的 edits、速度图等，可带 brief 和多轨 MIDI 或混音映射。复核后用 `stage` 加 plan 和 confirm=true。草稿可跨连接接续，计划仅在原连接有效。不要把草稿当作已经在 Logic 生效的修改。
+- 有草稿时，先查冲突再继续暂存。集中应用一次。对已打开的工程，用 `authorize` 给 source、最新 project、revision、expectedDigest=主工程 digest、confirm=true。等待用户在原生面板批准，可查 `authorization`。只允许同一路径的一次重载或本次任务内重载。获准后用相同字段执行 `apply`。仅对用户明确要求更新且确认已关闭的工程，才能省略 project 并给 closedOnly=true，该模式保持关闭。实际载入后刷新引用，核对布局和声音。
+- 如发生中断，先用 status 核对两边。recoveryRequired 时用 `recover` 加 source、当前主工程 expectedDigest、confirm=true，只对账，不重做换入。conflict 时保留两份数据，先合并人工改动。放弃草稿须明确意图，使用 discard 加 source、revision、当前主工程 expectedDigest 和 confirm。恢复最近两个换入前的状态时先 restorePreview 加 source、restore=恢复点 id、expectedDigest，再按上述暂存和应用流程处理。
+- 跨工程切换须用户明确要求，先用 `logic_project authorizeSwitch` 给 project、path、expectedDigest、confirm=true。收到 switchStatus 返回 consent=approved 的实际许可后才准备检查点并用 loadVersion。未批准时留在当前工程，不重复请求。暂停、接手或任务结束时不得继续使用先前授权。
+
 ## 原生制作
 
 - 接到完整制作指令后，优先用 `logic_production plan` 和用户授权的 `brief`、`source`、`referencePath` 核对轨道、音源和参考。已配置本机模板时，`logic_template standard` 返回实际模板包和摘要。模板缺失就从指定的已保存项目开始。编制中文声部和音色名。参考分析的 pitchSketch 是复音候选，需要结合实际听感判断。
 - `logic_score inspect` 读取保存的主版本，供 events、automation、parameters、compare、exportMidi 和 verify 使用。标识符来自磁盘，实时控件另取引用。按 960 PPQ，从 0 起算。读取带小数部分的原始事件时保留 subTick。扁平轨可重排，shareChannel 新建共享声道空轨，removeLane 只移除仍有兄弟轨的未选空轨。遇到未知布局、复杂自动化或歧义停止。
-- `logic_production preview` 可把同名空轨的 `midiPath`、指定的 midiAssignments、离线混音来源 mixSource 与显式 edits 合成一版。给出上一步的 expectedDigest、name 和新目录，复核后才用相同参数、plan 和 confirm 执行 build。重开会话用新候选的绝对 source 和 directory 调用 resume。单独改工程用 logic_score preview 和 commit。完整编辑方式见项目的《原生工程制作》。
+- 仅在用户明确需要独立工程时才指定 separateCopy=true。`logic_production preview` 可把同名空轨的 `midiPath`、指定的 midiAssignments、离线混音来源 mixSource 与显式 edits 合成一版。给出上一步的 expectedDigest、name 和新目录，复核后才用相同参数、plan 和 confirm 执行 build。重开会话用新候选的绝对 source 和 directory 调用 resume。单独改工程用 logic_score preview 和 commit。完整编辑方式见项目的《原生工程制作》。
 - 遇到人工改动，先对照先前 from 和最新 source。merge 可合并独立 MIDI 变更，保留冲突必须明确 keepManual。用 restoreNotes、restoreRegion、restoreMix、restoreLane 或 restorePlugin 建立恢复版。diskOnly 与 diskSnapshot 只适用于明确选择的已保存快照，不包含未保存工作。新版本保存在包外的独立新目录，禁止直接在已有工程内修改原始数据。
 - 复制轨道或调整混响前查看 logic_score inspect 的 stereoConflicts、inputChannels 和 outputChannels。先核对发送来源、旁通与用户意图。对确定误用 1→2 的立体声 ChromaVerb，可用 repairStereo、track、slot 和 expectedPluginDigest 预览并在新副本里修复。保留参数，回读 2→2 后再按授权试听。不要仅凭双声道输出判断输入正确。
 - 操作打开的 Logic 前仍从 doctor 和 state 开始。只有授权切换时，用已保存的唯一当前工程和新 checkpoint，给路径、目标包 expectedDigest、allowSwitch 和 confirm 调用 logic_project loadVersion。不得在系统提示、临时工程、未保存、前台操作或目标不明时切换。切换后重取 project、窗口、轨道、片段和插件引用。遇到不完整加载、缺失插件、Logic 意外退出或弹窗，不自动重试、不改权限或插件验证结果。不要自动关闭任何提示。
@@ -51,7 +60,7 @@
 - live 批次使用不带 logic_ 前缀的工具名。tracks 的音量、声像、静音、独奏会合并；轨道开关须附 expectedName、expectedEnabled。mixer 的 bypass、level 需要打开时设置 mixer 且有唯一可见的槽位。plugins、synth、batch、edit 使用预览参数。notes 选 previewSync 或 previewPatch，events 选 previewInsert 或 previewDelete。结构和事件修改放在最后，不能夹带未确认的写入。
 - `logic_notes previewPatch` 直接指定 patches 中的 row、event 和要改的 pitch、velocity、channel、tick、duration。Tick 相对片段起点。核对唯一选中轨和片段、可见事件列表、拍号、速度、分格、空行选区和 MIDI Out 关闭状态。只支持不会重排或碰撞的修改。applyPatch 后 restorePatches 需要重新预览。
 - 磁盘步骤使用 score 或 production，服务端填入 source 与 expectedDigest。支持 cloneTrack、newReturn、addAudio、patchAutomation、sidechain。通过 as 分配 `$name` 供同批后续步骤引用。cloneTrack 创建独立通道，可指定 copyRegions；正式工程不使用 Pilot 处理器。addAudio 用已有音频片段作格式来源，源 WAV 与工程同采样率。sidechain 需唯一触发轨 sourceTrack、专用总线 bus、目标 Compressor 的 slot、expectedPluginDigest、enabled。不得自动替换共享总线。节点补丁要求最新 laneDigest，节点目标使用 tick。
-- 受保护保存和版本切换分别使用唯一的 project 步骤。save 需要已配对且新鲜的 MCU。loadVersion 需要明确 allowSwitch、已保存的当前版本及目标 path 和 expectedDigest，也可用同连接刚生成的工程回执 ref。切换后重新打开会话，复核未保存状态。不会自动保存新工程。
+- 受保护保存和版本切换分别使用唯一的 project 步骤。save 需要已配对且新鲜的 MCU。loadVersion 需要面板单次许可、明确 allowSwitch、已保存的当前版本及目标 path 和 expectedDigest，也可用同连接刚生成的工程回执 ref。切换后重新打开会话，复核未保存状态。不会自动保存新工程。
 - checkpoint 在新目录启用会话日志，记录待执行、结果或部分完成。resume 只核对历史，对打开的工程还要提供新 project。发生中断先复核现场，再选择恢复或在新目录建立检查点。removeTrack 要精确名字、ID 和 expectedRegions；restoreTrack、recoverRegion 需要 from 的已保存同源版本及尚存的通道或素材。
 
 - 在符合事件列表要求的单个 4/4 整小节片段里，用 `logic_events previewSequence / applySequence` 添加 noteRows 或按 row、event 删除 remove 列出的音符，合计最多 12 项。执行会暂时定位，检查 playheadRestored 和所有剩余事件。反向操作用 restoreSequence 重新预览。大批量写入优先走工程副本。

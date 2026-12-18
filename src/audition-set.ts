@@ -71,7 +71,7 @@ export class AuditionSets {
       s.status === "observed" &&
         s.project === project &&
         s.mode === "background" &&
-        !s.active &&
+        !s.inputBusy &&
         !s.hidden &&
         !s.temporaryProject &&
         !s.blockingWindow &&
@@ -87,7 +87,7 @@ export class AuditionSets {
         !t.cycle &&
         tracks.length &&
         tracks.every((x) => x.track && typeof x.solo === "boolean" && !x.arm && !x.monitor),
-      "Use one named, stopped, background Logic project with visible track and solo controls, no live input, metronome or cycle.",
+      "Use one named, stopped project in background mode with visible controls and no active edit, live input, metronome or cycle.",
     );
     const solos = tracks.filter((x) => x.solo).map((x) => String(x.track));
     // Solo appends a localized mute suffix to other regions and Logic's AX

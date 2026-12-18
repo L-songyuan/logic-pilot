@@ -73,11 +73,11 @@ export async function observe(project: string, run: Driver = native, signal?: Ab
   const path = await livePath(s),
     file = await lstat(path, { bigint: true });
   const identity = sha(stable([path, String(file.dev), String(file.ino)]));
-  const transport = s.transport as Args;
+  const { panels, ...transport } = (s.transport ?? {}) as Args;
   const window = (s.windows as Args[]).find((w) => w.window === s.arrangeWindow);
   const dirty = window?.edited === true;
   const blocked: string[] = [];
-  if (s.active !== false) blocked.push("user_in_logic");
+  if (s.inputBusy) blocked.push("user_input");
   if (s.hidden !== false || window?.minimized || window?.main !== true || s.arrangeWindow !== s.frontWindow)
     blocked.push("tracks_unavailable");
   if (s.blockingWindow) blocked.push("dialog");
@@ -91,7 +91,7 @@ export async function observe(project: string, run: Driver = native, signal?: Ab
       project,
       dirty,
       transport,
-      focus: s.focus,
+      window: s.arrangeWindow,
       tracks: solo ? tracks.map((t) => (t.solo ? t : { ...t, mute: "masked" })) : tracks,
       regions,
       blocked,

@@ -41,7 +41,7 @@ struct MusicalClock {
             throw Problem("tick_changed", "Playhead, range or transport changed. Re-read first.")
         }
         func guardIdle() throws {
-            guard !session.app.isActive, !session.app.isHidden, !session.app.isTerminated,
+            guard session.inputIssue == nil, !session.app.isHidden, !session.app.isTerminated,
                 w.projectRef == document, bar.toggle("play") == false, bar.toggle("record") == false
             else {
                 throw Problem("tick_changed", "User activity, recording, transport or project changed.")
@@ -97,15 +97,16 @@ extension Session {
         let clock = try MusicalClock(w)
         let n = args.int("absoluteTick", -1)
         guard args.flag("confirm"), n >= 0, n < 1 << 30, args.str("positionToken") == clock.token,
-            soleSurfaceProject(w), !w.temporaryProject, !app.isActive, !app.isHidden
+            soleSurfaceProject(w), !w.temporaryProject, inputIssue == nil, !app.isHidden
         else {
             throw Problem(
                 "tick_guard",
-                "Use current positionToken in a named inactive stopped project and confirm an absolute tick.")
+                "Use current positionToken in a named stopped project and confirm an absolute tick.")
         }
         let next = try clock.change(to: n, in: w, session: self, coarse: true)
         refresh()
-        guard try checkProject(args).key == w.key, !app.isActive, modalWindow == nil, try MusicalClock(w).tick == n
+        guard try checkProject(args).key == w.key, inputIssue == nil, modalWindow == nil,
+            try MusicalClock(w).tick == n
         else {
             throw Problem("tick_review", "Project or playhead changed after the write.")
         }

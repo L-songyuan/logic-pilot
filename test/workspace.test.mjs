@@ -103,7 +103,10 @@ function simulated() {
       const after = key();
       live.windows[0].edited = true;
       if (flags.throw) throw Error("interrupted");
-      if (flags.takeover) live.active = true;
+      if (flags.takeover) {
+        live.active = true;
+        live.inputBusy = "text_editing";
+      }
       if (flags.sideEffect) tracks[2].pan = 35;
       if (flags.playhead) live.transport["position.bar"] = 4;
       return {
@@ -235,7 +238,11 @@ test("stale previews, changed files and foreground edits cannot be automatically
     preview = await f.call("preview", a);
   assert.ok(preview.plan);
   f.live.active = true;
+  f.live.focus = { role: "AXGroup", description: "Tracks" };
+  assert.equal((await f.call("preview", a)).plan, preview.plan);
+  f.live.inputBusy = "pointer_down";
   assert.equal((await f.call("preview", a)).plan, undefined);
+  delete f.live.inputBusy;
   f.live.active = false;
   f.live.transport.play = true;
   assert.ok((await f.call("preview", a)).blockers.includes("transport_busy"));
@@ -265,6 +272,7 @@ test("lost responses and concurrent user edits leave a recoverable journal, neve
     assert.equal(r.retryWithoutInspection, false);
     assert.equal(f.writes.length, 1);
     f.live.active = false;
+    delete f.live.inputBusy;
     const { call } = f.session();
     const inspection = await call("check");
     assert.equal(inspection.needsReview, true);

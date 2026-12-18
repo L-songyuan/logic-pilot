@@ -51,8 +51,8 @@ const base = (s: Session): RecordData => ({
 const bump = (s: Session, now: View) => {
   if (now.revision !== s.view.revision) {
     s.previous = s.view;
-    s.view = now;
   }
+  s.view = now;
   s.notice = undefined;
 };
 const digest = (s: Session) => ({ session: s.id, revision: s.view.revision });
@@ -386,7 +386,7 @@ export class Sessions {
 function assertExpectedChanges(s: Session, before: View, after: View, step: Prepared) {
   for (const row of changes(before, after)) {
     insist(row.set, "Unexpected added or removed object.");
-    const keys = Object.keys(row.set as Args);
+    const keys = Object.keys(row.set as Args).filter((k) => row.id !== "project" || k !== "active");
     if (row.id === "project" && keys.every((k) => k === "edited")) continue;
     if (
       row.id === "project" &&

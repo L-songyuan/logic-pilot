@@ -1,6 +1,13 @@
 // Short, operator-facing examples. A row is a route, not a claim that every subcommand is validated.
 export const rows = [
   [
+    "master",
+    "工程",
+    "主工程与恢复点",
+    "固定同一工程路径，先在一个私有草稿里合并修改。经核对后更新已关闭的主工程，或由用户授权重载当前工程，保留最近两个恢复点。",
+    "检查当前主工程和草稿的差异，先预览一批修改，不切换到其他工程。",
+  ],
+  [
     "session",
     "工程",
     "增量读取与批量操作",

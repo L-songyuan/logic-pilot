@@ -147,7 +147,7 @@ enum ProjectHearing {
             }
             d["plan"] = scene.plan(a)
             d["permissionChecked"] = false
-            d["auditionReady"] = !scene.playing && !session.app.isActive && a.int("bar") > 0
+            d["auditionReady"] = !scene.playing && session.inputIssue == nil && a.int("bar") > 0
             d["listenReady"] = scene.playing && a["bar"] == nil
             d["statusOnly"] = true
             return observed(d)
@@ -165,7 +165,7 @@ enum ProjectHearing {
         if op != "prepare" {
             guard a.flag("includeAudio"),
                 pass
-                    ? (a.flag("allowSound") && !scene.playing && !session.app.isActive
+                    ? (a.flag("allowSound") && !scene.playing && session.inputIssue == nil
                         && (1...9999).contains(a.int("bar"))) : (scene.playing && a["bar"] == nil)
             else {
                 throw Problem(
@@ -177,11 +177,15 @@ enum ProjectHearing {
         }
         let client = getppid()
         let cancelled = OperationCancellation()
+        var userIntervened = false
         func alive() throws {
             if cancelled.cancelled || client <= 1 || getppid() != client {
                 throw Problem("hear_cancelled", "The listener disconnected.")
             }
-            if pass && session.app.isActive { throw Problem("user_in_logic", "Logic came to the foreground.") }
+            if pass && session.inputIssue != nil {
+                userIntervened = true
+                throw Problem("user_input", "A Logic gesture or text edit interrupted the audition.")
+            }
         }
         let tap = LogicOutputTap(route: scene.route, muted: pass || (op == "prepare" && a["bar"] != nil))
         defer { _ = tap.close() }
@@ -217,7 +221,9 @@ enum ProjectHearing {
                 throw Problem("hear_restore", "Project or recording changed. Inspect the transport immediately.")
             }
             if requested && bar.toggle("play") == true {
-                try bar.control("stop").action()
+                try bar.control("stop").action(stoppingTransport: true)
+            } else if requested && bar.toggle("play") == false {
+                userIntervened = true
             }
             guard
                 waitFor(1.3, step: 35, { bar.toggle("play") == false && bar.toggle("record") == false ? true : nil })
@@ -226,7 +232,8 @@ enum ProjectHearing {
                 throw Problem("hear_restore", "The audition could not confirm a stopped transport. Check Logic.")
             }
             if moved || requested {
-                guard !session.app.isActive, !session.app.isHidden, session.modalWindow == nil else {
+                guard !userIntervened, session.inputIssue == nil, !session.app.isHidden, session.modalWindow == nil
+                else {
                     throw Problem(
                         "hear_restore", "User takeover. Stopped the audition without moving the playhead again.")
                 }

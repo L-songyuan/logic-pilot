@@ -184,7 +184,7 @@ struct EditPlan {
         descriptor["plan"] = key
         descriptor["timeBase"] = "zero-based quarter notes for from/to, Logic bars start at 1"
         descriptor["scope"] =
-            "One selected target in an inactive, stopped, named project. No application activation or automatic retry."
+            "One selected target in a stopped, named project without a pending edit. No application activation or automatic retry."
         if op == "captureMIDI" {
             descriptor["warning"] =
                 "Logic chooses the buffered performance. MIDI may include other input. Check the resulting notes before continuing."
@@ -238,7 +238,7 @@ struct EditPlan {
         repeat {
             ms(95)
             s.refresh()
-            guard s.windowsAccessible, s.modalWindow == nil, !s.app.isActive, !s.app.isHidden,
+            guard s.windowsAccessible, s.modalWindow == nil, s.inputIssue == nil, !s.app.isHidden,
                 s.projectKey == scene.w.projectRef,
                 s.arrange?.key == scene.w.key
             else { break }

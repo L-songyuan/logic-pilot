@@ -265,7 +265,23 @@ test("triggering a second client's edit invalidates tickets and notifies only on
   const r = await s.run({ session, revision, action: "delta" });
   assert.deepEqual(r.changes, [{ id: "@t1", set: { pan: 9 } }]);
   sim.data.active = true;
-  assert((await s.run({ session, revision: r.revision, action: "preview", steps })).status === "refused");
+  assert.equal(await s.poll(session), false);
+  sim.data.inputBusy = "text_editing";
+  assert.equal((await s.run({ session, revision: r.revision, action: "preview", steps })).status, "refused");
+});
+test("passive foreground transitions keep a ticket valid, actual gestures do not", async () => {
+  const { s, sim } = host();
+  const { session, revision } = await s.run(live);
+  const prepared = await s.run({ session, revision, action: "preview", steps });
+  sim.data.active = true;
+  const result = await s.run({ session, action: "commit", plan: prepared.plan, confirm: true });
+  assert.equal(result.status, "verified", JSON.stringify(result));
+  assert.deepEqual(sim.writes, ["batch", "mixer", "transport", "tracks"]);
+  const undo = await s.run({ session, revision: result.revision, action: "preview", steps: result.restore });
+  assert.equal(undo.status, "observed");
+  sim.data.inputBusy = "pointer_down";
+  assert.equal((await s.run({ session, action: "commit", plan: undo.plan, confirm: true })).status, "refused");
+  assert.equal(sim.writes.length, 4);
 });
 test("partial work and interrupted intents require inspection; no replay on restart", async () => {
   const { s, sim, restart } = host(),

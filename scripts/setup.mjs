@@ -32,6 +32,24 @@ const cfg = join(codexHome, "config.toml");
 const stamp = new Date().toISOString().replace(/[:.]/g, "-") + "-" + randomUUID().slice(0, 8);
 const backup = join(base, "Backups", stamp);
 const manifest = ".logic-pilot-owner.json";
+// Optional user-owned notes live outside the checkout and the portable
+// distribution. Only the installed skill receives them, including on upgrade.
+function appendLocalInstructions(staged) {
+  const parent = join(base, "Local");
+  const file = join(parent, "skill.md");
+  if (!existsSync(file)) return;
+  const d = lstatSync(parent),
+    f = lstatSync(file);
+  insist(
+    d.isDirectory() &&
+      f.isFile() &&
+      f.nlink === 1 &&
+      f.size <= 32768 &&
+      [d, f].every((s) => s.uid === process.getuid() && !(s.mode & 0o077)),
+    "Local skill notes must be a private, owned file in a private directory.",
+  );
+  writeFileSync(join(staged, "SKILL.md"), "\n" + readFileSync(file, "utf8").trim() + "\n", { flag: "a" });
+}
 const files = ["logic-pilot", "LICENSE", "dist/main.mjs", "dist/logic-bridge", "dist/THIRD-PARTY.txt"];
 function insist(ok, why) {
   if (!ok) throw new Error(why);
@@ -163,6 +181,7 @@ function setup() {
         copyFileSync(join(root, "skills/logic-pro", f), join(ss, f));
       }
       copyFileSync(join(root, "LICENSE"), join(ss, "LICENSE"));
+      appendLocalInstructions(ss);
       own(join(stage, "server"), files);
       own(ss, [...skillFiles, "LICENSE"]);
       const check = run(join(stage, "server/logic-pilot"), ["tools"]);

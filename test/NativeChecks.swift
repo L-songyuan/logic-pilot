@@ -222,7 +222,190 @@ struct NativeChecks {
             try check("distinct procedural audio " + k, a.left != b.left && a.count == 48000)
         }
     }
+    static func archiveReuse() throws {
+        let root = fm.temporaryDirectory.appendingPathComponent("LogicPilot-checkpoint-\(UUID().uuidString)")
+        let packages = root.appendingPathComponent("备份")
+        let source = root.appendingPathComponent("Song.logicx")
+        let data = "Alternatives/000/ProjectData"
+        let file = source.appendingPathComponent(data)
+        let writes = Dispatch.writes
+        defer {
+            Dispatch.writes = writes
+            try? fm.removeItem(at: root)
+        }
+        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createDirectory(at: packages, withIntermediateDirectories: false)
+        try Data("orig".utf8).write(to: file)
+        func make(_ id: String = "project-a") throws -> Obj {
+            try Archive.make(source: source, project: id, root: packages)
+        }
+        let original = try make()
+        let duplicate = try make()
+        try check(
+            "same verified checkpoint reused",
+            !original.flag("reused") && duplicate.flag("reused")
+                && duplicate.str("path") == original.str("path")
+                && duplicate.str("checkpoint") == original.str("checkpoint"))
+        let fresh = try make("project-b")
+        try check("unrelated project identity never reused", !fresh.flag("reused"))
+        let backup = URL(fileURLWithPath: original.str("path")).appendingPathComponent(data)
+        try Data("edit".utf8).write(to: backup)
+        let isolated = try Data(contentsOf: file) == Data("orig".utf8)
+        let replacement = try make()
+        try check(
+            "tampered backup rejected without changing source",
+            isolated && !replacement.flag("reused") && replacement.str("checkpoint") != original.str("checkpoint"))
+        let receipt = URL(fileURLWithPath: replacement.str("path")).deletingLastPathComponent()
+            .appendingPathComponent("receipt.json")
+        var wrong = replacement
+        wrong["path"] = source.path
+        try JSONSerialization.data(withJSONObject: wrong).write(to: receipt)
+        let repaired = try make()
+        try check("untrusted checkpoint path skipped", !repaired.flag("reused"))
+        let saved = URL(fileURLWithPath: repaired.str("path"))
+        try Data("changed".utf8).write(to: file)
+        let changed = try make()
+        let intact = try Data(contentsOf: saved.appendingPathComponent(data)) == Data("orig".utf8)
+        let count = try fm.contentsOfDirectory(atPath: packages.path).count
+        try check(
+            "new digest gets a new checkpoint while older copies remain",
+            !changed.flag("reused") && intact && count == 5)
+    }
+    /// Only the host is simulated. The exchange, directory protections,
+    /// package checksums and inode checks run on real temporary bundles.
+    static func masterReload() throws {
+        final class Host: MasterReload.Host {
+            var sends: [String] = []
+            var afterClose: () throws -> Void = {}
+            var failedOpen = false
+            func ready() throws {}
+            func requireClosed() throws {}
+            func closeClean(_ onSend: () -> Void) throws {
+                onSend()
+                sends.append("close")
+                try afterClose()
+            }
+            func reopen(_ onSend: () -> Void) throws -> String {
+                onSend()
+                sends.append("reopen")
+                if failedOpen { throw Problem("test_open", "Interrupted") }
+                return "reloaded"
+            }
+        }
+        let savedWrites = Dispatch.writes
+        defer { Dispatch.writes = savedWrites }
+        let folder = fm.temporaryDirectory.appendingPathComponent("LogicPilot-swap-\(UUID().uuidString)")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        let root = try MasterReload.canonical(folder.path)
+        let main = root.appendingPathComponent("主工程.logicx")
+        let stage = root.appendingPathComponent(".logic-pilot")
+            .appendingPathComponent(MasterReload.workspaceKey(main.path))
+            .appendingPathComponent("work-" + UUID().uuidString.lowercased())
+        for parent in [root.appendingPathComponent(".logic-pilot"), stage.deletingLastPathComponent(), stage] {
+            try fm.createDirectory(
+                at: parent, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        }
+        let candidate = stage.appendingPathComponent(main.lastPathComponent)
+        let data = "Alternatives/000/ProjectData"
+        for (path, value) in [(main, "before"), (candidate, "after")] {
+            let file = path.appendingPathComponent(data)
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(value.utf8).write(to: file)
+        }
+        func fixture(_ diskOnly: Bool) throws -> Obj {
+            [
+                "confirm": true, "allowReload": !diskOnly, "closedOnly": diskOnly, "project": "master",
+                "expectedPID": 1, "path": main.path, "candidate": candidate.path,
+                "expectedDigest": try Archive.digest(main).key, "candidateDigest": try Archive.digest(candidate).key,
+            ]
+        }
+        let old = try Archive.digest(main).key
+        let next = try Archive.digest(candidate).key
+        let offline = try MasterReload.Pair(fixture(true))
+        let live = try MasterReload.Pair(fixture(false))
+        var missing = try fixture(false)
+        missing["allowReload"] = false
+        try fails("master_consent") { _ = try MasterReload.Pair(missing) }
+        let host = Host()
+        try fails("test_denied") {
+            _ = try MasterReload.perform(live, host: host) { throw Problem("test_denied", "Denied") }
+        }
+        try check("refused reload does not close anything", host.sends.isEmpty)
+        var wrong = try fixture(true)
+        wrong["candidate"] = main.path
+        try fails("master_path") { _ = try MasterReload.Pair(wrong) }
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stage.path)
+        try fails("master_path") { _ = try MasterReload.Pair(fixture(true)) }
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stage.path)
+        let pending = candidate.appendingPathComponent("Alternatives/000/Autosave")
+        try fm.createDirectory(at: pending, withIntermediateDirectories: false)
+        try Data("pending".utf8).write(to: pending.appendingPathComponent("ProjectData"))
+        try fails("master_pending") { try MasterReload.Pair(fixture(true)).verify() }
+        try fm.removeItem(at: pending)
+        try fails("master_changed") {
+            _ = try MasterReload.perform(offline, host: host) {
+                try Data("drift".utf8).write(to: candidate.appendingPathComponent(data))
+            }
+        }
+        try Data("after".utf8).write(to: candidate.appendingPathComponent(data))
+        host.afterClose = { try Data("close drift".utf8).write(to: main.appendingPathComponent(data)) }
+        let conflict = try MasterReload.perform(live, host: host) {}
+        try check(
+            "post-close edit stops before exchange",
+            conflict.str("status") == "uncertain" && conflict.str("code") == "master_changed"
+                && conflict.flag("closeSent") && !conflict.flag("swapped") && host.sends == ["close"])
+        try Data("before".utf8).write(to: main.appendingPathComponent(data))
+        let quiet = Host()
+        let committed = try MasterReload.perform(offline, host: quiet) {}
+        try check(
+            "disk exchange keeps both packages without UI requests",
+            quiet.sends.isEmpty && committed.str("status") == "verified" && committed.flag("swapped")
+                && committed.str("digest") == next && committed.str("previousDigest") == old
+                && !committed.flag("inLogic"))
+        try fails("master_changed") { try offline.verify() }
+        let failure = Host()
+        failure.failedOpen = true
+        let ambiguous = try MasterReload.perform(MasterReload.Pair(fixture(false)), host: failure) {}
+        try check(
+            "no implicit re-open retry or rollback",
+            ambiguous.str("status") == "uncertain" && ambiguous.flag("swapped") && !ambiguous.flag("inLogic")
+                && failure.sends == ["close", "reopen"] && !ambiguous.flag("retryWithoutInspection"))
+        try offline.verify()
+        let success = Host()
+        let opened = try MasterReload.perform(live, host: success) {}
+        try check(
+            "same-path reopen returns a new token without claiming sound or save",
+            opened.str("project") == "reloaded" && opened.str("status") == "verified" && opened.flag("inLogic")
+                && !opened.flag("audioVerified") && !opened.flag("savedByLogic")
+                && success.sends == ["close", "reopen"])
+        try offline.verify(swapped: true)
+    }
+    static func reloadPermission() throws {
+        let source = "/Music/主工程.logicx"
+        let other = "/Music/其他工程.logicx"
+        let now = Date()
+        var presence = ReloadPresence()
+        try check("allow a brief reload gap", presence.permits(source: source, documents: [], now: now))
+        try check(
+            "same path can return during reload",
+            presence.permits(source: source, documents: [source], now: now.addingTimeInterval(34)))
+        try check(
+            "subsequent gap measured independently",
+            presence.permits(source: source, documents: [], now: now.addingTimeInterval(60)))
+        try check(
+            "late reappearance cannot restore an expired grant",
+            !presence.permits(source: source, documents: [source], now: now.addingTimeInterval(95)))
+        presence = ReloadPresence()
+        try check("reject unrelated document", !presence.permits(source: source, documents: [other], now: now))
+        try check(
+            "reject second document during reload",
+            !presence.permits(source: source, documents: [source, other], now: now))
+    }
     static func run() throws {
+        try archiveReuse()
+        try reloadPermission()
+        try masterReload()
         try outputAudio()
         try edits()
         let row: Obj = [
@@ -553,6 +736,24 @@ struct NativeChecks {
         try check("peak calibration at half scale", measurement.number("peakDbFS") == (-6.02))
         try fails("vital_silent") { _ = try VitalSamples(left: [0], right: [0]).measure() }
         try fails("vital_samples") { _ = try VitalSamples(left: [.nan], right: [0]).measure() }
+        try check(
+            "watching in Logic is not a takeover",
+            ControlMode.inputIssue(front: true, pointerDown: false, role: "AXLayoutArea", editable: false) == nil)
+        try check(
+            "ignore another app's drag",
+            ControlMode.inputIssue(front: false, pointerDown: true, role: "AXTextField", editable: true) == nil)
+        try check(
+            "protect Logic drag",
+            ControlMode.inputIssue(front: true, pointerDown: true, role: "AXSlider", editable: true) == "pointer_down"
+        )
+        try check(
+            "protect inline rename",
+            ControlMode.inputIssue(front: true, pointerDown: false, role: "AXTextField", editable: true)
+                == "text_editing")
+        try check(
+            "protect tracked menu",
+            ControlMode.inputIssue(front: true, pointerDown: false, role: "AXMenuItem", editable: false)
+                == "menu_tracking")
         let panel: Obj = ["title": "Logic Pilot", "finished": false]
         try check(
             "show an opted-in panel for foreground Logic",

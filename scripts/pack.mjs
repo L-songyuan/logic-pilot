@@ -172,6 +172,7 @@ try {
       "logic_template",
       "logic_workspace",
       "logic_score",
+      "logic_master",
       "logic_production",
       "logic_dictionary",
     ])

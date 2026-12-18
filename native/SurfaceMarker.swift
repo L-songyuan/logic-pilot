@@ -27,12 +27,12 @@ extension SurfaceMIDI {
             let w = try s.allowProjectWrite(a, stopRequired: true)
             let bar = try Toolbar(w)
             let t = bar.snapshot()
-            guard !s.app.isActive, !s.app.isHidden, s.soleSurfaceProject(w), bar.toggle("record") == false,
+            guard s.inputIssue == nil, !s.app.isHidden, s.soleSurfaceProject(w), bar.toggle("record") == false,
                 let x = t.number("position.bar"), let y = t.number("position.beat"),
                 !match || (x == a.number("bar") && y == a.number("beat"))
             else {
                 throw Problem(
-                    "marker_position", "A stopped, single, inactive project with the expected playhead is required.")
+                    "marker_position", "A stopped, single project with the expected playhead is required.")
             }
             let ruler = try Arrangement(w).ruler
             let names =

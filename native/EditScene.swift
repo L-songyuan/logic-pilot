@@ -83,12 +83,12 @@ struct EditScene {
     }
     func guardWrite(_ s: Session, _ a: Obj) throws {
         let target = try s.allowProjectWrite(a, stopRequired: true)
-        guard !ControlMode.interactive, !s.app.isActive, !s.app.isHidden,
+        guard !ControlMode.interactive, s.inputIssue == nil, !s.app.isHidden,
             target.key == w.key, s.soleSurfaceProject(w), bar.toggle("record") == false,
             !w.temporaryProject, w.file != nil, w.element.bool("AXMinimized") != true
         else {
             throw Problem(
-                "edit_project", "Use one named, stopped, inactive project in background mode. Do not raise it.")
+                "edit_project", "Use one named, stopped project in background mode. Do not raise it.")
         }
         let f = s.focus
         guard let f,

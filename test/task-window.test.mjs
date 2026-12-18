@@ -334,3 +334,171 @@ test("track numbers follow verified rename and duplicate receipts without phanto
   assert.match(copied.trackStatus.find((t) => t.index === 2).note, /复制轨道设置/);
   assert(!copied.trackStatus.some((t) => t.note.endsWith("处理中")));
 });
+
+test("viewing Logic does not cancel progress; changed selections guard only dependent actions", async () => {
+  const { p, world, begin } = host();
+  world.active = true;
+  world.tracks[0].selected = true;
+  const start = await begin();
+  assert.equal(start.paused, "");
+  world.focus = { role: "AXGroup", identifier: "tracks" };
+  world.transport.panels = { inspector: true };
+  world.tracks[0].selected = false;
+  world.tracks[1].selected = true;
+  const write = () =>
+    p.around("tracks", { action: "pan", track: "t0", project }, async (guarded) => {
+      assert(guarded);
+      world.tracks[0].pan = 5;
+      return { status: "verified" };
+    });
+  assert.equal((await write()).status, "verified");
+  const mutate = () => p.around("edit", { action: "apply", project }, async () => ({ status: "verified" }));
+  assert.equal((await mutate()).code, "selection_changed");
+  const check = await p.control({ action: "check" });
+  assert(check.selectionChanged && !check.changed && !check.paused);
+  assert.equal((await p.control({ action: "resume", review: check.review, confirm: true })).status, "verified");
+  assert.equal((await mutate()).status, "verified");
+  world.transport.record = true;
+  assert.equal((await write()).code, "job_paused");
+  assert.equal((await p.control({ action: "status" })).paused, "transport_busy");
+  assert.equal(
+    (await p.around("surface", { action: "stop" }, async () => ({ status: "verified" }))).status,
+    "verified",
+  );
+  p.shutdown();
+});
+test("a racing drag is non-sticky only for a verified no-dispatch refusal", async () => {
+  const { p, world, begin } = host();
+  await begin();
+  world.active = true;
+  const invoke = (status, dispatched) =>
+    p.around("tracks", { action: "pan", track: "t1", project }, async () => ({
+      status,
+      code: "user_input",
+      dispatched,
+    }));
+  assert.equal((await invoke("refused", [])).code, "user_input");
+  assert.equal((await p.control({ action: "status" })).paused, "");
+  assert.equal((await invoke("uncertain", ["set AXValue"])).code, "user_input");
+  assert.equal((await p.control({ action: "status" })).paused, "readback_needed");
+  p.shutdown();
+});
+test("master operations preserve the task without losing takeover, revocation or project boundaries", async () => {
+  const { p, world, begin, ui } = host();
+  const stops = [];
+  p.onUserStop = () => stops.push(p.blockingWrites);
+  world.active = true;
+  const start = await begin();
+  const run = (action, args = {}) =>
+    p.around("master", { action, ...args }, async (guard) => ({ status: "verified", guard }));
+  world.inputBusy = "pointer_down";
+  assert.equal((await run("stage")).status, "verified");
+  assert.equal(ui.frames.at(-1).evidence, "masterPending");
+  const authorize = await p.around("project", { action: "authorizeSwitch", project }, async (guard) => ({
+    status: "observed",
+    guard,
+  }));
+  assert.equal(authorize.guard, false);
+  assert.equal(p.blockingWrites, false);
+  assert.equal((await run("apply", { project })).code, "user_input");
+  delete world.inputBusy;
+  assert.equal((await run("apply", { project: "other" })).code, "wrong_job");
+  assert.equal((await run("apply", { closedOnly: true })).code, "wrong_job");
+  ui.request(start.id, 3, 1);
+  assert.deepEqual(stops, [true]);
+  assert(p.blockingWrites);
+  for (const action of ["stage", "discard", "apply", "recover", "authorize"]) {
+    assert.equal((await run(action, { project })).code, "job_paused");
+  }
+  for (const action of ["preview", "restorePreview", "status", "authorization", "revoke"]) {
+    assert.equal((await run(action, { project })).status, "verified");
+  }
+  assert.equal(
+    (await p.around("project", { action: "revokeSwitch" }, async () => ({ status: "verified" }))).status,
+    "verified",
+  );
+  const check = await p.control({ action: "check" });
+  await p.control({ action: "resume", review: check.review, confirm: true });
+  assert(!p.blockingWrites);
+  const next = "p_123456789abcdef01234";
+  const result = await p.around("master", { action: "apply", project }, async (guard) => {
+    assert(guard);
+    world.project = next;
+    world.tracks = [{ name: "合成器", track: "t1", index: 1 }];
+    return { status: "verified", project: next, inLogic: true };
+  });
+  assert.equal(result.status, "verified");
+  const attached = await p.control({ action: "status" });
+  assert.equal(attached.id, start.id);
+  assert.equal(attached.project, next);
+  assert.equal(attached.trackStatus.length, 1);
+  assert.equal(attached.paused, "");
+  assert.equal(attached.evidence, "masterReloaded");
+  assert.equal(ui.opens, 1);
+  assert.equal(ui.frames.at(-1).project, next);
+  await p.control({ action: "finish" });
+  await p.control({ action: "begin", title: "离线校验", total: 1 });
+  assert.equal((await run("apply", { closedOnly: true })).guard, false);
+  assert.equal((await run("apply", { project: next })).code, "offline_job");
+  await p.control({ action: "pause" });
+  assert.deepEqual(stops, [true, false, true]);
+  assert(p.blockingWrites);
+  await p.control({ action: "finish" });
+  assert.deepEqual(stops, [true, false, true, false]);
+  assert(!p.blockingWrites);
+  p.shutdown();
+});
+
+test("a simultaneous fader change is never absorbed by a successful readback", async () => {
+  for (const target of [true, false]) {
+    const { p, world, begin } = host();
+    world.active = true;
+    await begin();
+    const result = await p.around("tracks", { action: "pan", track: "t0", value: 2, project }, async () => {
+      world.tracks[0].pan = 2;
+      world.tracks[target ? 0 : 1].pan = 4;
+      return { status: "verified" };
+    });
+    assert.equal(result.status, "uncertain");
+    assert.equal(result.code, "concurrent_edit");
+    assert.equal(result.retryWithoutInspection, false);
+    assert.equal((await p.control({ action: "status" })).paused, "user_edit");
+    assert.equal(
+      (await p.around("tracks", { action: "pan", track: "t0", value: 1, project }, () => assert.fail())).code,
+      "job_paused",
+    );
+    p.shutdown();
+  }
+});
+
+test("a verified no-dispatch permission refusal leaves room to request consent; uncertain writes stay blocked", async () => {
+  for (const [tool, action, request] of [
+    ["project", "loadVersion", "authorizeSwitch"],
+    ["master", "apply", "authorize"],
+  ]) {
+    const { p, world, begin } = host();
+    world.active = true;
+    await begin();
+    const refuse = () =>
+      p.around(tool, { action, project }, async () => ({
+        status: "refused",
+        code: "switch_consent",
+        dispatched: [],
+      }));
+    assert.equal((await refuse()).status, "refused");
+    assert(!p.blockingWrites);
+    const prompt = await p.around(tool, { action: request, project }, async (guard) => ({
+      status: "observed",
+      guard,
+    }));
+    assert.equal(prompt.status, "observed");
+    assert(!prompt.guard && !p.blockingWrites);
+    await p.around(tool, { action, project }, async () => ({
+      status: "uncertain",
+      code: "switch_consent",
+      dispatched: ["open"],
+    }));
+    assert(p.blockingWrites);
+    p.shutdown();
+  }
+});

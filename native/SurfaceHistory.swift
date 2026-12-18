@@ -97,7 +97,7 @@ extension Session {
         out["resultLayout"] = end
         let result = waitFor(1.4, step: 110) { () -> String? in
             guard let next = try? EditScene(self, args), self.modalWindow == nil, self.windowsAccessible,
-                !self.app.isActive, next.layout.key == end
+                self.inputIssue == nil, next.layout.key == end
             else { return nil }
             return next.layout.key
         }

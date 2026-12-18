@@ -53,6 +53,7 @@ try {
   const inventory = JSON.parse(check(tool, ["tools"]));
   assert.equal(install.toolCount, inventory.length);
   assert.ok(inventory.find((t) => t.name === "logic_surface"));
+  assert.ok(inventory.find((t) => t.name === "logic_master"));
   assert.ok(inventory.find((t) => t.name === "logic_au"));
   assert.ok(inventory.find((t) => t.name === "logic_midi_fx"));
   assert.ok(inventory.find((t) => t.name === "logic_synth"));
@@ -83,7 +84,14 @@ try {
     );
   }
   assert(!existsSync(join(skill, "scripts", "__pycache__")));
+  const originalSkill = readFileSync(join(root, "skills/logic-pro/SKILL.md"), "utf8");
+  assert.equal(readFileSync(join(skill, "SKILL.md"), "utf8"), originalSkill);
+  mkdirSync(join(base, "Local"), { mode: 0o700 });
+  const privateFile = join(base, "Local/skill.md");
+  writeFileSync(privateFile, "private-fixture-only", { mode: 0o600 });
   const previous = setup("install");
+  assert.equal(readFileSync(join(skill, "SKILL.md"), "utf8"), originalSkill + "\nprivate-fixture-only\n");
+  assert.equal(readFileSync(join(root, "skills/logic-pro/SKILL.md"), "utf8"), originalSkill);
   assert.ok(existsSync(join(previous.backup, "previous/server/logic-pilot")));
   assert.ok(existsSync(join(previous.backup, "previous/skill/SKILL.md")));
   assert.equal(JSON.parse(check(tool, ["call", "mode", "{}"])).canActivate, false);

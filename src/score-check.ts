@@ -7,6 +7,7 @@ import { storedProgram } from "./score-presets.ts";
 import { lanes } from "./score-automation.ts";
 import { readMaps } from "./score-maps.ts";
 import { type Outcome } from "./bridge.ts";
+import { currentReceipt } from "./master-state.ts";
 
 export type Control = { track: string; slot: number; index?: number; field?: string };
 const hash = (val: unknown) => sha(stable(val));
@@ -81,12 +82,13 @@ export async function compareSaved(
   offset = 0,
   limit = 24,
 ): Promise<Outcome> {
-  const bytes = await readLocal(join(dirname(source), "Version.json"), [".json"], 16 * 1024 * 1024);
+  const receiptPath = (await currentReceipt(source)) ?? join(dirname(source), "Version.json");
+  const bytes = await readLocal(receiptPath, [".json"], 16 * 1024 * 1024);
   const receipt = JSON.parse(bytes.toString("utf8"));
   const expected = receipt.verification;
   insist(
     receipt.format === "logic-pilot-score/1" &&
-      receipt.name + ".logicx" === basename(source) &&
+      (receipt.name + ".logicx").normalize("NFC") === basename(source).normalize("NFC") &&
       expected &&
       Array.isArray(expected.controls) &&
       expected.controls.length <= 24576 &&
@@ -149,6 +151,6 @@ export async function compareSaved(
     audioVerified: false,
     savedByLogic: false,
     scope:
-      "Compared to the adjacent Version.json. Checks arrangement, note events, mixer, routing, effect order, automation nodes and targeted numeric controls. No live state, audio, curve shape, preset identity or host-save attribution.",
+      "Compared to the active master receipt or adjacent Version.json. Checks arrangement, note events, mixer, routing, effect order, automation nodes and targeted numeric controls. No live state, audio, curve shape, preset identity or host-save attribution.",
   };
 }

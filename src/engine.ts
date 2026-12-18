@@ -11,6 +11,8 @@ import { suggestMix } from "./mix-suggestions.ts";
 import { mix } from "./mix.ts";
 import { ListeningRoom } from "./listening.ts";
 import { Progress } from "./progress.ts";
+import { Masters } from "./master.ts";
+import { SwitchConsent } from "./switch-consent.ts";
 import { sync, arrange } from "./sync.ts";
 import { syncNotes } from "./note-sync.ts";
 import { patchNotes } from "./note-patch.ts";
@@ -29,6 +31,13 @@ export class Engine {
   private readonly edits = new EditReceipts();
   private readonly workspace = new Workspace(native, this.progress);
   private readonly hearing = new Hearing();
+  private readonly consent = new SwitchConsent();
+  private readonly masters = new Masters(
+    this.hearing,
+    this.sessions.details,
+    this.consent,
+    () => this.progress.blockingWrites,
+  );
   private readonly ear = new EarRoom();
   private readonly listening = new ListeningRoom();
   private queue = Promise.resolve();
@@ -38,6 +47,9 @@ export class Engine {
   readonly readOnly: boolean;
   constructor(readOnly = process.env.LOGIC_PILOT_READ_ONLY === "1") {
     this.readOnly = readOnly;
+    this.progress.onUserStop = () => {
+      this.consent.revoke();
+    };
   }
   async call(name: string, a: Args = {}, signal?: AbortSignal): Promise<Outcome> {
     const invalid = validate(name, a);
@@ -45,6 +57,17 @@ export class Engine {
     if (this.readOnly && !safe(name, a))
       return problem("read_only", "Read-only mode is enabled. No action was dispatched.");
     if (name === "logic_progress" && a.action === "status") return this.progress.control(a);
+    if (
+      (name === "logic_project" && a.action === "switchStatus") ||
+      (name === "logic_master" && a.action === "authorization")
+    )
+      return this.consent.status();
+    if (
+      (name === "logic_project" && a.action === "revokeSwitch") ||
+      (name === "logic_master" && a.action === "revoke")
+    )
+      return this.consent.revoke();
+    if (name === "logic_progress" && ["pause", "finish"].includes(String(a.action))) this.consent.revoke();
     if (this.waiting >= 10) return problem("busy", "Too many pending Logic calls.");
     const start = Date.now();
     this.waiting++;
@@ -87,6 +110,7 @@ export class Engine {
   }
   shutdown() {
     this.stopped = true;
+    this.masters.shutdown();
     this.hearing.clear();
     this.progress.shutdown();
     this.short.reset();
@@ -111,6 +135,22 @@ export class Engine {
   }
   private async execute(name: string, a: Args, signal?: AbortSignal, guard = false): Promise<Outcome> {
     const op = name.slice(6);
+    if (op === "master") return this.masters.call(a, signal, this.progress.attachedProject);
+    if (
+      this.progress.attachedProject &&
+      a.separateCopy !== true &&
+      ((op === "score" && ["preview", "commit"].includes(String(a.action))) ||
+        (op === "production" &&
+          ["preview", "build", "previewDelivery", "deliver"].includes(String(a.action))) ||
+        (op === "template" && ["previewInstance", "instantiate"].includes(String(a.action))))
+    ) {
+      return problem(
+        "single_master",
+        "Keep the active task on its named project. Use logic_master preview and stage. Only use separateCopy=true for an explicitly requested independent copy.",
+      );
+    }
+    if (op === "project" && ["authorizeSwitch", "loadVersion"].includes(String(a.action)))
+      return this.masters.switchProject(a, signal, guard);
     if (op === "production") return production(a, this.hearing, signal);
     if (op === "score") return score(a, signal);
     if (op === "edit") return this.edits.run(a, signal, guard);

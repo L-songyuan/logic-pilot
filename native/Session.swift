@@ -149,6 +149,7 @@ final class Session {
     }
     var projectKey: String? { arrange?.projectRef }
     var focus: Element? { responsive ? root.ref("AXFocusedUIElement") : nil }
+    var inputIssue: String? { app.isActive ? ControlMode.inputIssue(focus: focus) : nil }
     var modalWindow: Window? { winList.first { ($0.modal && $0.pluginName == nil) || !$0.sheets.isEmpty } }
     var front: Window? {
         guard responsive else { return nil }
@@ -166,6 +167,7 @@ final class Session {
         d["arrangeWindow"] = arrange?.key
         d["frontWindow"] = front?.key
         d["blockingWindow"] = modalWindow?.key
+        d["inputBusy"] = inputIssue
         if let f = focus { d["focus"] = ["role": f.role, "description": f.desc, "identifier": f.identifier] }
         return d
     }
@@ -215,8 +217,10 @@ final class Session {
         throws -> Window
     {
         try checkAccess()
-        if !ControlMode.interactive && !allowTransport && app.isActive && args.str("action") != "checkpoint" {
-            throw Problem("user_in_logic", "Logic is in the foreground. Review human edits before continuing.")
+        if !ControlMode.interactive && !allowTransport && args.str("action") != "checkpoint", let issue = inputIssue {
+            throw Problem(
+                "user_input", "Finish the current Logic gesture or text edit, then check the target.",
+                ["reason": issue])
         }
         let w = try checkProject(args)
         guard modalWindow == nil else {
@@ -225,13 +229,13 @@ final class Session {
         if main && (!w.main || front?.key != w.key) {
             throw Problem("focus_mismatch", "Focus the intended Tracks window.", ["window": w.key])
         }
-        if let f = focus, ["AXTextArea", "AXComboBox", "AXTextField"].contains(f.role), f.canSet() {
+        if !allowTransport, let f = focus, ["AXTextArea", "AXComboBox", "AXTextField"].contains(f.role), f.canSet() {
             throw Problem("text_editing", "An editable field has focus. Finish the edit first.")
         }
         if !allowTransport {
             let toolbar = try Toolbar(w)
-            if toolbar.toggle("record") == true {
-                throw Problem("recording", "Logic is recording. Stop explicitly before editing.")
+            if toolbar.toggle("record") != false {
+                throw Problem("recording", "Confirm that Logic is not recording before editing.")
             }
             if stopRequired && toolbar.toggle("play") != false {
                 throw Problem("transport_not_stopped", "Stop playback first. A visible Play control is required.")

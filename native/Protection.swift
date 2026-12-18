@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 extension Window {
@@ -87,29 +88,79 @@ struct Archive {
         }
         return path
     }
+    // A saved digest alone is not proof of an intact backup. Ignore missing,
+    // changed or redirected entries independently, including legacy receipts.
+    private static func intact(
+        _ id: UUID, in root: URL, source: URL, project: String, hash: (key: String, count: Int, bytes: Int64)
+    ) -> Obj? {
+        let dir = root.appendingPathComponent(id.uuidString, isDirectory: true)
+        let file = dir.appendingPathComponent("receipt.json")
+        let copy = dir.appendingPathComponent(source.lastPathComponent)
+        do {
+            guard try dir.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else { return nil }
+            let attrs = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard attrs.isRegularFile == true, attrs.isSymbolicLink == false, (attrs.fileSize ?? .max) <= 65536,
+                let r = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? Obj,
+                r.str("checkpoint") == id.uuidString, r.str("source") == source.path, r.str("path") == copy.path,
+                r.str("project") == project, r.str("sha256") == hash.key,
+                r.int("files") == hash.count, r.int("bytes") == hash.bytes,
+                try copy.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false,
+                try digest(copy).key == hash.key
+            else { return nil }
+            return [
+                "checkpoint": id.uuidString, "path": copy.path, "source": source.path, "project": project,
+                "files": hash.count, "bytes": hash.bytes, "sha256": hash.key,
+            ]
+        } catch { return nil }
+    }
     static func make(_ w: Window) throws -> Obj {
-        let url = try source(w)
+        try make(source: source(w), project: w.projectRef, root: folder())
+    }
+    static func make(source url: URL, project: String, root: URL) throws -> Obj {
         let before = try digest(url)
-        let key = UUID().uuidString
-        let dir = try folder().appendingPathComponent(key, isDirectory: true)
-        guard !dir.standardizedFileURL.path.hasPrefix(url.path + "/") else {
-            throw Problem("nested_destination", "Choose a separate destination.")
+        guard try root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false,
+            !root.standardizedFileURL.path.hasPrefix(url.path + "/")
+        else { throw Problem("nested_destination", "Choose a separate, local checkpoint folder.") }
+        for name in try fm.contentsOfDirectory(atPath: root.path) {
+            guard let id = UUID(uuidString: name),
+                var receipt = intact(id, in: root, source: url, project: project, hash: before)
+            else { continue }
+            guard try digest(url).key == before.key else {
+                throw Problem("changing_project", "Source changed during checkpoint verification.")
+            }
+            receipt["reused"] = true
+            return verified(
+                receipt,
+                "Rechecked the same on-disk project and checkpoint. External media and memory edits are excluded.")
         }
+        let key = UUID().uuidString
+        let dir = root.appendingPathComponent(key, isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let dst = dir.appendingPathComponent(url.lastPathComponent, isDirectory: true)
         Dispatch.mark("copy project bundle")
-        try fm.copyItem(at: url, to: dst)
+        // COPYFILE_CLONE opportunistically clones each file; it falls back
+        // to a physical copy when cloning is unavailable (e.g. another volume).
+        let flags = copyfile_flags_t(
+            COPYFILE_CLONE | COPYFILE_RECURSIVE | COPYFILE_ALL | COPYFILE_NOFOLLOW | COPYFILE_EXCL)
+        guard copyfile(url.path, dst.path, nil, flags) == 0 else {
+            throw Problem(
+                "checkpoint_copy", "Unable to copy the project. Inspect the backup directory.",
+                [
+                    "copy": dst.path, "errno": errno,
+                ])
+        }
         let copy = try digest(dst)
         let after = try digest(url)
         guard copy.key == before.key, after.key == before.key else {
             throw Problem("changing_project", "Source changed while copying. Do not switch.", ["copy": dst.path])
         }
-        let record: Obj = [
-            "checkpoint": key, "path": dst.path, "source": url.path, "project": w.projectRef,
+        var record: Obj = [
+            "checkpoint": key, "path": dst.path, "source": url.path, "project": project,
             "files": copy.count, "bytes": copy.bytes, "sha256": copy.key,
         ]
         try JSONSerialization.data(withJSONObject: record, options: .prettyPrinted).write(
             to: dir.appendingPathComponent("receipt.json"), options: .atomic)
+        record["reused"] = false
         return verified(
             record,
             "On-disk .logicx file hashes match before and after copy. Unsaved memory edits and external media are outside this checkpoint."
@@ -118,13 +169,7 @@ struct Archive {
     static func matches(_ key: String, _ w: Window) throws -> Bool {
         guard let uuid = UUID(uuidString: key) else { return false }
         let url = try source(w)
-        let dir = try folder().appendingPathComponent(uuid.uuidString)
-        guard let content = try? Data(contentsOf: dir.appendingPathComponent("receipt.json")),
-            let receipt = try? JSONSerialization.jsonObject(with: content) as? Obj,
-            receipt.str("source") == url.path, receipt.str("project") == w.projectRef,
-            receipt.str("sha256") == (try digest(url)).key
-        else { return false }
-        return receipt.str("sha256") == (try digest(dir.appendingPathComponent(url.lastPathComponent))).key
+        return try intact(uuid, in: folder(), source: url, project: w.projectRef, hash: digest(url)) != nil
     }
 }
 

@@ -149,7 +149,7 @@ extension Session {
                         && [before, before + "，已静音", before + ", muted", before + ", Muted"].contains(r.name)
                 }
                 guard args.flag("confirm"), args["enabled"] is Bool, args["expectedEnabled"] is Bool,
-                    !ControlMode.interactive, !app.isActive, !app.isHidden, soleSurfaceProject(host),
+                    !ControlMode.interactive, inputIssue == nil, !app.isHidden, soleSurfaceProject(host),
                     !host.temporaryProject,
                     try Toolbar(host).toggle("record") == false, host.document == window.document,
                     front?.key == window.key,
@@ -240,8 +240,8 @@ extension Session {
         guard selection.isEmpty || (selection.count == 1 && selection[0].same(table.rows[index])) else {
             throw Problem("multi_selection", "Deselect other Event List rows before editing one note.")
         }
-        if args.flag("silentOnly") && (audition != 0 || !selection.isEmpty || app.isActive || app.isHidden) {
-            throw Problem("note_output", "MIDI Out, selection or foreground changed.")
+        if args.flag("silentOnly") && (audition != 0 || !selection.isEmpty || inputIssue != nil || app.isHidden) {
+            throw Problem("note_output", "MIDI Out, selection or input state changed.")
         }
         if audition != 0 {
             try out.action()
@@ -265,7 +265,7 @@ extension Session {
                     try checkAccess()
                     guard w.element.title == w.title, main.projectRef == args.str("project"),
                         !args.flag("silentOnly")
-                            || (!app.isActive && !app.isHidden && table.output?.number == 0
+                            || (inputIssue == nil && !app.isHidden && table.output?.number == 0
                                 && onlyEditedRow(table))
                     else {
                         throw Problem("editor_changed", "The event context changed.")
@@ -299,7 +299,7 @@ extension Session {
                             ["steps": steps, "target": target])
                     }
                     table = fresh
-                    guard slider.canSet(), !app.isActive, !app.isHidden,
+                    guard slider.canSet(), inputIssue == nil, !app.isHidden,
                         table.output?.number == 0, onlyEditedRow(table)
                     else {
                         throw Problem("timing_selection", "Editor or row selection changed.", ["steps": steps])
@@ -357,7 +357,7 @@ extension Session {
         // transient selection only when this batch began with none and MIDI
         // preview remained off. Any other row or event change stops the batch.
         if args.flag("silentOnly"), actual == value, selection.isEmpty, after.flag("selected") {
-            guard !app.isActive, !app.isHidden, projectKey == args.str("project"), modalWindow == nil,
+            guard inputIssue == nil, !app.isHidden, projectKey == args.str("project"), modalWindow == nil,
                 final.output?.number == 0, onlyEditedRow(final), final.rows[index].canSet("AXSelected"),
                 try final.item(index).str("event") == after.str("event")
             else {

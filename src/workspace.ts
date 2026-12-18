@@ -562,7 +562,7 @@ export class Workspace {
             !s.pending &&
             !live.blocked.length &&
             this.jobs,
-          "Check the workspace, same project and inactive state before restoring the job.",
+          "Check the workspace, same project, stopped transport and edit state before restoring the job.",
         );
         const begun = await this.jobs.control({ action: "begin", title: s.title, total: s.total, project });
         if (begun.status !== "verified") return begun;

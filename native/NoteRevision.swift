@@ -75,7 +75,7 @@ extension Session {
         let bar = try Toolbar(w)
         let t = bar.snapshot()
         try assertWindow(window)
-        guard !ControlMode.interactive, !app.isActive, !app.isHidden, soleSurfaceProject(w), !w.temporaryProject,
+        guard !ControlMode.interactive, inputIssue == nil, !app.isHidden, soleSurfaceProject(w), !w.temporaryProject,
             bar.toggle("record") == false, w.document == window.document,
             t.str("meter") == a.str("meter"), abs((t.number("tempo") ?? -1) - (a.number("bpm") ?? -2)) < 0.002,
             let surface = EventSurface.find(window), surface.path == a.str("regionName"),

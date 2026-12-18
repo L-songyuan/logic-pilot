@@ -27,10 +27,10 @@ extension Session {
         func read() throws -> (Element, [String], [Bool?], Track) {
             refresh()
             let w = try allowProjectWrite(a, stopRequired: true)
-            guard soleSurfaceProject(w), !w.temporaryProject, !app.isActive, !app.isHidden,
+            guard soleSurfaceProject(w), !w.temporaryProject, inputIssue == nil, !app.isHidden,
                 try Toolbar(w).toggle("record") == false
             else {
-                throw Problem("switch_project", "One named, inactive, stopped project is required.")
+                throw Problem("switch_project", "One named, stopped project is required.")
             }
             let map = try Arrangement(w)
             let target = try map.target(a)

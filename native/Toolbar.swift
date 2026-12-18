@@ -217,7 +217,9 @@ extension Session {
             }
             return try bar.setToggle(action, true)
         case "stop":
-            if bar.toggle("play") != false || bar.toggle("record") == true { try bar.control("stop").action() }
+            if bar.toggle("play") != false || bar.toggle("record") == true {
+                try bar.control("stop").action(stoppingTransport: true)
+            }
             let ok = waitFor(1.5) { bar.toggle("play") == false && bar.toggle("record") != true ? true : nil }
             let d = bar.snapshot()
             return ok == true
