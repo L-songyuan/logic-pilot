@@ -1,3 +1,5 @@
+import { runProbe } from "./response-check.ts";
+import { capabilities } from "./capabilities.ts";
 import { queued } from "./diagnostic-events.ts";
 import type { Diagnostics } from "./diagnostics.ts";
 import { sha, stable } from "./local.ts";
@@ -46,6 +48,9 @@ export class Engine {
   private readonly listening = new ListeningRoom();
   private queue = Promise.resolve();
   private waiting = 0;
+  private formalJob?: string;
+  private certificate?: { job: string; args: Args };
+
   private polling = false;
   stopped = false;
   readonly readOnly: boolean;
@@ -96,8 +101,10 @@ export class Engine {
     if (
       (name === "logic_project" && a.action === "revokeSwitch") ||
       (name === "logic_master" && a.action === "revoke")
-    )
+    ) {
+      if (name === "logic_master") this.masters.requirePanel();
       return this.consent.revoke();
+    }
     if (name === "logic_progress" && ["pause", "finish"].includes(String(a.action))) this.consent.revoke();
     if (this.waiting >= 10) return problem("busy", "Too many pending Logic calls.");
     const start = Date.now();
@@ -108,7 +115,52 @@ export class Engine {
         if (signal?.aborted || this.stopped) return problem("cancelled", "Cancelled before dispatch.");
         if (Date.now() - start > (name === "logic_listen" && a.action === "preview" ? 95000 : 12000))
           return problem("queue_expired", "Queue expired before dispatch. Refresh state.");
-        if (name === "logic_progress") return this.progress.control(a);
+        if (name === "logic_production" && a.action === "probe") {
+          if (
+            !this.progress.attachedProject ||
+            this.progress.attachedProject !== a.project ||
+            this.progress.blockingWrites
+          )
+            return problem("probe_scope", "Begin or resume production on this exact named project.");
+          return this.masters.testing(String(a.source), () =>
+            runProbe(a, this.hearing, (op, args, s) => this.dispatch(op, args, s), signal),
+          );
+        }
+        if (name === "logic_progress") {
+          const was = this.progress.diagnosticScope.job;
+          const milestone = a.milestone as Args | undefined;
+          let accepted = false;
+          if (
+            (a.action === "finish" && a.handoff !== true && was !== undefined && this.formalJob === was) ||
+            (["finish", "update"].includes(String(a.action)) &&
+              milestone?.stage === "delivery" &&
+              !["blocked", "recheckNeeded", "revise"].includes(String(milestone.decision)))
+          ) {
+            if (!was || this.certificate?.job !== was || this.progress.blockingWrites)
+              return problem(
+                "production_review",
+                "Use production certify on the current master first, or finish with handoff=true to preserve partial work.",
+              );
+            const fresh = await this.dispatch("production", this.certificate.args, signal);
+            if (fresh.productionAccepted !== true) return fresh;
+            accepted = true;
+          }
+          const result = await this.progress.control(a);
+          if (a.action === "finish" && result.status === "verified") {
+            this.certificate = undefined;
+            this.formalJob = undefined;
+            return {
+              ...result,
+              productionAccepted: accepted,
+              completion: accepted ? "certified_master" : "work_session_ended",
+            };
+          }
+          if (a.action === "begin" && result.status === "verified") {
+            if (!was) this.masters.beginTask();
+            if (a.goal === "production") this.formalJob = this.progress.diagnosticScope.job;
+          }
+          return result;
+        }
         if (name === "logic_session") return this.sessions.run(a, signal);
         if (
           (name === "logic_score" || name === "logic_production") &&
@@ -184,6 +236,7 @@ export class Engine {
   }
   private async execute(name: string, a: Args, signal?: AbortSignal, guard = false): Promise<Outcome> {
     const op = name.slice(6);
+    if (op === "dictionary") return capabilities(a, signal);
     if (op === "master") return this.masters.call(a, signal, this.progress.attachedProject);
     if (
       this.progress.attachedProject &&
@@ -200,7 +253,18 @@ export class Engine {
     }
     if (op === "project" && ["authorizeSwitch", "loadVersion"].includes(String(a.action)))
       return this.masters.switchProject(a, signal, guard);
-    if (op === "production") return production(a, this.hearing, signal);
+    if (op === "production") {
+      if (
+        a.action === "certify" &&
+        (!this.progress.attachedProject || this.progress.attachedProject !== a.project)
+      )
+        return problem("production_target", "Attach progress to the intended master before certification.");
+      const result = await production(a, this.hearing, signal);
+      const job = this.progress.diagnosticScope.job;
+      if (job && a.action === "certify" && result.productionAccepted === true)
+        this.certificate = { job, args: structuredClone(a) };
+      return result;
+    }
     if (op === "score") return score(a, signal);
     if (op === "edit") return this.edits.run(a, signal, guard);
     if (op === "workspace") return this.workspace.call(a, signal);

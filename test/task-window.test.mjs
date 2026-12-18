@@ -552,3 +552,39 @@ test("only our own confirmed play and stop release transport_busy", async () => 
     }
   }
 });
+
+test("allow independent level changes while keeping the target protected", async () => {
+  const { p, world, begin } = host();
+  try {
+    await begin({ display: "manual" });
+    world.tracks[1].pan = 7;
+    world.windows[0].edited = true;
+    const a = { action: "pan", project, track: "t0", value: -4 };
+    const ok = await p.around("tracks", a, async () => {
+      world.tracks[0].pan = -4;
+      return { status: "verified" };
+    });
+    assert.equal(ok.status, "verified");
+    assert.equal(world.tracks[1].pan, 7);
+    world.tracks[0].pan = 15;
+    assert.equal((await p.around("tracks", a, async () => assert.fail())).code, "job_paused");
+  } finally {
+    p.shutdown();
+  }
+});
+
+test("offline planning attaches to one live project without restarting the job", async () => {
+  const { p, world, begin } = host();
+  try {
+    const old = await begin({ project: undefined });
+    await p.control({ action: "update", done: 1 });
+    const attached = await begin({ display: "manual" });
+    assert(attached.attachedFromPlan);
+    assert.equal(attached.id, old.id);
+    assert.equal(attached.done, 1);
+    assert.equal(attached.project, project);
+    assert.equal((await begin({ project: "other" })).code, "job_active");
+  } finally {
+    p.shutdown();
+  }
+});

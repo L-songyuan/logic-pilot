@@ -1,3 +1,6 @@
+import { workflow } from "./workflow.ts";
+import { nativeQuality, sampleProof } from "./native-quality.ts";
+import { loadBook } from "./master-state.ts";
 import { auditRoutes, projectRange } from "./score-safety.ts";
 import { pilotUnits } from "./direct-template.ts";
 import { bus, returns, stereoConflicts } from "./score-plugins.ts";
@@ -378,22 +381,68 @@ async function audit(input: Package, m: Score, a: Args, h: Hearing, signal?: Abo
   const health = await hostCheck(m, live?.status === "verified", signal);
   if (health) checks.push(health);
   const proof = a.receipt ? h.proof(a.receipt, a.project) : undefined;
+  const captured = proof ? sampleProof(proof) : undefined;
+  const sameHost =
+    captured &&
+    captured.pid === live?.pid &&
+    captured.source.normalize("NFC") === input.source.normalize("NFC") &&
+    captured.core === input.projectDataSHA256 &&
+    !captured.solo &&
+    captured.clientAudio;
+  const evidence = h.evidence.forSource(input.source, input.projectDataSHA256, live?.pid, captured?.device);
+  const nativeReport = nativeQuality(m, a, live, evidence);
+
   const anchored =
     live?.status === "verified" &&
-    proof?.document === basename(input.source) &&
+    typeof proof?.document === "string" &&
+    proof.document.normalize("NFC") === basename(input.source).normalize("NFC") &&
     live.projectDataSHA256 === input.projectDataSHA256;
   checks.push(...outputChecks(anchored ? proof : undefined, input.projectDataSHA256, a));
   const pending = checks.filter((x) => x.state !== "ok").map((x) => x.item);
   const saved = live?.status === "verified" && live.edited === false;
+  const blockers = checks
+    .filter(
+      (x) =>
+        x.state === "missing" ||
+        ([
+          "trackIdentities",
+          "regions",
+          "projectEnd",
+          "automation",
+          "routing",
+          "package",
+          "openArrangement",
+          "logicOutput",
+          "clipping",
+          "phase",
+        ].includes(x.item) &&
+          x.state !== "ok") ||
+        (x.item === "loudness" && a.targetLUFS !== undefined && x.state !== "ok"),
+    )
+    .map((x) => x.item);
+  if (!saved && !blockers.includes("openArrangement")) blockers.push("openArrangement");
+  if (!sameHost) blockers.push("currentLogicAudio");
+  if (proof && !(a.sections as Args[] | undefined)?.some((s) => s.receipt === proof.receipt))
+    blockers.push("review_final_excerpt");
+  if (!nativeReport.eligible) blockers.push("nativePerformance");
+  if (a.project) {
+    const book = await loadBook(input.source);
+    if (book.applying || book.pending) blockers.push("pendingMaster");
+  }
   return {
     checks,
+    nativeReport,
+    blockers,
+    readyForDelivery: blockers.length === 0,
     pending,
     packageChecked: true,
     arrangementMatched: live?.arrangementMatched === true,
     savedIndicatorClear: saved,
     excerptVerified: checks.find((x) => x.item === "logicOutput")?.state === "ok",
     readyForReview: !checks.some((x) => x.state === "missing"),
-    wholeMixVerified: false,
+    wholeMixVerified: blockers.length === 0 && nativeReport.listening.complete,
+    verificationScope:
+      "Measured output coverage and technical response. Listening decisions and audio origins are declared by the producer.",
   };
 }
 function recipe(a: Args) {
@@ -404,6 +453,9 @@ export async function production(a: Args, h: Hearing, signal?: AbortSignal): Pro
   let staged = "";
   try {
     const task = String(a.action);
+    if (task === "workflow") return workflow(a);
+    if (task === "probe")
+      return problem("probe_scope", "Use the attached production service for a response check.");
     if (a.receipt) insist(a.project, "A receipt needs its own current project.");
     if (task === "resume") insist(a.source, "Choose the saved candidate and production directory.");
     const source = a.source ?? (await template({ action: "standard" }, signal)).source;
@@ -418,9 +470,40 @@ export async function production(a: Args, h: Hearing, signal?: AbortSignal): Pro
     }
     const brief = requested(a),
       id = { source: input.source, digest: input.digest, projectDataSHA256: input.projectDataSHA256 };
-    if (task === "audit" || task === "previewDelivery" || task === "deliver") {
+    if (task === "audit" || task === "certify" || task === "previewDelivery" || task === "deliver") {
       const report = await audit(input, m, a, h, signal);
       if (task === "audit") return { status: "observed", ...id, ...report };
+      if (
+        !report.readyForDelivery ||
+        a.expectedDigest !== input.digest ||
+        a.diskOnly ||
+        !a.project ||
+        !a.source
+      )
+        return {
+          status: "refused",
+          code: "production_review",
+          ...id,
+          ...report,
+          delivered: false,
+          productionAccepted: false,
+          message:
+            "Review blockers and nativeReport.issues on the current named project. Use the latest digest and real mix receipt.",
+        };
+      const fresh = await packageInfo(input.source, true, signal);
+      insist(fresh.digest === input.digest, "Source changed during certification.");
+      if (task === "certify")
+        return {
+          ...id,
+          ...report,
+          status: "verified",
+          project: a.project,
+          productionAccepted: true,
+          inLogic: true,
+          audioVerified: true,
+          scope:
+            "Verified named master with section listening declarations, actual excerpts and response checks. Musical fidelity remains a listening judgement.",
+        };
       const name = nameOf(a.name),
         directory = await folderPath(a.directory);
       insist(
@@ -470,6 +553,7 @@ export async function production(a: Args, h: Hearing, signal?: AbortSignal): Pro
         status: "verified",
         ...preview,
         delivered: true,
+        productionAccepted: true,
         evidence: "Full local package hashes and report file verified. See pending checks for the scope.",
       };
     }
@@ -562,6 +646,7 @@ export async function production(a: Args, h: Hearing, signal?: AbortSignal): Pro
         mix,
         style,
         stages,
+        workflow: workflow(a).stages,
         channels,
         tempos: summary.tempos,
         meters: summary.meters,

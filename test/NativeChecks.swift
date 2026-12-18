@@ -58,6 +58,18 @@ struct NativeChecks {
         try check(
             "modal, large or focused windows still block",
             !indicator(modal: true) && !indicator(focused: true) && !indicator(width: 250))
+        try check(
+            "only exact named document Save",
+            NamedSave.matches(path: ["文件", "保存"], key: "S", modifiers: 0, enabled: true, branch: false))
+        try check(
+            "no Save As or inactive command",
+            !NamedSave.matches(path: ["File", "Save As…"], key: "S", modifiers: 1, enabled: true, branch: false)
+                && !NamedSave.matches(path: ["File", "Save"], key: "S", modifiers: 0, enabled: false, branch: false))
+        try check(
+            "no other menu, submenu or shortcut",
+            !NamedSave.matches(path: ["Edit", "Save"], key: "S", modifiers: 0, enabled: true, branch: false)
+                && !NamedSave.matches(path: ["File", "Save"], key: "S", modifiers: 0, enabled: true, branch: true)
+                && !NamedSave.matches(path: ["File", "Save"], key: "X", modifiers: 0, enabled: true, branch: false))
         try check("whole-beat units", EditLayout.unit(["bar": 3, "beat": 2], meter: 4) == 9)
         try check("tick is never rounded", EditLayout.unit(["bar": 9, "beat": 1, "tick": 35], meter: 4) == nil)
         try check(

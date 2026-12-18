@@ -1,3 +1,4 @@
+import { prepareCurrent, automaticReload } from "./prepare.ts";
 import { masterLocked } from "./master-lock.ts";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join, sep } from "node:path";
@@ -146,7 +147,7 @@ async function restoreCopy(book: Book, source: Entry, destination: string, signa
 function retire(book: Book, e?: Entry) {
   if (e) book.retired.push(e);
 }
-function finalize(book: Book) {
+function finalize(book: Book, temporary = false) {
   const swap = book.applying!,
     p = book.pending!;
   book.history.unshift({
@@ -157,7 +158,7 @@ function finalize(book: Book) {
     at: new Date().toISOString(),
     reason: "pre-apply",
   });
-  while (book.history.length > keep) retire(book, book.history.pop());
+  while (book.history.length > keep + (temporary ? 2 : 0)) retire(book, book.history.pop());
   delete book.applying;
   delete book.pending;
 }
@@ -167,6 +168,45 @@ export class Masters {
   private details: Details;
   private consent: SwitchConsent;
   private stopped = false;
+  private probeIds: string[] | undefined;
+  async testing(source: string, work: () => Promise<Outcome>) {
+    insist(!this.probeIds, "Complete the current response trial first.");
+    const ids: string[] = [];
+    this.probeIds = ids;
+    try {
+      const result = await work();
+      if (ids.length === 2 && result.restored === true) {
+        try {
+          await locked(source, async (book) => {
+            insist(
+              !book.applying &&
+                !book.pending &&
+                book.history[0]?.id === ids[1] &&
+                book.history[1]?.id === ids[0] &&
+                (await packageInfo(source, false)).digest === book.history[1].digest,
+              "Review the preserved response checkpoints.",
+            );
+            for (const e of book.history.splice(0, 2)) retire(book, e);
+            await saveBook(book);
+            await cleanup(book);
+          });
+        } catch {
+          result.cleanupReview = true;
+        }
+      }
+      return result;
+    } finally {
+      this.probeIds = undefined;
+    }
+  }
+  private panelOnly = false;
+  requirePanel() {
+    this.panelOnly = true;
+  }
+  beginTask() {
+    this.panelOnly = false;
+  }
+
   private blocking: () => boolean;
   constructor(
     hearing: Hearing,
@@ -367,6 +407,54 @@ export class Masters {
         "Plan belongs to another master.",
       );
       if (action === "preview" || action === "restorePreview") return await this.preview(master, a, signal);
+      if (action === "prepare") {
+        insist(
+          a.project === attachedProject && attachedProject && a.confirm === true,
+          "Begin on the current named Logic document.",
+        );
+        return await locked(master, async (book) => {
+          insist(!book.applying, "Resolve the previous exchange before saving.");
+          const result = await prepareCurrent(
+            master,
+            attachedProject,
+            (op, args, s) =>
+              op === "score"
+                ? score(args, s)
+                : native(
+                    op,
+                    args,
+                    s,
+                    true,
+                    args._focusedSave === true ? () => !this.stopped && !this.blocking() : undefined,
+                  ),
+            this.details,
+            () => this.stopped || this.blocking(),
+            signal,
+          );
+          if (result.status !== "verified") return result;
+          try {
+            const current = await packageInfo(master, true, signal);
+            insist(!result.digest || current.digest === result.digest, "Master changed after save.");
+            return {
+              ...result,
+              ...summary(book, current),
+              projectDataSHA256: current.projectDataSHA256,
+              next:
+                book.pending && book.pending.parent !== current.digest
+                  ? "Preserve the saved edits. Reconcile the pending draft before applying."
+                  : "Preview against editDigest.",
+            };
+          } catch (e) {
+            return {
+              ...result,
+              status: "uncertain",
+              code: "prepare_review",
+              message: String(e),
+              retryWithoutInspection: false,
+            };
+          }
+        });
+      }
       if (action === "status") {
         const book = await loadBook(master),
           input = await packageInfo(master, false, signal);
@@ -456,9 +544,18 @@ export class Masters {
           "The user or Logic changed the master. Preserve both versions and resolve the conflict.",
         );
         const scope = a.closedOnly ? undefined : await permissionScope(a, "reload", master, p.digest, signal);
-        if (action === "authorize" && scope) return this.consent.request(scope);
+        if (action === "authorize" && scope) {
+          this.requirePanel();
+          return this.consent.request(scope);
+        }
         insist(action === "apply", "Use stage, discard, authorize, apply or recover.");
-        if (scope && this.consent.status().consent !== "approved")
+        const automatic = automaticReload(
+          attachedProject,
+          scope,
+          this.consent.status().consent,
+          this.panelOnly,
+        );
+        if (scope && !automatic && this.consent.status().consent !== "approved")
           return problem("reload_consent", "Use authorize and wait for the user's decision. Master untouched.");
         signal?.throwIfAborted();
         book.applying = { previous: p.parent, previousCore: input.projectDataSHA256, revision: p.id };
@@ -480,12 +577,16 @@ export class Masters {
           },
           signal,
           true,
-          () => !this.stopped && !this.blocking() && (!scope || this.consent.consume(scope)),
+          () =>
+            !this.stopped &&
+            !this.blocking() &&
+            (!scope || (automatic ? !this.panelOnly : this.consent.consume(scope))),
         );
         if (result.status === "verified" && result.swapped === true && result.projectDataSHA256 === p.core) {
           const now = await packageInfo(master, false);
           insist(now.projectDataSHA256 === p.core, "Master changed after exchange. Check both packages.");
-          finalize(book);
+          finalize(book, !!this.probeIds);
+          this.probeIds?.push(p.id);
           await verifyEntry(book, book.history[0]);
           await saveBook(book);
           await cleanup(book);
@@ -493,6 +594,7 @@ export class Masters {
             ...result,
             ...summary(book, now),
             masterUpdated: true,
+            automaticReload: automatic,
             packageWritten: true,
             originalRetained: true,
             verification: "package",

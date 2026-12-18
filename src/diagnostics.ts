@@ -485,9 +485,14 @@ function report(db: DatabaseSync, a: Args, sourceKey: string | null) {
       GROUP BY tool,operation,issue,reason ORDER BY calls DESC,lastId DESC LIMIT 10`);
     const frequent = all(`SELECT tool,operation, count(*) calls, round(avg(elapsedMs),1) avgMs,
       max(elapsedMs) maxMs, ${same} sameReads ${from} GROUP BY tool,operation ORDER BY calls DESC,maxMs DESC LIMIT 10`);
+    const quality = all(`SELECT id,status,operation, ${field("productionAccepted")} accepted,
+       ${field("quality.issues")} issues,${field("quality.mutedPerformances")} muted,
+       ${field("quality.longAudio")} longAudio,${field("quality.responses")} responses,
+       ${field("probeKind")} probe,${field("responseVerified")} responseVerified
+       ${from} AND tool='logic_production' AND operation IN ('audit','certify','probe','deliver') ORDER BY id DESC LIMIT 8`);
     const slowest = all(`SELECT id,tool,operation,elapsedMs,waitMs ${from}
       AND elapsedMs IS NOT NULL ORDER BY elapsedMs DESC LIMIT 5`);
-    return { hours, ...totals, statuses, problems, frequent, slowest, recent, phases, audio, scope };
+    return { hours, ...totals, statuses, problems, frequent, slowest, recent, phases, audio, quality, scope };
   } finally {
     db.exec("COMMIT");
   }

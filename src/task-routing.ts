@@ -42,6 +42,7 @@ export function logicDisplay(s: Outcome, units: Outcome, project: string): Bindi
 }
 
 const starts: Record<string, Set<string>> = {
+  master: new Set(["prepare", "apply"]),
   tracks: new Set(["pan", "volume", "mute", "solo", "power", "protect", "freeze", "rename", "create", "stack"]),
   batch: new Set(["apply"]),
   mixer: new Set(["level", "bypass", "pan", "volume", "automation"]),
@@ -67,8 +68,7 @@ export function startsProduction(op: string, a: Args) {
 export function trackLabel(row: Args, rows: Args[]) {
   const name = String(row.name ?? "").trim();
   const ambiguous =
-    Array.from(name).length > 48 ||
-    rows.filter((v) => String(v.name ?? "").trim() === name).length > 1;
+    Array.from(name).length > 48 || rows.filter((v) => String(v.name ?? "").trim() === name).length > 1;
   return Array.from(ambiguous && row.index ? String(row.index) + " · " + name : name)
     .slice(0, 48)
     .join("");

@@ -1,4 +1,4 @@
 interface:
   display_name: "Logic Pilot"
-  short_description: "在本机检查与操作 Logic Pro 工程、编曲、混音和导出音频"
+  short_description: "用工程内乐器完成扒谱、编曲、混音、母带与真实回放验收"
   default_prompt: "使用 $logic-pro 只读检查当前工程，列出速度、轨道和片段。"

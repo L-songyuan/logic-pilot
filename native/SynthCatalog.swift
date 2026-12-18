@@ -169,6 +169,9 @@ enum SynthCatalog {
                 ("library", music.appendingPathComponent("Logic Pro Library.bundle/Plug-In Settings/\(name.title)")))
             roots.append(("user", music.appendingPathComponent("Audio Music Apps/Plug-In Settings/\(name.title)")))
         }
+        return presetFiles(roots, identity: name.rawValue, suffixes: [name.suffix])
+    }
+    static func presetFiles(_ roots: [(String, URL)], identity: String, suffixes: Set<String>) -> [Obj] {
         var items = [Obj]()
         var seen = Set<String>()
         for (source, base) in roots {
@@ -185,7 +188,7 @@ enum SynthCatalog {
                     walker.skipDescendants()
                     continue
                 }
-                guard f.pathExtension.lowercased() == name.suffix,
+                guard suffixes.contains(f.pathExtension.lowercased()),
                     let attrs = try? f.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
                     attrs.isRegularFile == true, attrs.isSymbolicLink != true, (attrs.fileSize ?? 0) > 0,
                     seen.insert(f.standardizedFileURL.path).inserted
@@ -193,7 +196,7 @@ enum SynthCatalog {
                 let group = f.pathComponents.suffix(walker.level).dropLast().joined(separator: " / ")
                 let title = f.deletingPathExtension().lastPathComponent
                 items.append([
-                    "preset": "preset_" + hashKey(name.rawValue, f.path), "name": title,
+                    "preset": "preset_" + hashKey(identity, f.path), "name": title,
                     "category": group, "source": source, "path": f.path, "system": title.hasPrefix("#"),
                 ])
             }

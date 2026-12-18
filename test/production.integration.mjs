@@ -140,13 +140,14 @@ try {
     expectedDigest: audit.digest,
     diskOnly: true,
   };
-  const d = await run("production", { ...delivery, action: "previewDelivery", reply: "brief" });
-  assert(d.target && d.readyForReview && d.pending.includes("logicOutput"));
-  assert.match(d.plan, /^q_/);
-  const copy = await run("production", { action: "deliver", confirm: true, plan: d.plan });
-  assert(copy.delivered && copy.target === d.target);
-  assert.equal(copy.digest, (await run("score", { source: copy.target, action: "inspect" })).digest);
-  assert(JSON.parse(readFileSync(join(delivery.directory, "Delivery.json"))).pending.includes("logicOutput"));
+  const d = await c.call("production", { ...delivery, action: "previewDelivery", reply: "brief" });
+  assert.equal(d.code, "production_review");
+  assert.equal(d.readyForDelivery, false);
+  assert(d.blockers.includes("currentLogicAudio") && d.blockers.includes("nativePerformance"));
+  assert(d.nativeReport.issues.some((i) => i.code === "test_midi_response"));
+  const refused = await c.call("production", { ...delivery, action: "deliver", plan: "fake", confirm: true });
+  assert.equal(refused.delivered, false);
+  assert(!existsSync(delivery.directory));
   // Simulate an independent metadata edit and a changed recovery record.
   writeFileSync(join(source, "external-change"), "changed");
   assert.equal((await run("production", { action: "resume", directory, source })).packageChanged, true);
@@ -159,7 +160,7 @@ try {
     (await run("template", { action: "standard" })).manifest.package.digest,
   );
   console.log(
-    "MCP production plan, reference, native package, restart, audit, MIDI, delivery, stale input and recovery checks passed.",
+    "MCP production plan, reference, native package, restart, audit, MIDI, refusal of offline-only delivery, stale input and recovery checks passed.",
     JSON.stringify(audit.pending),
   );
 } finally {

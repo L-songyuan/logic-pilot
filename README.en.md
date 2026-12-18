@@ -45,7 +45,7 @@ Check the project name and tracks against Logic. **Read-only checks leave the co
 
 ## Working in one project
 
-Starting with 3.2, prefer live edits in the current project. Batch structural changes into one private draft, approve a same-path reload and keep two recovery points. Viewing Logic alone does not pause the job. Changing to a different project requires separate approval. See [the master project guide](docs/原生工程制作.md#同一个主工程) in Chinese.
+In 3.4 an attached production job can save existing manual edits in the named document, stage changes in a private draft and reload the same path with two recovery points. Use the [production workflow](skills/logic-pro/references/production.md) for real Logic A/B/A response checks and evidence-based delivery. Viewing Logic alone does not pause the job. Changing to a different project requires separate approval. See [the master project guide](docs/原生工程制作.md#同一个主工程) in Chinese.
 
 ## From inspection to playback
 

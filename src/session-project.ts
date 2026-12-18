@@ -11,8 +11,9 @@ function allow(a: Args, keys: string[]) {
     "Unexpected document options.",
   );
 }
-async function installed(invoke: Driver, signal?: AbortSignal) {
+async function installed(invoke: Driver, signal?: AbortSignal, canUseFocused = false) {
   const m = await invoke("surface", { action: "status" }, signal);
+  if (canUseFocused && m.status === "observed" && (!m.active || !m.paired || !m.linkFresh)) return undefined;
   insist(
     m.status === "observed" && m.active && m.paired && m.linkFresh && typeof m.session === "string",
     "Refresh the existing MCU connection with logic_surface. No save was sent.",
@@ -26,6 +27,7 @@ export async function projectPlan(
   invoke: Driver,
   details: Details,
   signal?: AbortSignal,
+  allowFocused = false,
 ): Promise<Prepared> {
   const { target, view } = ctx;
   const project = target.project,
@@ -46,12 +48,20 @@ export async function projectPlan(
   if (action === "save") {
     allow(a, ["action"]);
     insist(view.data.edited === true, "No observed unsaved edits in this project.");
-    const session = await installed(invoke, signal);
+    const session = await installed(
+      invoke,
+      signal,
+      allowFocused && view.data.active === true && Number.isInteger(view.data.pid),
+    );
     return {
       tool: "project",
       action,
       preview: { ...preview, target: view.identity, sourceDigest: current.digest },
-      args: { action, project, session },
+      args: {
+        action,
+        project,
+        ...(session ? { session } : { _focusedSave: true, expectedPID: view.data.pid }),
+      },
     };
   }
   allow(a, ["action", "allowSwitch", "path", "expectedDigest", "ref"]);
@@ -118,7 +128,12 @@ export async function projectCommit(
     const now = await inspect();
     assertAvailable(now);
     insist(now.revision === old.revision, "Live state changed since checkpoint.");
-    if (step.action === "save")
+    if (step.args._focusedSave)
+      insist(
+        now.data.active === true && now.data.pid === step.args.expectedPID,
+        "Keep the selected document in front for its direct save.",
+      );
+    else if (step.action === "save")
       insist((await installed(invoke, signal)) === step.args.session, "MCU session changed.");
     signal?.throwIfAborted();
     sent = true;
@@ -127,7 +142,11 @@ export async function projectCommit(
       return {
         ...res,
         checkpoint: ticket,
-        saveSent: res.saveSent ?? (step.action === "save" ? undefined : false),
+        saveSent:
+          res.saveSent ??
+          (step.action === "save" && !(Array.isArray(res.dispatched) && !res.dispatched.length)
+            ? undefined
+            : false),
         switchSent: res.switchSent ?? (step.action === "loadVersion" ? undefined : false),
       };
     if (step.action === "save") {
@@ -144,6 +163,7 @@ export async function projectCommit(
         checkpoint: ticket,
         path: old.identity,
         saveSent: true,
+        saveMethod: step.args._focusedSave ? "foreground_document" : "surface",
         savedByLogic: verified,
         digest: disk.digest,
         projectDataSHA256: disk.projectDataSHA256,

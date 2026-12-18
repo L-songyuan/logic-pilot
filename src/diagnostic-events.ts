@@ -232,7 +232,7 @@ export function requestFacts(name: string, a: Args) {
 }
 
 const bools =
-  "unchanged inLogic savedByLogic packageWritten audioVerified arrangementMatched sourceVerified clientListeningConfirmed stopConfirmed playheadRestored soloRestored audioDiscarded saveSent switchSent swapped closeSent opened conflict recoveryRequired reviewRequired retryWithoutInspection edited delivered taskPlaybackStopped matched".split(
+  "unchanged inLogic savedByLogic packageWritten audioVerified arrangementMatched sourceVerified clientListeningConfirmed stopConfirmed playheadRestored soloRestored audioDiscarded saveSent switchSent swapped closeSent opened conflict recoveryRequired reviewRequired retryWithoutInspection edited delivered productionAccepted readyForDelivery restored automaticReload taskPlaybackStopped matched".split(
     " ",
   );
 const counts =
@@ -314,6 +314,33 @@ export function outcomeFacts(name: string, a: Args, out: Outcome, t: Trace, scop
       "unavailable",
     ]);
   if (t.steps?.length) facts.steps = t.steps;
+  if (name === "logic_production") {
+    const quality = object(out.nativeReport);
+    const metrics = object(quality.signals);
+    const q: Args = {};
+    for (const key of [
+      "performances",
+      "mutedPerformances",
+      "audioTracks",
+      "longAudio",
+      "effects",
+      "movingLanes",
+      "responses",
+      "sections",
+    ])
+      if (count(metrics[key]) !== undefined) q[key] = metrics[key];
+    if (quality.signals) {
+      q.issues = list(quality.issues).length;
+      q.warnings = list(quality.warnings).length;
+      q.blockers = list(out.blockers).length;
+      q.coverageComplete = object(quality.listening).complete === true;
+      facts.quality = q;
+    }
+    if (a.action === "probe") {
+      facts.probeKind = pick(out.probeKind, ["midi", "effect", "automation"]);
+      facts.responseVerified = out.status === "verified" && out.restored === true;
+    }
+  }
   if (t.nativeCalls)
     facts.native = {
       calls: t.nativeCalls,
@@ -325,6 +352,8 @@ export function outcomeFacts(name: string, a: Args, out: Outcome, t: Trace, scop
     };
   if (t.activations) facts.activations = t.activations;
   if (name === "logic_progress" && ok && a.milestone !== undefined) facts.reported = true;
+  if (name === "logic_master" && a.action === "prepare")
+    facts.saveMethod = pick(out.saveMethod, ["foreground_document", "surface"]);
   if (name === "logic_master" && typeof out.pending === "boolean") facts.draftPending = out.pending;
   if (name === "logic_master" && a.action === "apply") facts.closedOnly = a.closedOnly === true;
   if (name === "logic_score" && a.action === "verifyVersion") facts.changed = count(out.changed);
@@ -346,6 +375,7 @@ export function outcomeFacts(name: string, a: Args, out: Outcome, t: Trace, scop
   else if (facts.endOverflow) issue = "project_end";
   else if (facts.mismatches) issue = "batch_difference";
   else if (facts.routeIssues) issue = "routing";
+  else if (facts.readyForDelivery === false) issue = "production_review";
   else if (facts.changed) issue = "saved_difference";
   else if (facts.checkEnd) issue = "check_end";
   else if (facts.stopConfirmed === false || facts.playheadRestored === false) issue = "check_transport";

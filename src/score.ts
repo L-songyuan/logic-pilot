@@ -172,6 +172,10 @@ async function verifyLive(input: Awaited<ReturnType<typeof packageInfo>>, a: Arg
     row: t.row,
     name: t.name,
     matched: t.name === tracks[i]?.name && t.row === tracks[i]?.index,
+    mute: tracks[i]?.mute,
+    solo: tracks[i]?.solo,
+    power: tracks[i]?.power,
+    freeze: tracks[i]?.freeze,
   }));
   const maps = readMaps(m);
   const missingDivision = !a.division && regions.some((r) => !!(r.start as Args)?.division);
@@ -293,6 +297,7 @@ async function verifyLive(input: Awaited<ReturnType<typeof packageInfo>>, a: Arg
     status: arrangementMatched && eventCheck?.matched !== false ? "verified" : "unverified",
     inLogic: true,
     source: "logic_visible_arrangement",
+    pid: s.pid,
     project: a.project,
     projectDataSHA256: input.projectDataSHA256,
     edited: w.edited,

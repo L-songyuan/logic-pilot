@@ -1,3 +1,4 @@
+import { ProductionEvidence } from "./native-quality.ts";
 import { AnalysisFile } from "./analysis-file.ts";
 import { randomUUID } from "node:crypto";
 import type { Args } from "./catalog.ts";
@@ -126,6 +127,7 @@ export function checkOutput(s: Outcome, r: Outcome, a: Args) {
 }
 
 export class Hearing {
+  readonly evidence = new ProductionEvidence();
   private sets: AuditionSets;
   private pending = new Map<string, SourcePlan>();
   private takes = new Map<
@@ -168,6 +170,8 @@ export class Hearing {
         sampleRate,
         method,
         scene,
+        playheadRestored: r.playheadRestored,
+        editedAfter: r.editedAfter,
         document: r.document,
         context: r.context,
         outputDevice: r.outputDevice,
@@ -181,6 +185,11 @@ export class Hearing {
         reviewRequired: r.reviewRequired,
       },
     });
+  }
+  signalForProbe(receipt: unknown, project: unknown) {
+    const take = this.take(receipt, project);
+    insist(take.meta.localOnly === true, "Use the probe’s private capture.");
+    return { bytes: take.bytes, meta: take.meta };
   }
   private take(key: unknown, project: unknown) {
     const item = this.takes.get(String(key));
@@ -196,6 +205,7 @@ export class Hearing {
   clear() {
     this.pending.clear();
     this.sets.clear();
+    this.evidence.clear();
     for (const key of this.takes.keys()) this.remove(key);
   }
   private part(a: Args): Outcome {
@@ -385,12 +395,23 @@ export class Hearing {
         return problem("hear_receipt", String(e));
       }
     }
-    if (a.action === "readTake") return this.part(a);
+    if (a.action === "readTake") {
+      const result = this.part(a);
+      if (result.status === "verified")
+        this.evidence.extend(
+          a.receipt,
+          Number(result.firstFrame),
+          Number(result.frames),
+          Number(result.sampleRate),
+        );
+      return result;
+    }
     if (a.action === "planSet" || a.action === "auditionSet") return this.sets.call(a, signal);
     if (a.action === "forget") {
       const key = String(a.receipt);
       if (!a.confirm || this.takes.get(key)?.meta.project !== project)
         return problem("hear_receipt", "Choose an existing receipt for this project and confirm.");
+      this.evidence.remove(key);
       return {
         status: "verified",
         removed: this.remove(key),
@@ -451,7 +472,11 @@ export class Hearing {
     if (r.status !== "verified" || a.action === "prepare") return metadata;
     try {
       const receipt = checkOutput(known.status, r, a);
-      if (a.retain === true) this.keep(receipt, String(_audio), r, a.localOnly === true);
+      if (a.retain === true) {
+        this.keep(receipt, String(_audio), r, a.localOnly === true);
+        if (!a.localOnly)
+          this.evidence.capture(this.proof(receipt, a.project), Number(durationMs) > 12000 ? 0 : undefined);
+      }
       if (a.localOnly === true)
         return {
           ...metadata,
@@ -468,6 +493,7 @@ export class Hearing {
       if (Number(durationMs) > 12000) {
         const part = this.part({ project, receipt, confirm: true, includeAudio: true });
         insist(part.status === "verified", "Missing first part of a long take.");
+        this.evidence.extend(receipt, 0, Number(part.frames), Number(part.sampleRate));
         return {
           ...part,
           plan: a.plan,

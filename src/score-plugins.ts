@@ -38,7 +38,7 @@ export const allowedStock = [
   "Multipr",
   "AdLimit",
 ];
-const stockNames: Record<string, string> = {
+export const stockNames: Record<string, string> = {
   "St-Delay": "Stereo Delay",
   DirMix: "Direction Mixer",
   AdLimit: "Adaptive Limiter",
@@ -155,7 +155,7 @@ export function fields(r: RecordData) {
   return { offset: offset + 28, values };
 }
 type Limits = [number, number, string];
-function bounds(plugin: string, index: number): Limits | undefined {
+export function bounds(plugin: string, index: number): Limits | undefined {
   // Only publish bounded numeric fields with a known raw representation.
   // Selectors with sparse or mode-dependent enum values stay read-only.
   if (plugin === "Retro Synth") {

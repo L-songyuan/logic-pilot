@@ -6,7 +6,7 @@ import Foundation
 /// It has no app UI, login item, network listener or periodic MIDI transmission.
 enum SurfaceService {
     static let endpoint = "surface"
-    static let build = "3.3.0"
+    static let build = "3.4.0"
     static func request(_ a: Obj, write: Bool = false) throws -> Obj {
         var args = a
         if write, ProcessInfo.processInfo.environment["LOGIC_PILOT_COOPERATE"] == "1" {

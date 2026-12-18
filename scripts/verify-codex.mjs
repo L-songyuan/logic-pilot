@@ -106,11 +106,16 @@ try {
   }
   for (const [tool, action] of [
     ["logic_score", "readBatch"],
+    ["logic_master", "prepare"],
+    ["logic_production", "probe"],
+    ["logic_production", "certify"],
+    ["logic_dictionary", "operations"],
     ["logic_hear", "localFile"],
   ]) {
     const schema = server.tools[tool].inputSchema;
     assert(schema.properties.action.enum.includes(action), "Missing " + tool + " " + action);
   }
+  assert(server.tools.logic_progress.inputSchema.properties.goal);
   assert(server.tools.logic_master.inputSchema.properties.extendEndTick);
   assert(server.tools.logic_snapshot.inputSchema.properties.ifRevision);
   for (const uri of [
@@ -156,6 +161,14 @@ try {
       assert.ok(data.backgroundActions.transport.includes("seekTick"));
       assert.ok(data.readActions.production.includes("audit"));
       assert.ok(data.readActions.dictionary.includes("effects"));
+      assert.ok(
+        data.readActions.dictionary.includes("operations") && data.readActions.dictionary.includes("presets"),
+      );
+      assert.ok(
+        data.backgroundActions.production.includes("probe") &&
+          data.backgroundActions.production.includes("certify"),
+      );
+      assert.ok(data.backgroundActions.master.includes("prepare"));
       assert.ok(data.readActions.template.includes("inspect"));
       assert.ok(data.readActions.template.includes("previewDirect"));
       assert.ok(data.backgroundActions.template.includes("createDirect"));

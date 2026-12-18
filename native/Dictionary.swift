@@ -44,10 +44,41 @@ enum UnitDictionary {
         "Phat FX", "Direction Mixer", "Adaptive Limiter", "Loudness Meter", "Gain", "Limiter", "Alchemy",
         "Retro Synth",
     ]
+    // Local resources include instruments, MIDI processors and individual
+    // pedal models as well as effects. A resource is not an insert guarantee.
+    static func catalogNames(_ app: URL) -> [String] {
+        var found = Set(effects)
+        let root = app.appendingPathComponent("Contents")
+        for (dir, settings) in [
+            ("Resources/Plug-In Settings", true), ("Resources/Plug-In Settings Internal", true),
+            ("Resources/Library.bundle/Plug-In Settings", true), ("Frameworks/MADSP.framework/Resources", false),
+        ] {
+            let folder = root.appendingPathComponent(dir)
+            let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
+            for url
+                in (try? FileManager.default.contentsOfDirectory(
+                    at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])) ?? []
+            {
+                guard let info = try? url.resourceValues(forKeys: keys), info.isSymbolicLink != true,
+                    settings ? info.isDirectory == true : (info.isRegularFile == true && url.pathExtension == "plist")
+                else { continue }
+                let label = settings ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
+                if !["Info", "version", "RemixMapping", "Wrinkle"].contains(label) && !label.contains("/")
+                    && label.utf8.count <= 180
+                {
+                    found.insert(label)
+                }
+            }
+        }
+        return effects + found.subtracting(effects).sorted()
+    }
     static func logic(_ name: String, app: URL) throws -> SynthParameterIndex {
-        guard effects.contains(name) else {
+        guard catalogNames(app).contains(name) else {
             throw Problem("dictionary_name", "Select a listed Logic effect or instrument.")
         }
+        return index(name, app: app)
+    }
+    private static func index(_ name: String, app: URL) -> SynthParameterIndex {
         func plist(_ path: String) -> Any? {
             let url = app.appendingPathComponent("Contents/" + path)
             guard let n = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
@@ -56,23 +87,47 @@ enum UnitDictionary {
             else { return nil }
             return try? PropertyListSerialization.propertyList(from: data, format: nil)
         }
-        let order = plist("Resources/Plug-In Settings/\(name)/CSParameterOrder.plist") as? Obj ?? [:]
+        let order =
+            (plist("Resources/Plug-In Settings/\(name)/CSParameterOrder.plist")
+            ?? plist("Resources/Library.bundle/Plug-In Settings/\(name)/CSParameterOrder.plist")) as? Obj ?? [:]
         let layout = plist("Frameworks/MADSP.framework/Resources/\(name).plist") ?? []
         return SynthParameterIndex(identity: name, order: order, layout: layout)
     }
     static func handle(_ a: Obj) throws -> Obj {
         let action = try a.require("action")
         if action == "units" { return audioUnits(a) }
+        if action == "presets" {
+            let name = try a.require("plugin")
+            guard let app = Session.appURL, catalogNames(app).contains(name) else {
+                throw Problem("dictionary_name", "Choose a module returned by effects.")
+            }
+            let music = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Music")
+            let roots = [
+                ("factory", app.appendingPathComponent("Contents/Resources/Library.bundle/Plug-In Settings")),
+                ("logic", app.appendingPathComponent("Contents/Resources/Plug-In Settings")),
+                ("library", music.appendingPathComponent("Logic Pro Library.bundle/Plug-In Settings")),
+                ("user", music.appendingPathComponent("Audio Music Apps/Plug-In Settings")),
+            ].map { ($0.0, $0.1.appendingPathComponent(name)) }
+            let rows = SynthCatalog.presetFiles(roots, identity: name, suffixes: ["pst", "aupreset", "acp", "exs"])
+            return SynthCatalog.select(
+                rows, a, collection: "presets",
+                base: [
+                    "plugin": name,
+                    "scope":
+                        "Local preset candidates. Match the selected instrument, format and slot before applying.",
+                ])
+        }
         if action == "effects" || action == "logic" {
             guard let app = Session.appURL else {
                 throw Problem("dictionary_logic", "Logic installation unavailable.")
             }
             if action == "effects" {
-                let rows = try effects.map { name -> Obj in
-                    let d = try logic(name, app: app)
+                let rows = catalogNames(app).map { name -> Obj in
+                    let d = index(name, app: app)
                     return [
                         "name": name, "catalog": d.catalog, "surface": d.surface.count, "editor": d.editor.count,
-                        "smart": d.smart.count, "available": !d.surface.isEmpty || !d.editor.isEmpty,
+                        "smart": d.smart.count,
+                        "available": !d.surface.isEmpty || !d.editor.isEmpty || !d.smart.isEmpty,
                     ]
                 }
                 return SynthCatalog.select(rows, a, collection: "effects", base: ["source": "local_logic_catalog"])

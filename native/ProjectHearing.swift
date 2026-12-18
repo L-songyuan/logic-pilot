@@ -70,7 +70,8 @@ enum ProjectHearing {
             let ruler = try? MusicalClock(w)
             rulerTick = ruler?.tick
             let info: Obj = [
-                "layout": key, "tracks": headers.count, "regions": regions.count, "solo": solos,
+                "documentPath": path.resolvingSymlinksInPath().path, "layout": key, "tracks": headers.count,
+                "regions": regions.count, "solo": solos,
                 "soloTrack": target, "diskSHA256": try SurfaceProjectFile.digest(path),
                 "positionPrecision": ruler != nil ? "tick" : (clock["position.tick"] == nil ? "beat" : "tick"),
                 "dirty": w.element.ref("AXCloseButton")?.bool("AXEdited") ?? true,

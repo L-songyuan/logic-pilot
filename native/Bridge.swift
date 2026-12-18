@@ -90,6 +90,12 @@ struct LogicBridge {
         }
         if operation == "project", a.str("action") == "save", !ControlMode.interactive {
             defer { lock.release() }
+            if a.flag("_focusedSave") {
+                guard input.flag("permissionPipe") else {
+                    throw Problem("save_scope", "Prepare the attached named master.")
+                }
+                return try NamedSave.run(Session(), a) { try requirePanel(input) }
+            }
             guard a.flag("confirm"), !a.str("project").isEmpty, !a.str("session").isEmpty,
                 !a.str("checkpoint").isEmpty, a.str("path").isEmpty
             else {

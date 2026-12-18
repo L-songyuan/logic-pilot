@@ -169,6 +169,9 @@ const ops: Record<string, string> = {
   verifyVersion: "检查保存差异",
   audit: "交付核对",
   deliver: "交付",
+  certify: "核验主工程",
+  workflow: "制作路线",
+  operations: "操作目录",
   powerOn: "开启",
   order: "调整顺序",
   rename: "重命名",
@@ -273,8 +276,60 @@ function faderConflict(before: Outcome | undefined, after: Outcome | undefined, 
   };
   return remainder(before.tracks) !== remainder(after.tracks);
 }
+// Compare every protected field on the exact targets. A different
+// channel's level may change while the operator monitors this task.
+function independentUpdate(
+  before: Outcome | undefined,
+  after: Outcome | undefined,
+  project: string,
+  baseline: Stamp | undefined,
+  op: string,
+  a: Args,
+) {
+  if (
+    !before ||
+    !after ||
+    !baseline ||
+    stamp(before, project).hash !== baseline.hash ||
+    !Array.isArray(before.tracks) ||
+    !Array.isArray(after.tracks)
+  )
+    return false;
+  const prior = before.tracks;
+  const refs =
+    op === "tracks" && ["pan", "volume"].includes(String(a.action))
+      ? [a.track]
+      : op === "batch" &&
+          Array.isArray(a.changes) &&
+          a.changes.every((v) => ["pan", "volume"].includes(v.field))
+        ? a.changes.map((v) => v.track)
+        : [];
+  const prepare = op === "master" && a.action === "prepare";
+  if (
+    !prepare &&
+    (!refs.length ||
+      refs.some((id) => typeof id !== "string" || prior.filter((t) => t.track === id).length !== 1))
+  )
+    return false;
+  let changed = false;
+  const rows = after.tracks.map((t, i) => {
+    const old = prior[i];
+    if (!old || old.track !== t.track || refs.includes(t.track)) return t;
+    const row = { ...t };
+    for (const field of ["pan", "panDisplay", "volume", "volumeDb"]) {
+      if (row[field] !== old[field]) changed = true;
+      row[field] = old[field];
+    }
+    return row;
+  });
+  if (!changed && !prepare) return false;
+  const windows = (after.windows as Args[]).map((w) =>
+    w.window === after.arrangeWindow ? { ...w, edited: baseline.edited } : w,
+  );
+  return stamp({ ...after, windows, tracks: rows }, project).hash === baseline.hash;
+}
 export function liveCommand(op: string, action: string) {
-  if (op === "master") return action === "apply";
+  if (op === "master") return action === "apply" || action === "prepare";
   if (op === "project" && ["switchStatus", "authorizeSwitch", "revokeSwitch"].includes(action)) return false;
   if (
     (["surface", "transport"].includes(op) && action === "stop") ||
@@ -684,6 +739,36 @@ export class Progress {
     }
     if (action === "begin") {
       if (this.id && !this.finished) {
+        // Keep the same job and milestones when an offline transcription
+        // reaches its named Logic document. A bound job cannot change paths.
+        if (!this.project && typeof a.project === "string" && a.project && !this.paused && !this.bridge) {
+          const snapshot = await this.read("snapshot", {
+            project: a.project,
+            regions: true,
+            mixer: false,
+            limit: 5000,
+          });
+          const current = stamp(snapshot, a.project);
+          if (
+            current.reason === "project_unavailable" ||
+            current.reason === "incomplete_snapshot" ||
+            snapshot.temporaryProject
+          )
+            return problem("progress_target", "Select the intended named project with visible lanes.");
+          this.project = a.project;
+          this.snapshot = snapshot;
+          this.baseline = current;
+          this.reviewEpoch++;
+          this.reviewExpires = 0;
+          this.paused = current.reason ?? "";
+          this.automatic = a.display !== "manual" && process.env.LOGIC_PILOT_AUTO_PANEL !== "0";
+          this.title = String(a.title).trim();
+          this.total = Math.max(this.done, Number(a.total));
+          this.resetVisibleTracks();
+          this.describe(a);
+          await this.present();
+          return { ...this.status(), status: "verified", attachedFromPlan: true };
+        }
         if (this.implicit && a.project === this.project && !this.paused) {
           this.implicit = false;
           this.title = String(a.title).trim();
@@ -917,7 +1002,16 @@ export class Progress {
         );
       if (a.project !== undefined && a.project !== this.project)
         return problem("wrong_job", "Another project is active in this job.");
+      const before = this.snapshot;
       const state = await this.probe();
+      if (
+        state.ready &&
+        !state.inputBusy &&
+        state.hash !== this.baseline?.hash &&
+        independentUpdate(before, this.snapshot, this.project, this.baseline, op, a)
+      ) {
+        this.baseline = { ...state, selection: this.baseline!.selection };
+      }
       if (!state.ready || state.hash !== this.baseline?.hash) {
         this.paused = state.reason ?? "user_edit";
         await this.notify();
@@ -941,7 +1035,9 @@ export class Progress {
     const detail = op === "edit" && typeof a.operation === "string" ? ops[a.operation] : undefined;
     const masterLabel =
       op === "master"
-        ? ({ stage: "暂存修改", apply: "更新主工程" } as Record<string, string>)[action]
+        ? ({ stage: "暂存修改", apply: "更新主工程", prepare: "保存当前编辑" } as Record<string, string>)[
+            action
+          ]
         : undefined;
     const title =
       labels[op] +
