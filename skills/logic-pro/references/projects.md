@@ -7,7 +7,7 @@
 3. `logic_master status` 给出主工程 digest、实际编辑源 editSource 与 editDigest。先 inspect 编辑源，preview 的 source 始终给主路径，expectedDigest 用 editDigest。合并多轨 edits、速度图、MIDI 和混音映射。stage 带返回的 plan、confirm=true。继续在同一草稿整合，复查 range、sequences、变化和路由。
 4. 统一应用时用 `logic_master apply` 加 source、最新 project、revision、expectedDigest=主工程 digest、confirm=true。已绑定任务的同路径重载由服务核实目标并执行，刷新 project 和轨道引用。对已关闭的工程可用 closedOnly=true 保持关闭。切换其他工程按[跨工程切换](#跨工程切换)执行。
 5. 用户更改了草稿的父版本时，优先保存用户编辑并保留双方版本，按最新源重建差异。中断时查 status，recoveryRequired 用 recover 加 source、当前 digest 和 confirm 对账。舍弃草稿用 discard 加 revision 和主工程摘要。恢复最近两次换入前的状态用 restorePreview、stage、apply。草稿、恢复点与实际载入各有回读。
-6. 正式交付按[十二阶段与验收](production.md)使用实际取音和可逆实验。只交接当前进度时用 finish 加 handoff=true。工具的 confirm 表示操作者已经核对意图。优先主动完成当前制作范围里的步骤。
+6. 正式交付按[十二阶段与验收](production.md)使用实际取音和可逆实验。正式制作先通过 certify 再 finish。阶段性交接用 `{"action":"finish","handoff":true,"note":"已核对主歌，副歌低音待听"}`，省略 milestone。handoff=true 与 milestone.stage=delivery 互斥。工具的 confirm 表示操作者已经核对意图。优先主动完成当前制作范围里的步骤。
 
 ## 跨工程切换
 
@@ -27,7 +27,7 @@
 
 1. 用 `logic_diagnostics status` 检查版本、是否启用和本连接漏记数。历史审查从 `{"action":"summary","hours":24}` 开始。指定作品时可加已知的 source 绝对工程路径，或用摘要中已有的 projectKey。未指定时先看 problems、frequent、slowest、recent 和 phases，按 run、task、sessionKey、tool 缩小范围。run 是服务连接或 CLI 进程，不能当成聊天编号。
 2. 用 `{"action":"events","issuesOnly":true,"limit":10}` 看异常。对上次失败的 diagnosticId 或汇总中的 lastId 用 eventId 精确定位。查前后操作时去掉 issuesOnly，用相同 run 或 task 查时间线，按 nextBefore 继续。核对最先失败的原生步骤、已写入和待复核的数量、saveSent、播放恢复、音频来源与人工接手标记。按观察事实、可能原因和未确认项分别给结论。正常保护性拒绝单列。
-3. 新版进度里程碑示例为 `{"action":"update","done":3,"milestone":{"stage":"transcription","method":"localScript","expectedEvents":52,"actualEvents":50,"decision":"recheckNeeded"}}`。数字只能来自实际核对。换音源用 soundDesign 与 sourceChanged，完成同段实听复核后用 audition 与 recheckPassed。未经监听不能标记实听通过。任务受阻或交接时用 blocked 或 handoff。
+3. 新版进度里程碑示例为 `{"action":"update","done":3,"milestone":{"stage":"transcription","method":"localScript","expectedEvents":52,"actualEvents":50,"decision":"recheckNeeded"}}`。数字只能来自实际核对。换音源用 soundDesign 与 sourceChanged，完成同段实听复核后用 audition 与 recheckPassed。未经监听不能标记实听通过。任务受阻时在当前阶段用 decision=blocked。decision=handoff 只记录决定，结束本次工作会话用顶层 handoff=true。
 4. pending 表示缺最终回执，结合走带、保存标记、恢复点与实际回读判断下一步。试听按真实取音去重。诊断保持本地，查询指定范围。当前连接缺少工具时可用已安装的 `logic-pilot call diagnostics '{"action":"summary"}'`。
 
 ## 大工程与失败恢复

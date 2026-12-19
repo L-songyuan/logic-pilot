@@ -83,6 +83,7 @@ struct LogicAudioRoute: Equatable {
     let pid: Int32
     let object: AudioObjectID
     let device: AudioObjectID
+    let routeInstance: String?
     static func address(
         _ key: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal
     ) -> AudioObjectPropertyAddress {
@@ -150,6 +151,15 @@ struct LogicAudioRoute: Equatable {
         pid = target
         object = ref
         device = output
+        // Never expose raw hardware IDs. A missing stable identity disables
+        // transfers across reloads without blocking single-clip listening.
+        if session.app.launchDate != nil,
+            let uid = (try? Self.property(output, kAudioDevicePropertyDeviceUID)) as? String, !uid.isEmpty
+        {
+            routeInstance = hashKey(logicBundle, session.processStamp, uid)
+        } else {
+            routeInstance = nil
+        }
     }
 }
 

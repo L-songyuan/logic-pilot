@@ -198,6 +198,33 @@ enum MasterReload {
         return out
     }
 
+    // Retry only observations during a transition. A missing AX reply never
+    // proves that a window closed and never counts towards a stable identity.
+    static func stableWindow(
+        seconds: TimeInterval, step: Int, consecutive: Int, observe: () throws -> String?
+    ) throws -> String? {
+        let deadline = ProcessInfo.processInfo.systemUptime + seconds
+        var previous: String?
+        var count = 0
+        repeat {
+            var token: String?
+            do {
+                token = try observe()
+            } catch let problem as Problem
+                where ["gui_unavailable", "windows_inaccessible", "master_windows"].contains(problem.code)
+            {
+                token = nil
+            }
+            if let token {
+                count = token == previous ? count + 1 : 1
+                if count >= consecutive { return token }
+            }
+            previous = token
+            ms(step)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        return nil
+    }
+
     static func perform(_ original: Pair, host: Host, authorize: () throws -> Void) throws -> Obj {
         var pair = original
         let durable = pair.savedJournal ? try Archive.inventory(pair.master).durable : nil
@@ -222,7 +249,7 @@ enum MasterReload {
         try host.ready()
         try pair.verify()
         try host.ready()
-        // Finish hashing before consuming the short-lived panel grant.
+        // Finish hashing before the final operation authorization.
         // closeClean checks the live document again immediately before AXPress.
         try authorize()
         do {
@@ -295,9 +322,12 @@ extension MasterReload {
             }
         }
 
-        private func inspect(_ s: Session) throws {
+        private func inspect(_ s: Session, loading: Bool = false) throws {
             s.refresh()
             try s.checkAccess()
+            if s.modalWindow != nil && !loading {
+                throw Problem("master_prompt", "Review the Logic prompt before continuing. No dialog response.")
+            }
             guard s.windowsAccessible, s.modalWindow == nil,
                 let all = s.root.raw("AXWindows") as? [AXUIElement], all.count == s.winList.count,
                 s.winList.allSatisfy({ w in all.contains { CFEqual($0, w.element.ax) } })
@@ -361,24 +391,21 @@ extension MasterReload {
             guard AXUIElementPerformAction(button.ax, kAXPressAction as CFString) == .success else {
                 throw Problem("master_close", "Close was not acknowledged. Inspect the master before continuing.")
             }
-            let deadline = ProcessInfo.processInfo.systemUptime + 8
-            var stable = 0
-            repeat {
-                ms(140)
+            ms(140)
+            let closed = try MasterReload.stableWindow(seconds: 12, step: 140, consecutive: 3) {
                 try inspect(s)
                 var role: CFTypeRef?
                 if s.winList.isEmpty, !s.app.isHidden,
                     AXUIElementCopyAttributeValue(window.element.ax, kAXRoleAttribute as CFString, &role)
                         == .invalidUIElement
                 {
-                    stable += 1
-                    if stable >= 3 { return }
-                } else {
-                    stable = 0
-                    guard s.winList.allSatisfy({ $0.key == window.key || ($0.document.isEmpty && !$0.isTracks) })
-                    else { throw Problem("master_document", "Another document appeared while closing the master.") }
+                    return "closed"
                 }
-            } while ProcessInfo.processInfo.systemUptime < deadline
+                guard s.winList.allSatisfy({ $0.key == window.key || ($0.document.isEmpty && !$0.isTracks) })
+                else { throw Problem("master_document", "Another document appeared while closing the master.") }
+                return nil
+            }
+            if closed != nil { return }
             throw Problem("master_close", "Could not verify a complete project close. No exchange was attempted.")
         }
 
@@ -389,7 +416,20 @@ extension MasterReload {
                 }
                 return
             }
-            try inspect(s)
+            if pair.closedOnly {
+                try inspect(s)
+            } else {
+                // The old AX tree may disappear again between verification
+                // and the disk exchange. Never infer closure from an AX error.
+                let ready = try MasterReload.stableWindow(seconds: 5, step: 160, consecutive: 1) {
+                    try inspect(s)
+                    return "observed"
+                }
+                guard ready != nil else {
+                    throw Problem("master_windows", "Could not read the complete window list after closing.")
+                }
+                try ControlMode.checkCooperation(force: true)
+            }
             if s.app.isHidden && s.winList.isEmpty {
                 throw Problem("master_open", "Cannot prove that a hidden Logic instance closed its project.")
             }
@@ -445,33 +485,23 @@ extension MasterReload {
             guard done, accepted else {
                 throw Problem("master_reopen", "Reopen not acknowledged by the same Logic instance. Do not retry.")
             }
-            let deadline = ProcessInfo.processInfo.systemUptime + 18
-            var identity = ""
-            var stable = 0
-            repeat {
-                ms(180)
-                do { try inspect(s) } catch let e as Problem where e.code == "master_windows" {
-                    // No further commands are sent while the host rebuilds AX.
-                    stable = 0
-                    continue
+            ms(180)
+            let project = try MasterReload.stableWindow(seconds: 30, step: 180, consecutive: 4) {
+                try inspect(s, loading: true)
+                guard let w = s.arrange, let url = w.file else { return nil }
+                guard s.soleSurfaceProject(w), try MasterReload.canonical(url.path).path == pair.master.path
+                else {
+                    throw Problem("master_document", "Unexpected Logic document after reopening.")
                 }
-                if let w = s.arrange, let url = w.file {
-                    guard s.soleSurfaceProject(w), try MasterReload.canonical(url.path).path == pair.master.path
-                    else {
-                        throw Problem("master_document", "Unexpected Logic document after reopening.")
-                    }
-                    let bar = try? Toolbar(w)
-                    if !s.app.isHidden, !w.temporaryProject, bar?.toggle("play") == false,
-                        bar?.toggle("record") == false, w.element.ref("AXCloseButton")?.bool("AXEdited") == false
-                    {
-                        stable = identity == w.projectRef ? stable + 1 : 1
-                        identity = w.projectRef
-                        if stable >= 4 { return identity }
-                        continue
-                    }
-                }
-                stable = 0
-            } while ProcessInfo.processInfo.systemUptime < deadline
+                let bar = try? Toolbar(w)
+                guard !s.app.isHidden, !w.temporaryProject, w.element.bool("AXMinimized") == false,
+                    bar?.toggle("play") == false, bar?.toggle("record") == false,
+                    w.element.ref("AXCloseButton")?.bool("AXEdited") == false
+                else { return nil }
+                try ControlMode.checkCooperation(force: true)
+                return w.projectRef
+            }
+            if let project { return project }
             throw Problem(
                 "master_reopen", "The master is on disk but the clean, stopped Logic window did not stabilize.")
         }

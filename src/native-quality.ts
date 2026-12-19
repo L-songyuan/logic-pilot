@@ -14,6 +14,7 @@ import { windows } from "./workflow.ts";
 
 export type ResponseKind = "midi" | "effect" | "automation";
 export type ResponseProof = {
+  routeInstance?: string;
   kind: ResponseKind;
   track: string;
   source: string;
@@ -26,6 +27,8 @@ export type ResponseProof = {
   drift: number;
 };
 export type SampleProof = {
+  routeInstance?: string;
+  restoredTo?: { project: string; core: string; payload: string };
   source: string;
   core: string;
   project: string;
@@ -67,6 +70,7 @@ function checkedSample(meta: Args, restoredSolo: boolean): SampleProof | undefin
   const duration = Number(meta.frames) / Number(meta.sampleRate);
   if (!Number.isFinite(duration) || duration <= 0) return;
   return {
+    routeInstance: typeof c.routeInstance === "string" ? c.routeInstance : undefined,
     source: c.documentPath,
     core: String(c.diskSHA256),
     project: String(meta.project),
@@ -130,23 +134,65 @@ export class ProductionEvidence {
     this.probes = [];
     this.audio = [];
   }
+  // Only a completed, same-job probe can attest to a change of Logic's
+  // window token. Never rewrite the original capture or extend its lifetime.
+  restoreSolos(before: SampleProof, after: SampleProof, payload: string, m: Score) {
+    if (
+      !payload ||
+      !before.project ||
+      !after.project ||
+      !before.routeInstance ||
+      before.routeInstance !== after.routeInstance ||
+      before.source.normalize("NFC") !== after.source.normalize("NFC") ||
+      before.core !== after.core ||
+      before.pid !== after.pid ||
+      before.device !== after.device ||
+      before.solo ||
+      after.solo ||
+      before.clientAudio ||
+      after.clientAudio
+    )
+      return 0;
+    const { audio } = this.forSource(before.source, before.core, before.pid, before.device, {
+      project: before.project,
+      clean: true,
+      m,
+      payload,
+      routeInstance: before.routeInstance,
+    });
+    let carried = 0;
+    for (const s of audio) {
+      if (!s.controlled || !s.solo || s.routeInstance !== before.routeInstance) continue;
+      s.restoredTo = { project: after.project, core: before.core, payload };
+      carried++;
+    }
+    return carried;
+  }
   forSource(
     source: string,
     core: string,
     pid: unknown,
     device: unknown,
-    live?: { project: unknown; clean: boolean; m: Score },
+    live?: { project: unknown; clean: boolean; m: Score; payload?: string; routeInstance?: string },
   ) {
     const valid = (x: SampleProof | ResponseProof) =>
       x.source.normalize("NFC") === source.normalize("NFC") &&
       x.core === core &&
       x.pid === pid &&
       x.device === device &&
+      (!x.routeInstance || x.routeInstance === live?.routeInstance) &&
       Date.now() - x.time < 12 * 3600000;
     let checks: Map<string, string> | undefined;
     const audio = this.audio.filter((s) => {
       if (!s.controlled) return valid(s);
-      if (!s.solo || !live?.clean || s.project !== live.project || !valid({ ...s, core })) return false;
+      if (!s.solo || !live?.clean || !valid({ ...s, core })) return false;
+      if (s.restoredTo)
+        return (
+          s.restoredTo.project === live.project &&
+          s.restoredTo.core === core &&
+          s.restoredTo.payload === live.payload
+        );
+      if (s.project !== live.project) return false;
       if (s.core === core) return true;
       if (!s.voiceKey) return false;
       checks ??= voiceKeys(live.m);

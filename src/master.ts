@@ -2,6 +2,7 @@ import { prepareCurrent, automaticReload } from "./prepare.ts";
 import { samplerDependencies } from "./score-bank.ts";
 import { masterLocked } from "./master-lock.ts";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { basename, dirname, join, sep } from "node:path";
 import { realpath, readdir, lstat, rm } from "node:fs/promises";
 import type { Args } from "./catalog.ts";
@@ -163,29 +164,86 @@ export function windowStatus(s: Outcome, pid: unknown) {
     return "await_window";
   return wins[0].edited === false ? "reattached" : "preserve_live_edits";
 }
-async function reclaim(master: string, core: unknown, pid: unknown, signal?: AbortSignal): Promise<Args> {
+// A failed close or an exchange without a dispatched reopen is never
+// eligible for implicit recovery. Neither path may issue a second command.
+const transientWindow = new Set(["gui_unavailable", "windows_inaccessible", "master_windows"]);
+export function mayReclaim(result: Outcome, core: string) {
+  return (
+    result.status === "uncertain" &&
+    result.swapped === true &&
+    result.openSent === true &&
+    result.projectDataSHA256 === core &&
+    (result.code === "master_reopen" || transientWindow.has(String(result.code)))
+  );
+}
+
+type RecoveryReader = {
+  state: (signal: AbortSignal) => Promise<Outcome>;
+  core: (signal: AbortSignal) => Promise<unknown>;
+};
+export async function reclaim(
+  master: string,
+  core: unknown,
+  pid: unknown,
+  signal?: AbortSignal,
+  read: RecoveryReader = {
+    state: (s) => native("state", {}, s),
+    core: async (s) => (await packageInfo(master, false, s)).projectDataSHA256,
+  },
+): Promise<Args> {
   if (!pid) return { recoveryPhase: "disk_reconciled" };
+  const timeout = AbortSignal.timeout(12000);
+  const until = signal ? AbortSignal.any([signal, timeout]) : timeout;
   let prior: string | undefined;
-  for (let i = 0; i < 5 && !signal?.aborted; i++) {
-    if (i) await new Promise((done) => setTimeout(done, 140 * i));
-    try {
-      const s = await native("state", {}, signal);
+  let stableReads = 0;
+  // During a reload AX may temporarily report no windows or application
+  // placeholders. A positive conflicting observation is not a transient gap.
+  try {
+    for (let i = 0; i < 42 && !until.aborted; i++) {
+      if (i) await delay(Math.min(350, 100 * i), undefined, { signal: until });
+      const s = await read.state(until);
+      if (until.aborted || (s.pid !== undefined && s.pid !== pid)) break;
+      if (s.status !== "observed" && !transientWindow.has(String(s.code))) break;
+      const windows = Array.isArray(s.windows) ? (s.windows as Args[]) : [];
+      const tracks = windows.filter((w) => w.arrange === true);
+      const transport = s.transport as Args | undefined;
+      if (
+        s.inputBusy ||
+        s.blockingWindow ||
+        s.hidden ||
+        transport?.play ||
+        transport?.record ||
+        tracks.length > 1 ||
+        windows.some((w) => w.sheets)
+      )
+        break;
+      if (
+        tracks.length === 1 &&
+        tracks[0].document &&
+        s.arrangeWindow &&
+        (await realpath(await livePath(s))) !== master
+      )
+        break;
       const phase = windowStatus(s, pid);
-      if (phase === "await_window" || (await realpath(await livePath(s))) !== master) {
+      if (phase === "await_window" || !tracks[0]?.document || !s.arrangeWindow) {
         prior = undefined;
         continue;
       }
       const token = stable([s.project, s.arrangeWindow, phase]);
-      if (prior !== token) {
-        prior = token;
+      stableReads = prior === token ? stableReads + 1 : 1;
+      prior = token;
+      if (stableReads < 2) continue;
+      // Check the owner again after hashing a potentially large package.
+      if (stableReads === 2) {
+        if ((await read.core(until)) !== core) break;
         continue;
       }
-      const check = await packageInfo(master, false, signal);
-      if (check.projectDataSHA256 !== core) break;
-      return { project: s.project, edited: phase !== "reattached", inLogic: true, recoveryPhase: phase };
-    } catch {
-      prior = undefined;
+      if (!until.aborted)
+        return { project: s.project, edited: phase !== "reattached", inLogic: true, recoveryPhase: phase };
     }
+  } catch {
+    // Cancellation, an unresolved path or a failed disk read keeps the
+    // journal available for explicit recovery.
   }
   return { recoveryPhase: "await_window" };
 }
@@ -800,12 +858,7 @@ export class Masters {
             savedByLogic: false,
           };
         }
-        if (
-          result.swapped === true &&
-          scope &&
-          ["master_reopen", "master_windows"].includes(String(result.code)) &&
-          result.projectDataSHA256 === p.core
-        ) {
+        if (scope && mayReclaim(result, p.core)) {
           // A slow AX rebuild can outlive a completed disk exchange. Never
           // dispatch another close or reopen to reconcile an existing window.
           const now = await packageInfo(master, false);

@@ -303,6 +303,32 @@ struct NativeChecks {
     /// Only the host is simulated. The exchange, directory protections,
     /// package checksums and inode checks run on real temporary bundles.
     static func masterReload() throws {
+        // These are observations only. A timeout or placeholder cannot be
+        // counted as a closed window, or join two otherwise stable samples.
+        for code in ["gui_unavailable", "windows_inaccessible", "master_windows"] {
+            var reads = 0
+            let stable = try MasterReload.stableWindow(seconds: 1, step: 0, consecutive: 3) {
+                reads += 1
+                if reads == 3 { throw Problem(code, "Transient AX tree") }
+                if reads == 5 { return nil }
+                return reads > 6 ? "new" : "old"
+            }
+            try check("fresh identity after " + code, stable == "new" && reads == 9)
+            let unavailable = try MasterReload.stableWindow(seconds: 0, step: 0, consecutive: 1) {
+                throw Problem(code, "Still unavailable")
+            }
+            try check("AX gap never proves closure", unavailable == nil)
+        }
+        for code in ["master_document", "instance_changed", "master_prompt", "user_input", "master_busy"] {
+            var reads = 0
+            try fails(code) {
+                _ = try MasterReload.stableWindow(seconds: 1, step: 0, consecutive: 1) {
+                    reads += 1
+                    throw Problem(code, "Stop")
+                }
+            }
+            try check("do not retry " + code, reads == 1)
+        }
         final class Host: MasterReload.Host {
             var sends: [String] = []
             var afterClose: () throws -> Void = {}

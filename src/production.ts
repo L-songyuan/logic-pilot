@@ -419,6 +419,8 @@ async function audit(input: Package, m: Score, a: Args, h: Hearing, signal?: Abo
     captured.clientAudio;
   const evidence = h.evidence.forSource(input.source, input.projectDataSHA256, live?.pid, captured?.device, {
     project: a.project,
+    payload: input.payloadDigest,
+    routeInstance: captured?.routeInstance,
     clean: live?.status === "verified" && live.edited === false && !!sameHost,
     m,
   });

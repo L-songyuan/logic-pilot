@@ -490,6 +490,8 @@ export function outcomeFacts(name: string, a: Args, out: Outcome, t: Trace, scop
         };
       facts.probeKind = pick(out.probeKind, ["midi", "effect", "automation"]);
       facts.responseVerified = out.status === "verified" && out.restored === true;
+      facts.continuedSolos = count(out.continuedSolos);
+      if (typeof out.audioProcessRebound === "boolean") facts.audioProcessRebound = out.audioProcessRebound;
     }
   }
   if (["logic_hear", "logic_master", "logic_production"].includes(name)) {

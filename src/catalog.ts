@@ -1165,7 +1165,7 @@ add(
 );
 add(
   "progress",
-  "On the named project start begin with goal=production, project, title and total. Use normal progress without a goal for short edits. The collaboration window opens in place. Use update for decisions and actual work, finish after production certify, or finish with handoff=true for a work in progress. Viewing Logic and existing edits are supported. Honor operator pause and takeover, then check and resume. display=manual keeps the window closed.",
+  "On the named project start begin with goal=production, project, title and total. Use normal progress without a goal for short edits. The collaboration window opens in place. Use update for decisions and actual work, finish after production certify, or finish with handoff=true and no delivery milestone for a work in progress. Viewing Logic and existing edits are supported. Honor operator pause and takeover, then check and resume. display=manual keeps the window closed.",
   {
     project,
     display: choice("auto", "manual"),
@@ -2591,7 +2591,7 @@ export function validate(name: string, a: Args): string | undefined {
     if ((a.handoff !== undefined && a.action !== "finish") || (a.goal !== undefined && a.action !== "begin"))
       return "Set goal on begin and handoff on finish.";
     if (a.handoff && (a.milestone as Args | undefined)?.stage === "delivery")
-      return "Choose a work-session handoff or certified delivery.";
+      return "For partial work call finish with handoff=true and omit milestone. For formal delivery, certify first and use finish with milestone.stage=delivery without handoff=true.";
     if (a.milestone !== undefined && !["begin", "update", "finish"].includes(String(a.action)))
       return "Attach milestones only to begin, update or finish.";
     if (

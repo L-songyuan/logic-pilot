@@ -69,7 +69,7 @@ enum ProjectHearing {
             let key = EditLayout(view.tracks, regions: regions, meter: EditLayout.beats(clock.str("meter"))).key
             let ruler = try? MusicalClock(w)
             rulerTick = ruler?.tick
-            let info: Obj = [
+            var info: Obj = [
                 "documentPath": path.resolvingSymlinksInPath().path, "layout": key, "tracks": headers.count,
                 "regions": regions.count, "solo": solos,
                 "soloTrack": target, "diskSHA256": try SurfaceProjectFile.digest(path),
@@ -78,6 +78,7 @@ enum ProjectHearing {
                 "selectedRegions": regions.filter { $0.selected }.map(\.ref),
             ]
             let r = try LogicAudioRoute(s)
+            if let identity = r.routeInstance { info["routeInstance"] = identity }
             let fingerprint = try VitalWorkbench.json(
                 [
                     "process": s.processStamp, "window": w.key,

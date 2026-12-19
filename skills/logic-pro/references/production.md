@@ -23,7 +23,7 @@
 
 - 用阶段名作为 `logic_progress update` 的 milestone.stage。可附 method 为 pilot、localScript 或 manual，decision 为 sourceChanged、recheckPassed、recheckNeeded、keep、revise、blocked、handoff。预期和实得事件数分别用 expectedEvents、actualEvents。把完整事件表留在工作目录，跨日留一份简短的段落、声部和待处理问题清单。
 - 主工程上用 `logic_master prepare` 保存当前人工与模型编辑。读 inspect 和 audit，先处理静音谱轨、长音频来源、缺件、路由、结束点与明显的声道问题。按音乐需求处理干净原声，刻意干混可给 mixIntent=dry。
-- 选定正式版本后，先做变化测试，再收集最终全混。准备工作都在同一具名工程和同一 MCP 连接。所有摘要用实际回执原值。一个工程只留一个工作草稿。
+- 建议在最终保存版本上连续分批核对独奏，复位后保存并短听全混，确认独奏证据。再按音乐重点逐项做单变量 probe，每次确认 restored=true 并刷新版本和引用。最后从恢复后的工程回听全曲全混。全程沿用同一具名工程和 MCP 连接，摘要取实际回执原值。一个工程只留一个工作草稿。
 
 ### 实际响应
 
@@ -45,7 +45,9 @@ edits 只传一次有辨识度的临时改变，可选以下方法。
 2. 完成响应测试后回到已保存的完整混音，使用[真实取音](listening.md)的 status → audition 或 planSet → auditionSet，保留同一连接，retain=true 并实际收听 WAV。连续片段按 nextFrame 读完。相邻片段稍有重叠，从 Tick 0 覆盖到最后释放。用 audit 中 listening.gaps 的秒数补听。阶段复核记录只留结果，音频本身受短时保留期限管理。
 3. 在 audit、certify 中提交 sections。每段列出 fromTick、toTick、tracks（应发声的音频及乐器轨 UUID）、expectedNotes（该段存储音符起点数）及可选 noteDigest。实际试听后填一张起点在段内的 receipt，result 取 accepted、revise 或 pending。相邻区间连续，尾部按需要留空乐器列表。循环和裁剪的演奏另核对实际回放。顶层 receipt 用本轮仍有效的全混取音。已保留凭据可在需要时分段读回。
 4. 用 audioUses 说明音频轨。每项给 track 和 role。reference 是静音对照，alternate 是静音备用，vocal 和 recording 需确认素材使用范围并给 authorized=true，sample 用于独立素材，resample 给 sourceTrack 链接到可编辑的原乐器。优先把可演奏的单音采样装入 Sampler。明确区分录制的人声、实录演奏与外部合成分轨。
-5. 读 `nativeReport.issues` 逐项修复。用 `logic_production certify` 加 source、最新 expectedDigest、project、receipt、sections、audioUses、实际 division、confirm=true 复核。目标响度明确时给 targetLUFS 与 ceilingDbTP。通过后用 `logic_progress finish` 加 `milestone: {"stage":"delivery","decision":"handoff"}`，服务再核验一次。阶段性交接用 finish 加 handoff=true，保留未完成项。
+5. 读 `nativeReport.issues` 逐项修复。用 `logic_production certify` 加 source、最新 expectedDigest、project、receipt、sections、audioUses、实际 division、confirm=true 复核。目标响度明确时给 targetLUFS 与 ceilingDbTP。通过后用 `logic_progress` 提交 `{"action":"finish"}`，服务再次核验同一任务的主工程。确认 productionAccepted=true 和 completion=certified_master 后报告正式交付。
+
+阶段性交接用 `logic_progress` 提交 `{"action":"finish","handoff":true,"note":"已完成配器，尾奏全混待复听"}`，按实际情况填写 note。省略 milestone，避免同时传入 milestone.stage=delivery。返回 completion=work_session_ended 表示本次工作会话已结束。
 
 ### 从参考到交付
 

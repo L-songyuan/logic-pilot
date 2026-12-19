@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 // One restricted mutation on the named master. A, B and restored A must all
 // come from real Logic. The only exposed result is numerical response evidence.
 import type { Args } from "./catalog.ts";
@@ -173,7 +174,14 @@ export function target(
   return { kind: "automation", track: t.id };
 }
 
-export async function runProbe(a: Args, h: Hearing, call: Driver, signal?: AbortSignal) {
+export async function runProbe(
+  a: Args,
+  h: Hearing,
+  call: Driver,
+  signal?: AbortSignal,
+  currentTask?: (project: unknown) => boolean,
+  inspect: typeof packageInfo = packageInfo,
+) {
   let recovery: unknown,
     staged: unknown,
     project = a.project,
@@ -183,6 +191,7 @@ export async function runProbe(a: Args, h: Hearing, call: Driver, signal?: Abort
   let failure: Outcome | undefined;
   const takes: TrialTake[] = [];
   let phase = "preflight";
+  let audioProcessRebound = false;
   let originalCore: unknown;
   let originalPayload: unknown;
   const eligible = (x: Outcome) => ["display", "journal", "none"].includes(String(x.autosaveState));
@@ -211,7 +220,7 @@ export async function runProbe(a: Args, h: Hearing, call: Driver, signal?: Abort
         initial.master === source,
       "Start on a saved master with no pending changes.",
     );
-    const file = await packageInfo(source, true, signal);
+    const file = await inspect(source, true, signal);
     insist(file.digest === initial.digest, "Refresh the saved master.");
     originalCore = file.projectDataSHA256;
     originalPayload = file.payloadDigest;
@@ -226,30 +235,62 @@ export async function runProbe(a: Args, h: Hearing, call: Driver, signal?: Abort
       kind = target(m, edit, begin, Number(a.durationMs));
     let plan = await run("preview", { expectedDigest: file.digest, edits: [edit] });
     insist(plan.candidateSHA256 !== file.projectDataSHA256, "The proposed test makes no change.");
-    let device: unknown, identity: unknown;
+    let device: unknown, identity: unknown, routeInstance: string | undefined;
     async function take(core: unknown) {
       const q = { project, ...at, durationMs: a.durationMs, localOnly: true, retain: true };
-      const status = requireResult(await call("hear", { action: "status", ...q }, signal), "observed");
-      const ctx = status.context as Args;
-      insist(
-        ctx?.dirty === false &&
-          ctx.diskSHA256 === core &&
-          typeof ctx.documentPath === "string" &&
-          ctx.documentPath.normalize("NFC") === source.normalize("NFC") &&
-          Array.isArray(ctx.solo) &&
-          !ctx.solo.length &&
-          status.pid === a.expectedPID &&
-          status.auditionReady === true,
-        "Use the saved full mix at the requested location.",
-      );
+      async function ready() {
+        const state = requireResult(await call("hear", { action: "status", ...q }, signal), "observed");
+        const ctx = state.context as Args;
+        insist(
+          state.project === project &&
+            state.source === "logic_process_output" &&
+            ctx?.dirty === false &&
+            ctx.diskSHA256 === core &&
+            typeof ctx.documentPath === "string" &&
+            ctx.documentPath.normalize("NFC") === source.normalize("NFC") &&
+            Array.isArray(ctx.solo) &&
+            !ctx.solo.length &&
+            state.pid === a.expectedPID &&
+            state.auditionReady === true &&
+            Number(state.outputDevice) > 0 &&
+            Number(state.audioProcess) > 0,
+          "Use the saved full mix at the requested location.",
+        );
+        return state;
+      }
+      let status = await ready();
+      const route = (status.context as Args).routeInstance;
       if (device === undefined) {
         device = status.outputDevice;
         identity = status.audioProcess;
+        routeInstance = typeof route === "string" ? route : undefined;
       }
       insist(
-        status.outputDevice === device && status.audioProcess === identity,
-        "Check the audio device and process.",
+        status.outputDevice === device && route === routeInstance,
+        "Logic instance or output device changed.",
       );
+      if (status.audioProcess !== identity) {
+        // Object IDs can be reassigned after a controlled reload. Accept
+        // only a stable replacement belonging to the same running process
+        // and physical output. Never retry the actual recording.
+        insist(
+          routeInstance && swapped && (phase === "changed" || (phase === "restored" && restored)),
+          "Cannot bind a new audio process without the original Logic instance and device.",
+        );
+        await delay(300, undefined, { signal });
+        const fresh = await ready();
+        insist(
+          fresh.outputDevice === device &&
+            (fresh.context as Args).routeInstance === routeInstance &&
+            fresh.audioProcess === status.audioProcess &&
+            fresh.scene &&
+            fresh.scene === status.scene,
+          "The audio process or route is still changing.",
+        );
+        identity = fresh.audioProcess;
+        status = fresh;
+        audioProcessRebound = true;
+      }
       const out = requireResult(
         await call(
           "hear",
@@ -274,6 +315,10 @@ export async function runProbe(a: Args, h: Hearing, call: Driver, signal?: Abort
             proof.core === core &&
             proof.pid === a.expectedPID &&
             proof.device === device &&
+            proof.routeInstance === routeInstance &&
+            proof.project === project &&
+            take.meta.audioProcess === identity &&
+            proof.source.normalize("NFC") === source.normalize("NFC") &&
             !proof.solo &&
             startTick(m, proof.at) === begin,
           "Use matching saved Logic captures.",
@@ -345,6 +390,26 @@ export async function runProbe(a: Args, h: Hearing, call: Driver, signal?: Abort
       "Review the restored master and current receipt.",
     );
     const result = compareTrial(takes);
+    const first = sampleProof(takes[0].meta)!,
+      last = sampleProof(takes[2].meta)!;
+    signal?.throwIfAborted();
+    insist(
+      !currentTask || currentTask(project),
+      "The active production task changed. Confirm the current window before another test.",
+    );
+    insist(
+      !final.reattachPending && final.master === source,
+      "Verify the original window before accepting the response.",
+    );
+    const continued =
+      currentTask &&
+      restored &&
+      first.project === a.project &&
+      last.project === project &&
+      result.drift <= 0.12 &&
+      file.payloadDigest
+        ? h.evidence.restoreSolos(first, last, file.payloadDigest, m)
+        : 0;
     if (result.passed)
       h.evidence.addResponse({
         ...kind,
@@ -352,6 +417,7 @@ export async function runProbe(a: Args, h: Hearing, call: Driver, signal?: Abort
         core: file.projectDataSHA256,
         pid: Number(a.expectedPID),
         device: Number(device),
+        routeInstance,
         time: Date.now(),
         edit: sha(stable(edit)),
         delta: result.delta,
@@ -364,6 +430,8 @@ export async function runProbe(a: Args, h: Hearing, call: Driver, signal?: Abort
       restored,
       sourceVerified: true,
       probeKind: kind.kind,
+      audioProcessRebound,
+      continuedSolos: continued,
       track: kind.track,
       ...result,
       scope:
@@ -401,6 +469,7 @@ export async function runProbe(a: Args, h: Hearing, call: Driver, signal?: Abort
     }
     return {
       phase,
+      audioProcessRebound,
       draftReleased,
       status: started ? "partial" : "refused",
       code: started ? "probe_interrupted" : "probe_preflight",

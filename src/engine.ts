@@ -63,7 +63,7 @@ export class Engine {
   constructor(readOnly = process.env.LOGIC_PILOT_READ_ONLY === "1", diagnostics?: Diagnostics) {
     // A programmatic Engine used by a local script participates in the same
     // bounded diagnostics as stdio/CLI. A read-only or opted-out caller stays private.
-    diagnostics ??= new Diagnostics("3.4.2", undefined, readOnly);
+    diagnostics ??= new Diagnostics("3.4.3", undefined, readOnly);
     this.diagnostics = diagnostics;
     this.progress.onPanelRequest = () => {
       const scope = this.progress.diagnosticScope;
@@ -129,6 +129,7 @@ export class Engine {
             this.progress.blockingWrites
           )
             return problem("probe_scope", "Begin or resume production on this exact named project.");
+          const job = this.progress.diagnosticScope.job;
           return this.masters.testing(String(a.source), () =>
             runProbe(
               a,
@@ -139,6 +140,12 @@ export class Engine {
                 return result;
               },
               signal,
+              (project) =>
+                !!job &&
+                !this.stopped &&
+                this.progress.diagnosticScope.job === job &&
+                this.progress.attachedProject === project &&
+                !this.progress.blockingWrites,
             ),
           );
         }
@@ -163,6 +170,7 @@ export class Engine {
           }
           const result = await this.progress.control(a);
           if (a.action === "finish" && result.status === "verified") {
+            this.hearing.evidence.clear();
             this.certificate = undefined;
             this.formalJob = undefined;
             this.incrementalJob = false;
@@ -174,6 +182,7 @@ export class Engine {
             };
           }
           if (a.action === "begin" && result.status === "verified") {
+            if (!was) this.hearing.evidence.clear();
             if (!was && this.consent.status().mode) this.consent.revoke();
             if (!was || a.incremental !== undefined) {
               this.incrementalJob = a.incremental === true;
@@ -300,8 +309,20 @@ export class Engine {
         "Keep the active task on its named project. Use logic_master preview and stage. Only use separateCopy=true for an explicitly requested independent copy.",
       );
     }
-    if (op === "project" && ["authorizeSwitch", "loadVersion"].includes(String(a.action)))
-      return this.masters.switchProject(a, signal, guard, this.progress.diagnosticScope, this.switchEpoch);
+    if (op === "project" && ["authorizeSwitch", "loadVersion"].includes(String(a.action))) {
+      const result = await this.masters.switchProject(
+        a,
+        signal,
+        guard,
+        this.progress.diagnosticScope,
+        this.switchEpoch,
+      );
+      if (a.action === "loadVersion" && result.status !== "refused") {
+        this.hearing.evidence.clear();
+        this.certificate = undefined;
+      }
+      return result;
+    }
     if (op === "production") {
       if (
         a.action === "certify" &&
