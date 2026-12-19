@@ -15,7 +15,7 @@ import { projectModel } from "./score-format.ts";
 import { expectation } from "./score-check.ts";
 import { production } from "./production.ts";
 import type { Hearing } from "./hearing.ts";
-import { SwitchConsent, type ConsentScope } from "./switch-consent.ts";
+import { SwitchConsent, validSwitch, type ConsentScope } from "./switch-consent.ts";
 import {
   loadBook,
   locked,
@@ -299,14 +299,6 @@ export class Masters {
       this.probeIds = undefined;
     }
   }
-  private panelOnly = false;
-  requirePanel() {
-    this.panelOnly = true;
-  }
-  beginTask() {
-    this.panelOnly = false;
-  }
-
   private blocking: () => boolean;
   constructor(
     hearing: Hearing,
@@ -324,25 +316,52 @@ export class Masters {
     this.plans.reset();
     this.consent.shutdown();
   }
-  async switchProject(a: Args, signal?: AbortSignal, guard = false) {
+  async switchProject(
+    a: Args,
+    signal?: AbortSignal,
+    guard = false,
+    task: { job?: string; project?: string } = {},
+    epoch = this.consent.generation,
+  ) {
+    const allowed = () =>
+      !this.stopped && !this.blocking() && !signal?.aborted && this.consent.generation === epoch;
+    if (task.job && task.project !== a.project)
+      return problem("wrong_job", "Bind the task to the current source project before switching.");
     try {
       const target = await sourcePath(a.path);
-      const { digest } = await packageInfo(target, true, signal);
+      const { digest, autosaveState } = await packageInfo(target, true, signal);
       insist(digest === a.expectedDigest, "Target package changed before switch.");
+      if (autosaveState !== "none")
+        return problem("version_changed", "Resolve the pending target autosave before a switch.", {
+          autosaveState,
+        });
       const scope = await permissionScope(a, "switch", target, digest, signal);
-      if (a.action === "authorizeSwitch") return this.consent.request(scope);
-      if (this.consent.status().consent !== "approved")
+      insist(validSwitch(scope), "Refresh the named source and target.");
+      if (a.action === "authorizeSwitch") {
+        const paths = Array.isArray(a.allowedPaths)
+          ? await Promise.all(a.allowedPaths.map((p) => sourcePath(p)))
+          : undefined;
+        if (!allowed()) return problem("switch_consent", "The request was revoked or paused.");
+        return this.consent.request(scope, a.userAuthorized, task.job, paths);
+      }
+      // An inline declaration is local to this one operation, even if native
+      // preflight fails. It never extends the list of task destinations.
+      const inline = a.userAuthorized === true;
+      if (!allowed() || (!inline && !this.consent.matches(scope, task.job)))
         return problem(
           "switch_consent",
-          "Request authorizeSwitch and wait for the user's approval. No switch sent.",
+          "Switch only after the user requests this destination in chat. Supply userAuthorized=true for this call or use an existing scoped grant.",
         );
-      return await native(
+      const { userAuthorized, allowedPaths, ...args } = a;
+      const result = await native(
         "project",
-        { ...a, path: target },
+        { ...args, path: target },
         signal,
         guard,
-        () => !this.stopped && !this.blocking() && this.consent.consume(scope),
+        () => allowed() && (this.consent.consume(scope, task.job) || inline),
       );
+      if (result.status === "verified" && this.consent.status().mode === "once") this.consent.revoke();
+      return result;
     } catch (e) {
       return problem("switch_guard", String(e));
     }
@@ -504,11 +523,6 @@ export class Masters {
   }
   async call(a: Args, signal?: AbortSignal, attachedProject = ""): Promise<Outcome> {
     const action = a.action;
-    if (action === "revoke") {
-      this.requirePanel();
-      return this.consent.revoke();
-    }
-    if (action === "authorization") return this.consent.status();
     let changed = false;
     try {
       const ticket = action === "stage" ? this.plans.get(a.plan, true) : undefined;
@@ -602,7 +616,6 @@ export class Masters {
           ...disk,
           locked: !!lock,
           untrackedSlots: dirs.filter((d) => d.startsWith("work-") && !tracked.has(d)),
-          authorization: this.consent.status().consent,
         };
       }
       insist(a.confirm === true, "Confirmation required.");
@@ -697,19 +710,13 @@ export class Masters {
         );
         await verifySamples(p, book, signal);
         const scope = a.closedOnly ? undefined : await permissionScope(a, "reload", master, p.digest, signal);
-        if (action === "authorize" && scope) {
-          this.requirePanel();
-          return this.consent.request(scope);
-        }
-        insist(action === "apply", "Use stage, discard, authorize, apply or recover.");
-        const automatic = automaticReload(
-          attachedProject,
-          scope,
-          this.consent.status().consent,
-          this.panelOnly,
-        );
-        if (scope && !automatic && this.consent.status().consent !== "approved")
-          return problem("reload_consent", "Use authorize and wait for the user's decision. Master untouched.");
+        insist(action === "apply", "Use stage, discard, apply or recover.");
+        const automatic = automaticReload(attachedProject, scope);
+        if (scope && !automatic)
+          return problem(
+            "reload_scope",
+            "Attach the task to this named document with logic_progress begin, then apply the same draft.",
+          );
         signal?.throwIfAborted();
         if (
           input.autosaveState !== "none" &&
@@ -735,7 +742,7 @@ export class Masters {
             });
           autosaveCheckpoint = cp.checkpoint;
           signal?.throwIfAborted();
-          if (this.blocking() || this.stopped || (scope && automatic && this.panelOnly))
+          if (this.blocking() || this.stopped)
             return problem("job_paused", "Checkpoint retained. Refresh the master before resuming.");
         }
         p.parent = input.digest;
@@ -767,10 +774,7 @@ export class Masters {
           },
           signal,
           true,
-          () =>
-            !this.stopped &&
-            !this.blocking() &&
-            (!scope || (automatic ? !this.panelOnly : this.consent.consume(scope))),
+          () => !this.stopped && !this.blocking() && (!scope || automatic),
         );
         if (result.status === "verified" && result.swapped === true && result.projectDataSHA256 === p.core) {
           const now = await packageInfo(master, false);

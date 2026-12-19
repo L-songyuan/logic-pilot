@@ -157,6 +157,11 @@ try {
       assert.ok(data.backgroundActions.score.includes("commit"));
       assert.ok(data.backgroundActions.master.includes("apply") && data.readActions.master.includes("status"));
       assert.ok(data.backgroundActions.project.includes("authorizeSwitch"));
+      assert(!data.backgroundActions.master.includes("authorize"));
+      assert(!data.readActions.master.includes("authorization"));
+      assert(server.tools.logic_project.inputSchema.properties.userAuthorized);
+      assert(server.tools.logic_project.inputSchema.properties.allowedPaths);
+      assert(server.tools.logic_session.inputSchema.properties.userAuthorized);
       assert.ok(data.readActions.score.includes("verifyVersion"));
       assert.ok(data.readActions.score.includes("readBatch"));
       assert.ok(data.readActions.diagnostics.includes("summary"));

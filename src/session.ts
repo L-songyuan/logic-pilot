@@ -174,9 +174,20 @@ export class Sessions {
     };
   }
   private async commit(s: Session, a: Args, signal?: AbortSignal): Promise<Outcome> {
-    keys(a, "plan confirm");
+    keys(a, "plan confirm userAuthorized");
     insist(a.confirm === true && !s.unresolved, "Confirm an inspected plan with no unresolved writes.");
     const plan = this.plans.get(a.plan, true);
+    if (a.userAuthorized !== undefined) {
+      const step = plan.steps[0];
+      insist(
+        a.userAuthorized === true &&
+          plan.steps.length === 1 &&
+          step?.tool === "project" &&
+          step.action === "loadVersion",
+        "Chat authorization only applies to one explicit switch plan.",
+      );
+      step.args = { ...step.args, userAuthorized: true };
+    }
     insist(
       plan.session === s.id && plan.revision === s.view.revision,
       "Session or revision changed. Do not replay.",

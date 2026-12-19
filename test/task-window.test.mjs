@@ -407,10 +407,10 @@ test("master operations preserve the task without losing takeover, revocation or
   ui.request(start.id, 3, 1);
   assert.deepEqual(stops, [true]);
   assert(p.blockingWrites);
-  for (const action of ["stage", "discard", "apply", "recover", "authorize"]) {
+  for (const action of ["stage", "discard", "apply", "recover"]) {
     assert.equal((await run(action, { project })).code, "job_paused");
   }
-  for (const action of ["preview", "restorePreview", "status", "authorization", "revoke"]) {
+  for (const action of ["preview", "restorePreview", "status"]) {
     assert.equal((await run(action, { project })).status, "verified");
   }
   assert.equal(
@@ -474,7 +474,7 @@ test("a simultaneous fader change is never absorbed by a successful readback", a
 test("a verified no-dispatch permission refusal leaves room to request consent; uncertain writes stay blocked", async () => {
   for (const [tool, action, request] of [
     ["project", "loadVersion", "authorizeSwitch"],
-    ["master", "apply", "authorize"],
+    ["master", "apply", "status"],
   ]) {
     const { p, world, begin } = host();
     world.active = true;

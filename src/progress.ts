@@ -971,7 +971,7 @@ export class Progress {
     // Cancellation and permission queries remain reachable even if the
     // named project has been closed or the user has taken over.
     if (
-      (op === "master" && ["revoke", "authorization", "status"].includes(String(a.action))) ||
+      (op === "master" && a.action === "status") ||
       (op === "project" && ["revokeSwitch", "switchStatus"].includes(String(a.action)))
     )
       return execute(false);
@@ -986,6 +986,8 @@ export class Progress {
         "Use a direct instrument, effect or native automation. Pilot components only relay task progress in production.",
       );
     const action = String(a.action ?? "call");
+    if (op === "project" && action === "authorizeSwitch" && this.project !== a.project)
+      return problem("wrong_job", "Attach to the named source before authorizing its switch.");
     const offlineApply = op === "master" && action === "apply" && a.closedOnly === true;
     if (op === "master" && action === "apply" && this.project && (offlineApply || a.project !== this.project))
       return problem(

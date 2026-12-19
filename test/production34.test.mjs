@@ -194,14 +194,13 @@ test("a fresh named project can save existing manual edits, with a checkpoint, w
   assert.equal((await prepare()).saveSent, false);
   assert.deepEqual(phases, ["checkpoint", "save", "checkpoint"]);
 });
-test("reload is scoped to the same task, exact document, and never overrides panel control", () => {
+test("reload is scoped to the same task, exact document, and independent of permissions for different projects", () => {
   const scope = { kind: "reload", project: "p", source: "A", target: "A" };
-  assert(automaticReload("p", scope, "none", false));
+  assert(automaticReload("p", scope));
   for (const edit of [{ target: "B" }, { kind: "switch" }, { project: "other" }])
-    assert(!automaticReload("p", { ...scope, ...edit }, "none", false));
-  assert(!automaticReload("p", scope, "denied", true));
-  assert(!automaticReload("", scope, "none", false));
-  assert(!automaticReload("p", scope, "pending", false));
+    assert(!automaticReload("p", { ...scope, ...edit }));
+  assert(!automaticReload("", scope));
+  assert(!automaticReload("p", undefined));
 });
 test("quality metrics contain only bounded numeric evidence and flags", () => {
   const { facts } = outcomeFacts(

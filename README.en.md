@@ -45,7 +45,7 @@ Check the project name and tracks against Logic. **Read-only checks leave the co
 
 ## Working in one project
 
-In 3.4 an attached production job can save existing manual edits in the named document, stage changes in a private draft and reload the same path with two recovery points. Use the [production workflow](skills/logic-pro/references/production.md) for real Logic A/B/A response checks and evidence-based delivery. Viewing Logic alone does not pause the job. Changing to a different project requires separate approval. See [the master project guide](docs/原生工程制作.md#同一个主工程) in Chinese.
+In 3.4 an attached production job can save existing manual edits in the named document, stage changes in a private draft and reload the same path with two recovery points. Use the [production workflow](skills/logic-pro/references/production.md) for real Logic A/B/A response checks and evidence-based delivery. You can watch Logic and follow the progress window while work continues. To switch projects, explicitly approve one switch in chat or specify which projects the agent may switch between during this task. See [the master project guide](docs/原生工程制作.md#同一个主工程) in Chinese.
 
 Use a [local preset bank](skills/logic-pro/references/banks.md) for AUSampler, Vital and stock effects. Check sample dependencies with `logic_production storage`. The service reconciles restored solo auditions against the saved project and checks response trials for a shared timing offset. Long bounces have a persistent job ID and a final decoded frame check.
 

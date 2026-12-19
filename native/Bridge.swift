@@ -3,16 +3,16 @@ import Foundation
 
 @main
 struct LogicBridge {
-    // Private duplex pipe to the MCP process that owns the user's panel.
-    // Neither tool arguments nor a stored receipt can grant a switch.
-    static func requirePanel(_ input: Obj) throws {
+    // The MCP process checks the current action and its scope at dispatch.
+    // Tool arguments and stored receipts cannot answer the private fd 3 challenge.
+    static func requireActionAuthorization(_ input: Obj) throws {
         guard input.flag("permissionPipe") else {
-            throw Problem("switch_consent", "Request approval in the project permission window first.")
+            throw Problem("switch_consent", "Use the active MCP connection to authorize this action.")
         }
         let pipe = FileHandle(fileDescriptor: 3, closeOnDealloc: false)
         try pipe.write(contentsOf: Data([63]))
         guard try pipe.read(upToCount: 1) == Data([89]) else {
-            throw Problem("switch_consent", "The approval expired, was revoked or does not match this operation.")
+            throw Problem("switch_consent", "Authorization expired, was revoked or does not cover this action.")
         }
     }
 
@@ -78,7 +78,7 @@ struct LogicBridge {
         if operation == "masterReload" {
             defer { lock.release() }
             return try MasterReload.handle(a) {
-                try requirePanel(input)
+                try requireActionAuthorization(input)
             }
         }
         if operation == "curve" {
@@ -95,7 +95,7 @@ struct LogicBridge {
                 guard input.flag("permissionPipe") else {
                     throw Problem("save_scope", "Prepare the attached named master.")
                 }
-                return try NamedSave.run(Session(), a) { try requirePanel(input) }
+                return try NamedSave.run(Session(), a) { try requireActionAuthorization(input) }
             }
             guard a.flag("confirm"), !a.str("project").isEmpty, !a.str("session").isEmpty,
                 !a.str("checkpoint").isEmpty, a.str("path").isEmpty
@@ -155,7 +155,7 @@ struct LogicBridge {
         case "ui": return try s.ui(a)
         case "project":
             if a.str("action") == "loadVersion" {
-                return try s.loadVersion(a, authorize: { try requirePanel(input) })
+                return try s.loadVersion(a, authorize: { try requireActionAuthorization(input) })
             }
             if ["open", "new", "templates", "close"].contains(a.str("action")), s.projectKey != nil {
                 throw Problem(
@@ -211,10 +211,6 @@ struct LogicBridge {
     static func main() {
         if CommandLine.arguments.dropFirst().first == "--master-lock" {
             MasterLock.run()
-            return
-        }
-        if CommandLine.arguments.dropFirst().first == "--switch-consent" {
-            SwitchConsent.run()
             return
         }
         if CommandLine.arguments.dropFirst().first == "--serve-reads" {

@@ -52,6 +52,7 @@ export class Engine {
   private readonly incremental = new IncrementalReads();
   private incrementalJob = false;
   private waiting = 0;
+  private switchEpoch = 0;
   private formalJob?: string;
   private certificate?: { job: string; args: Args };
 
@@ -62,7 +63,7 @@ export class Engine {
   constructor(readOnly = process.env.LOGIC_PILOT_READ_ONLY === "1", diagnostics?: Diagnostics) {
     // A programmatic Engine used by a local script participates in the same
     // bounded diagnostics as stdio/CLI. A read-only or opted-out caller stays private.
-    diagnostics ??= new Diagnostics("3.4.1", undefined, readOnly);
+    diagnostics ??= new Diagnostics("3.4.2", undefined, readOnly);
     this.diagnostics = diagnostics;
     this.progress.onPanelRequest = () => {
       const scope = this.progress.diagnosticScope;
@@ -107,25 +108,17 @@ export class Engine {
         this.diagnostics?.query(a) ?? problem("diagnostics_off", "No diagnostics service on this connection.")
       );
     if (name === "logic_progress" && a.action === "status") return this.progress.control(a);
-    if (
-      (name === "logic_project" && a.action === "switchStatus") ||
-      (name === "logic_master" && a.action === "authorization")
-    )
-      return this.consent.status();
-    if (
-      (name === "logic_project" && a.action === "revokeSwitch") ||
-      (name === "logic_master" && a.action === "revoke")
-    ) {
-      if (name === "logic_master") this.masters.requirePanel();
-      return this.consent.revoke();
-    }
+    if (name === "logic_project" && a.action === "switchStatus") return this.consent.status();
+    if (name === "logic_project" && a.action === "revokeSwitch") return this.consent.revoke();
     if (name === "logic_progress" && ["pause", "finish"].includes(String(a.action))) this.consent.revoke();
     if (this.waiting >= 10) return problem("busy", "Too many pending Logic calls.");
-    const start = Date.now();
+    const start = Date.now(),
+      epoch = this.consent.generation;
     this.waiting++;
     const work = this.queue
       .then(async () => {
         queued(Date.now() - start);
+        this.switchEpoch = epoch;
         if (signal?.aborted || this.stopped) return problem("cancelled", "Cancelled before dispatch.");
         if (Date.now() - start > (name === "logic_listen" && a.action === "preview" ? 95000 : 12000))
           return problem("queue_expired", "Queue expired before dispatch. Refresh state.");
@@ -181,7 +174,7 @@ export class Engine {
             };
           }
           if (a.action === "begin" && result.status === "verified") {
-            if (!was) this.masters.beginTask();
+            if (!was && this.consent.status().mode) this.consent.revoke();
             if (!was || a.incremental !== undefined) {
               this.incrementalJob = a.incremental === true;
               this.incremental.clear();
@@ -308,7 +301,7 @@ export class Engine {
       );
     }
     if (op === "project" && ["authorizeSwitch", "loadVersion"].includes(String(a.action)))
-      return this.masters.switchProject(a, signal, guard);
+      return this.masters.switchProject(a, signal, guard, this.progress.diagnosticScope, this.switchEpoch);
     if (op === "production") {
       if (
         a.action === "certify" &&

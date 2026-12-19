@@ -165,7 +165,7 @@ add(
 );
 add(
   "project",
-  "Work on the current document. For a named project prefer logic_master prepare, or use checkpoint and save via a paired MCU session. A checkpoint captures the disk package, a Logic save includes manual edits. To replace the current document use authorizeSwitch with project, path, expectedDigest and confirm, wait for the user panel to approve switchStatus, then loadVersion with allowSwitch and a checkpoint. revokeSwitch cancels a request. File dialogs, import and export use interactive mode. acknowledgeMissingUnit identifies one reviewed missing Pilot unit alert by window, expectedPID, missingUnit, button and confirm.",
+  "Work on the current document. For a named project prefer logic_master prepare, or use checkpoint and save via a paired MCU session. A checkpoint captures the disk package, a Logic save includes manual edits. Only for an explicit user instruction in chat: checkpoint then loadVersion with project, path, expectedDigest, checkpoint, confirm, allowSwitch and userAuthorized=true. Alternatively use authorizeSwitch with project, path, expectedDigest, confirm and userAuthorized=true before loadVersion. For explicit multi-project tasks include allowedPaths listing all approved paths including the source. switchStatus and revokeSwitch manage this connection's grant. No chat text is sent. File dialogs, import and export use interactive mode. acknowledgeMissingUnit identifies one reviewed missing Pilot unit alert by window, expectedPID, missingUnit, button and confirm.",
   {
     ...uiBase,
     path: file,
@@ -173,6 +173,8 @@ add(
     session: str(80),
     expectedDigest: str(64),
     allowSwitch: bool,
+    userAuthorized: bool,
+    allowedPaths: array(file, 64, 2),
     expectedPID: int(1, 2147483647),
     missingUnit: choice("Pilot Rack", "Pilot MIDI", "Pilot Bridge"),
     button: ref,
@@ -2134,7 +2136,7 @@ const productionFields = descriptors.find((t) => t.name === "logic_production")!
   .properties as Input;
 add(
   "master",
-  "Work on the named Logic master. Use prepare(source,project,confirm) for a fresh snapshot and protected save including manual edits through the paired MCU or the already-focused document Save command. With the task attached, confirmed apply automatically reloads the same path. Choose authorize for panel review if desired. status(source) gives editSource/editDigest. preview(source,expectedDigest=editDigest,edits as logic_score or MIDI/mix assignments) creates no package. stage(plan,confirm) replaces the one private draft. Inspect editSource for the next edits but keep source fixed. apply with project, revision, expectedDigest=master digest and confirm reloads only that path. closedOnly=true is strictly for a closed package. Keeps two pre-apply recovery points. restorePreview(source,restore,expectedDigest) then stage. discard requires revision and master digest. If interrupted inspect status then recover with current digest.",
+  "Work on the named Logic master. Use prepare(source,project,confirm) for a fresh snapshot and protected save including manual edits through the paired MCU or the already-focused document Save command. With the task attached, confirmed apply automatically reloads the same path. status(source) gives editSource/editDigest. preview(source,expectedDigest=editDigest,edits as logic_score or MIDI/mix assignments) creates no package. stage(plan,confirm) replaces the one private draft. Inspect editSource for the next edits but keep source fixed. apply with project, revision, expectedDigest=master digest and confirm reloads only that path. closedOnly=true is strictly for a closed package. Keeps two pre-apply recovery points. restorePreview(source,restore,expectedDigest) then stage. discard requires revision and master digest. If interrupted inspect status then recover with current digest.",
   {
     source: file,
     project,
@@ -2171,24 +2173,12 @@ add(
     ),
   },
   [],
-  [
-    "status",
-    "preview",
-    "restorePreview",
-    "prepare",
-    "stage",
-    "authorize",
-    "authorization",
-    "revoke",
-    "apply",
-    "discard",
-    "recover",
-  ],
-  ["status", "preview", "restorePreview", "authorization"],
+  ["status", "preview", "restorePreview", "prepare", "stage", "apply", "discard", "recover"],
+  ["status", "preview", "restorePreview"],
 );
 add(
   "session",
-  "pulse combines one fresh snapshot, task and optional source master summary, automatically returning changed rows on repeat. full=true refreshes all rows. Efficient per-connection access. Open exactly one project (live), source (.logicx) or standard=true (template). Read several steps with {tool,args}, tool without logic_ prefix. Use @t1/@r1 style IDs within the session. delta returns changes since revision. page filters cached objects by section, query or within short ID. Preview with session, revision and steps, then commit with only session, plan and confirm. Use one disk score/production step with edits. For live steps use track switches, transport settings, visible mixer controls or batch/plugins/synth/notes/events/edit preview parameters. A single project step supports save or authorized loadVersion by verified ref or path and expectedDigest. Read detail by ref and optional path array. Checkpoint into a new directory for resume. Use the latest revision.",
+  "pulse combines one fresh snapshot, task and optional source master summary, automatically returning changed rows on repeat. full=true refreshes all rows. Efficient per-connection access. Open exactly one project (live), source (.logicx) or standard=true (template). Read several steps with {tool,args}, tool without logic_ prefix. Use @t1/@r1 style IDs within the session. delta returns changes since revision. page filters cached objects by section, query or within short ID. Preview with session, revision and steps, then commit with only session, plan and confirm. Use one disk score/production step with edits. For live steps use track switches, transport settings, visible mixer controls or batch/plugins/synth/notes/events/edit preview parameters. A single project step supports save or loadVersion by verified ref or path and expectedDigest. For a single user-approved switch in chat set userAuthorized=true at commit or use a scoped authorizeSwitch grant. Read detail by ref and optional path array. Checkpoint into a new directory for resume. Use the latest revision.",
   {
     project,
     source: file,
@@ -2198,6 +2188,7 @@ add(
     revision: str(64),
     plan: str(64),
     confirm,
+    userAuthorized: bool,
     directory: file,
     ref: str(64),
     path: array(str(128), 12),
@@ -2327,15 +2318,11 @@ export function validate(name: string, a: Args): string | undefined {
       restorePreview: "source expectedDigest restore",
       stage: "source confirm plan",
       apply: "source confirm revision expectedDigest closedOnly project",
-      authorize: "source project revision expectedDigest confirm",
       discard: "source confirm revision expectedDigest",
       recover: "source confirm expectedDigest",
-      revoke: "",
-      authorization: "",
     };
     if (Object.keys(a).some((k) => k !== "action" && !keys[command]?.split(" ").includes(k)))
       return "Only pass fields for the selected master action.";
-    if (["authorization", "revoke"].includes(command)) return;
     if (command === "prepare")
       return a.source && a.project && a.confirm === true
         ? undefined
@@ -2350,15 +2337,40 @@ export function validate(name: string, a: Args): string | undefined {
     if (command === "restorePreview") return a.restore ? undefined : "Choose a recovery point.";
     if (!a.confirm || (command !== "recover" && !a.revision))
       return "Confirm the master digest and exact revision.";
-    if ((command === "apply" || command === "authorize") && !!a.project === !!a.closedOnly)
+    if (command === "apply" && !!a.project === !!a.closedOnly)
       return "Choose a live project or explicitly specify closedOnly for a closed document.";
   }
+  if (name === "logic_project") {
+    if (a.action === "authorizeSwitch") {
+      if (!a.path || !a.expectedDigest || !a.project || !a.confirm || a.userAuthorized !== true)
+        return "Identify the source, destination and digest. Declare userAuthorized=true only with explicit chat approval.";
+      if (
+        Object.keys(a).some(
+          (k) =>
+            ![
+              "action",
+              "project",
+              "path",
+              "expectedDigest",
+              "confirm",
+              "userAuthorized",
+              "allowedPaths",
+            ].includes(k),
+        )
+      )
+        return "Use only the switch authorization fields.";
+    } else if (
+      a.allowedPaths !== undefined ||
+      (a.userAuthorized !== undefined && (a.action !== "loadVersion" || a.userAuthorized !== true))
+    )
+      return "Declare user authorization only on a project switch.";
+  }
   if (
-    name === "logic_project" &&
-    a.action === "authorizeSwitch" &&
-    (!a.path || !a.expectedDigest || !a.project || !a.confirm)
+    name === "logic_session" &&
+    a.userAuthorized !== undefined &&
+    (a.action !== "commit" || a.userAuthorized !== true)
   )
-    return "Identify the current project and exact other package with digest and confirm to request permission.";
+    return "Declare user authorization only on a switch commit.";
   if (name === "logic_events" && ["previewSequence", "applySequence"].includes(String(a.action))) {
     const count = ((a.noteRows as unknown[])?.length ?? 0) + ((a.remove as unknown[])?.length ?? 0);
     if (

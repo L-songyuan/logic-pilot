@@ -53,7 +53,7 @@ enum ControlMode {
     static let name = interactive ? "interactive" : "background"
     static let read: [String: Set<String>] = [
         "diagnostics": ["status", "summary", "events"],
-        "master": ["status", "preview", "restorePreview", "authorization"],
+        "master": ["status", "preview", "restorePreview"],
         "project": ["switchStatus"],
         "session": ["pulse", "open", "read", "page", "delta", "preview", "detail", "resume", "close"],
         "production": [
@@ -91,7 +91,7 @@ enum ControlMode {
         "bounce": ["inspect", "status"],
     ]
     static let allowed: [String: Set<String>] = [
-        "master": ["prepare", "stage", "discard", "apply", "recover", "authorize", "revoke"],
+        "master": ["prepare", "stage", "discard", "apply", "recover"],
         "masterReload": ["apply"],
         "session": ["commit", "checkpoint"],
         "workspace": ["relink", "create", "update", "attach", "apply", "restore", "accept"],

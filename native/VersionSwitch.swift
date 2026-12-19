@@ -10,14 +10,17 @@ extension Session {
         else {
             throw Problem("version_consent", "Require a verified local package digest and explicit project switch.")
         }
+        // A visible Logic window can already be frontmost. Never activate it
+        // ourselves, and recheck real user input before opening the target.
+        let alreadyActive = app.isActive
         func current() throws -> Window {
             refresh()
             let w = try allowProjectWrite(a, stopRequired: true)
-            guard !app.isActive, !app.isHidden, !w.temporaryProject, soleSurfaceProject(w),
+            guard alreadyActive || !app.isActive, !app.isHidden, !w.temporaryProject, soleSurfaceProject(w),
                 try Toolbar(w).toggle("record") == false,
                 w.element.ref("AXCloseButton")?.bool("AXEdited") == false
             else {
-                throw Problem("version_busy", "Use one saved, inactive, named project. Stop before switching.")
+                throw Problem("version_busy", "Use one visible, saved, named project. Stop before switching.")
             }
             try protectSwitch(a)
             return w
@@ -60,7 +63,9 @@ extension Session {
         var stable = 0
         let _ = waitFor(18, step: 180) { () -> Bool? in
             self.refresh()
-            if self.app.isTerminated || self.modalWindow != nil || self.app.isActive || self.app.isHidden {
+            if self.app.isTerminated || self.modalWindow != nil || (!alreadyActive && self.app.isActive)
+                || self.app.isHidden
+            {
                 return true
             }
             if let w = self.arrange, w.file?.resolvingSymlinksInPath().path == target.path,
@@ -90,7 +95,8 @@ extension Session {
             )
         }
         guard stable >= 3, let w = match, arrange?.key == w.key, soleSurfaceProject(w), modalWindow == nil,
-            !app.isActive, !app.isHidden, projectKey == w.projectRef,
+            alreadyActive || !app.isActive, !app.isHidden, projectKey == w.projectRef,
+            try Toolbar(w).toggle("play") == false, try Toolbar(w).toggle("record") == false,
             try SurfaceProjectFile.digest(target) == core
         else {
             info["retryWithoutInspection"] = false

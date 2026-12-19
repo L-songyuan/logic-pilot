@@ -433,31 +433,9 @@ struct NativeChecks {
             settled.str("status") == "verified" && settled.str("previousDigest") == next && settled.flag("swapped"))
         try offline.verify()
     }
-    static func reloadPermission() throws {
-        let source = "/Music/主工程.logicx"
-        let other = "/Music/其他工程.logicx"
-        let now = Date()
-        var presence = ReloadPresence()
-        try check("allow a brief reload gap", presence.permits(source: source, documents: [], now: now))
-        try check(
-            "same path can return during reload",
-            presence.permits(source: source, documents: [source], now: now.addingTimeInterval(34)))
-        try check(
-            "subsequent gap measured independently",
-            presence.permits(source: source, documents: [], now: now.addingTimeInterval(60)))
-        try check(
-            "late reappearance cannot restore an expired grant",
-            !presence.permits(source: source, documents: [source], now: now.addingTimeInterval(95)))
-        presence = ReloadPresence()
-        try check("reject unrelated document", !presence.permits(source: source, documents: [other], now: now))
-        try check(
-            "reject second document during reload",
-            !presence.permits(source: source, documents: [source, other], now: now))
-    }
     static func run() throws {
         try bounce341Checks()
         try archiveReuse()
-        try reloadPermission()
         try masterReload()
         try outputAudio()
         try edits()

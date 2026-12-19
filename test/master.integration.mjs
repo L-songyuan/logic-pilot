@@ -97,7 +97,7 @@ try {
     ).status,
     "refused",
   );
-  assert.equal((await c.call("master", { action: "authorization" })).consent, "none");
+  assert.equal((await c.call("project", { action: "switchStatus" })).consent, "none");
   await c.close();
   c = await connect(cli);
   assert.equal((await state()).revision, s.revision);

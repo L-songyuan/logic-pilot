@@ -59,17 +59,12 @@ export async function prepareCurrent(
 export function automaticReload(
   attached: string,
   scope: { kind: string; source: string; target: string; project: string } | undefined,
-  decision: unknown,
-  panelOnly: boolean,
 ) {
   return (
     !!scope &&
     !!attached &&
     scope.kind === "reload" &&
     scope.project === attached &&
-    scope.source === scope.target &&
-    !panelOnly &&
-    decision !== "pending" &&
-    decision !== "approved"
+    scope.source === scope.target
   );
 }
