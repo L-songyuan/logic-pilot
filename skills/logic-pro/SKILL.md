@@ -15,16 +15,16 @@ description: 用 Logic Pilot 操作本机 Logic Pro，创作、扒谱、完整�
 
 ## 在同一工程工作
 
-1. 打开中的工程先用 `logic_doctor`、`logic_state` 确认当前目标。新工程可从 `logic_template standard` 建立一份主工程。确认路径后直接 `logic_progress begin`，给 project、中文 title、total。正式制作加 goal=production，单项编辑或纯谱面按对应范围工作。协作窗自动出现，音乐轨直接用目标乐器，显示进度无需音频插件。
+1. 打开中的工程先用 `logic_doctor`、`logic_state` 确认当前目标。新工程可从 `logic_template standard` 建立一份主工程。确认路径后直接 `logic_progress begin`，给 project、中文 title、total。正式制作加 goal=production、incremental=true，单项编辑或纯谱面按对应范围工作。协作窗自动出现，音乐轨直接用目标乐器，显示进度无需音频插件。
 2. 用户查看 Logic 时照常制作。保留已有编辑，按相关轨道协调改动。前台和未保存标记都属于正常工作状态。实时操作用 `logic_session`，保存和深度编辑走[主工程](references/projects.md#主工程)。同一目标内可自主建恢复点、保存、试听、调整、重载和复核。换到另一工程由用户决定。接手或暂停请求及时响应。
-3. 每个里程碑用 `logic_progress update` 写简洁中文进展、trackStatus、版本与试听结论。用 milestone 附上阶段、方法、事件数和决定。一次提交多轨修改，更新用 delta、ifRevision，核对用 readBatch。失败时读回已完成部分，保留人工改动，从未完成的部分继续。
-4. 制作内的预览、摘要和 confirm 由你核对并执行。按本次任务使用已获准的声音和取音范围。后台优先，系统首次保存、设备与权限提示留给用户。用完临时选区、播放和独奏后恢复。正式验收通过后 `finish`，中途交接用 `finish` 加 handoff=true。
+3. 同一制作任务沿用一个连接和任务号。用 `logic_session pulse` 合并读取。每个里程碑用 `logic_progress update` 写简洁中文进展、trackStatus、版本与试听结论。用 milestone 附上阶段、方法、事件数和决定。一次提交多轨修改，更新用 delta、ifRevision，核对用 readBatch。失败时读回已完成部分，保留人工改动，从未完成的部分继续。
+4. 制作内的预览、摘要和 confirm 由你核对并执行。按本次任务使用已获准的声音和取音范围。后台优先，系统首次保存、设备与权限提示留给用户。用完临时选区、播放和独奏后恢复。分工时按难度选择推理强度，批量核对与整理用轻量或中等强度，复杂音色、疑难乐句与冲突复核按需提高。主控统一写入和操作走带。正式验收通过后 `finish`，中途交接用 `finish` 加 handoff=true。
 
 ## 按需打开手册
 
 - 完整制作、重制或扒带先读[十二阶段与验收](references/production.md)。只要音符、和弦、节奏或 MIDI 时读[扒谱](references/transcription.md)，按交付范围完成即可。
 - [操作地图](references/operations.md)列出工程、编辑器、混音、插件、演奏、路由与文件操作。用 `logic_dictionary operations` 读取当前版本动作和精确参数。
 - [乐器与演奏](references/instruments.md)按声音找乐器、奏法和控制方式。[效果器目录](references/effects.md)按听感选择处理器、参数、组合与自动化。实际菜单与本机目录优先。
-- [音色与曲线](references/sound-design.md)涵盖时变分析、鼓件、调制、波表、曲线和数值优化。[设备与插件](references/devices.md)涵盖控制台、预设、参数映射和实例。
+- [音色与曲线](references/sound-design.md)涵盖时变分析、鼓件、调制、波表、曲线和数值优化。[设备与插件](references/devices.md)涵盖控制台、预设、参数映射和实例。[本机预设库](references/banks.md)用于批量装配 AUSampler、Vital、原厂效果器和采样映射。
 - [工程编辑与接续](references/projects.md)包含主工程、片段、事件、版本和恢复。[监听与对照](references/listening.md)包含真实进程取音、分轨、盲听和测量。
 - 排查问题优先用 `logic_diagnostics summary` 和 `events`，见[诊断记录](references/projects.md#诊断记录)。CLI 位于 `~/Library/Application Support/Logic Pilot/server/logic-pilot`，跨步骤的短计划与取音凭据使用同一 MCP 连接。

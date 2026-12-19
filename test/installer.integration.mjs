@@ -75,8 +75,28 @@ try {
     assert.ok(inventory.find((t) => t.name === name));
   assert.ok(inventory.find((t) => t.name === "logic_sync"));
   assert.ok(existsSync(join(skill, "SKILL.md")));
-  for (const name of ["devices", "projects", "listening", "transcription", "sound-design"])
-    assert.ok(existsSync(join(skill, "references", name + ".md")));
+  for (const name of [
+    "devices",
+    "projects",
+    "listening",
+    "transcription",
+    "sound-design",
+    "effects",
+    "instruments",
+    "operations",
+    "production",
+    "banks",
+  ]) {
+    const doc = readFileSync(join(skill, "references", name + ".md"), "utf8");
+    assert.equal(doc, readFileSync(join(root, "skills/logic-pro/references", name + ".md"), "utf8"));
+    assert.match(doc, /^# /);
+    if (name === "production")
+      for (const heading of ["十二阶段", "实际响应", "全曲回听与覆盖", "从参考到交付"])
+        assert(doc.includes("# " + heading));
+    if (name === "operations")
+      for (const heading of ["工程、轨道与编排", "混音与插件", "长并轨与素材"])
+        assert(doc.includes("# " + heading));
+  }
   for (const name of ["contour.py", "compare.py"]) {
     assert.deepEqual(
       readFileSync(join(skill, "scripts", name)),

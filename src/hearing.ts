@@ -202,6 +202,9 @@ export class Hearing {
   proof(receipt: unknown, project: unknown): Args {
     return structuredClone(this.take(receipt, project).meta);
   }
+  breakSoloChain() {
+    this.sets.invalidate();
+  }
   clear() {
     this.pending.clear();
     this.sets.clear();
@@ -364,9 +367,27 @@ export class Hearing {
   private readonly driver: typeof native;
   constructor(driver: typeof native = native) {
     this.driver = driver;
-    this.sets = new AuditionSets(driver, (a, s, g) => this.call(a, s, g));
+    this.sets = new AuditionSets(
+      driver,
+      (a, s, g, deferSolo) => this.call(a, s, g, deferSolo),
+      (reports, keys) => {
+        let count = 0;
+        for (const r of reports) {
+          const take = this.takes.get(String(r.receipt));
+          if (
+            take &&
+            take.until > Date.now() &&
+            take.meta.project === r.project &&
+            take.meta.sha256 === r.sha256 &&
+            this.evidence.controlledSolo(take.meta, keys)
+          )
+            count++;
+        }
+        return count;
+      },
+    );
   }
-  async call(a: Args, signal?: AbortSignal, guard = false): Promise<Outcome> {
+  async call(a: Args, signal?: AbortSignal, guard = false, deferSolo = false): Promise<Outcome> {
     const { project, bar, durationMs } = a;
     if (a.action === "localFile") {
       try {
@@ -474,7 +495,7 @@ export class Hearing {
       const receipt = checkOutput(known.status, r, a);
       if (a.retain === true) {
         this.keep(receipt, String(_audio), r, a.localOnly === true);
-        if (!a.localOnly)
+        if (!a.localOnly && !deferSolo)
           this.evidence.capture(this.proof(receipt, a.project), Number(durationMs) > 12000 ? 0 : undefined);
       }
       if (a.localOnly === true)

@@ -26,16 +26,25 @@
 ## 多段、分轨与参考
 
 - `logic_hear planSet` 指定 project 与 clips，每段选 bar、可选 beat 和 absoluteTick、durationMs，若仅听目标轨同时给 soloTrack 和 expectedName。1 至 6 段，总时长不超过 30 秒。检查每段及原独奏状态，`auditionSet` 用返回的 plan、project、expectedPID、confirm、includeAudio、allowSound、allowCapture、allowSystemPrompt。临时切独奏还须 allowSolo。独奏可能改变保存指示，恢复后核实现场，制作任务按需要保存。发送和返回仍会经过实际工程输出。
-- 单段连续 12 秒以上用 status 和 audition 或 listen，明确 `retain:true` 才能获取。最长 60 秒，另受 576 万帧上限限制。首段给 nextFrame；按其值使用 readTake 的 firstFrame、project、receipt、includeAudio、confirm 获取后续 WAV，直至 nextFrame 为 null。逐段核对帧位置和哈希，完整摘要在 fullTake 中。读取不会再播放。
+- 单段连续 12 秒以上用 status 和 audition 或 listen，明确 `retain=true` 才能获取。最长 60 秒，另受 576 万帧上限限制。首段给 nextFrame。按其值使用 readTake 的 firstFrame、project、receipt、includeAudio、confirm 获取后续 WAV，直至 nextFrame 为 null。逐段核对帧位置和哈希，完整摘要在 fullTake 中。读取不会再播放。
 - 参考对照用 `logic_listen preview`，指定 project 和两段 clips。一段给 path 并标记 origin 为 reference_file 或 offline_render，另一段使用同项目的 retained receipt。先检查 sources 的各段来源和 matched。混合来源只作明示对照，不可把参考音频标作实际工程。
+
+## 全曲回听怎么记
+
+- **音乐段落**　例如全曲有 20 个段落，可按乐句边界逐段记声部、参考位置、实际听到的差异和决定。过门跨录音边界时，另听带前后文的短段。
+- **连续录音**　把同一版本全混回录的起点和时长放回时间轴，合并重叠，检查开头到尾音的空隙。五段长录音可以覆盖 20 个段落。录音分块只用于传输，逐段听过的范围另记。
+- **验收区间**　每个 `sections` 区间关联一张起点落在区间内的全混回执。这项检查只核对取音起点。若按 20 个段落提交 20 个区间，逐一核对起点，补听缺少凭据的位置。
+- **分组**　按实际输出、总线和返回确认听到的成员。标清独奏、真实分组或离线合成。只有单轨录音时，组压缩、侧链和共享混响仍待工程实听。
 
 ## 参考对齐与候选复核
 
 仅在复刻、音色匹配、混音或母带对比时展开。选择相同音乐位置，记录各自起点、时长、速度图和来源。做单变量对照，先核对独奏与分组，再判断全混和母带。修改后在授权范围内复听同一区间，保留能回退的版本。
 
+- **先查起播时差。** 重录同一演奏时，用未改动声部的多个清晰起音核对首、中、尾。若各处相差近似固定且相关峰唯一，整段只平移一次，比较共同区间，保留原始与对齐后的结果。若差值逐渐增大，查采样率和速度图。只有个别音抢拍或拖拍时，听声部间的律动再决定是否改 MIDI。
+- **等响 A/B 与交付响度分开。** 同一乐句先用固定监听增益补偿两版响度差，交替听起音、层次和空间。撤去补偿后听实际输出，比较段落动态。记录目标 LUFS 和真峰值上限，再列最终全曲实测综合响度、真峰值与限制器动作。目标未定时按音乐需要取舍。逐窗追平 RMS 容易抹掉强弱变化。
 - 先核对干声、湿声、发送、返回、总线和输出的实际声道。检查 `logic_score inspect` 的输入输出声道数与 `stereoConflicts`。未暴露的插件或隐藏路由保留未知。比较 M/S 能量、左右相关性、延时、相位和折叠单声道后的低频与主体。避免为了追求侧声道比例而机械加宽。必要时单独核对频段宽度、Haas 延时、微调制与早期反射。
 - 通过混响衰减、频段阻尼、回声节奏与闪避曲线区分空间和延音。对遮蔽问题先检查音量与编排，再决定是否用动态 EQ、并行或多频段压缩。母带比较使用短时和综合响度、峰均比、真峰值与瞬态保持情况，软削波、饱和及限制器逐个旁通核对。
-- 对已获准在本地分析的两个短文件，可选 [compare.py](../scripts/compare.py)。从技能目录运行 `python3 -B scripts/compare.py "A.wav" "B.wav" --start-a 0 --start-b 0 --seconds 2`。需 NumPy、SciPy、SoundFile。已有缓存时也可把解释器替换为 `uv run --offline --no-project --python 3.12 --with numpy --with scipy --with soundfile python -B`。不要求将工程取音另存文件；仅有保留凭据时直接使用 MCP。脚本不播放、不输出音频，无法凭文件验证 Logic 来源。
+- 对已获准在本地分析的两个短文件，可选 [compare.py](../scripts/compare.py)。从技能目录运行 `python3 -B scripts/compare.py "A.wav" "B.wav" --start-a 0 --start-b 0 --seconds 2`。需 NumPy、SciPy、SoundFile。已有缓存时也可把解释器替换为 `uv run --offline --no-project --python 3.12 --with numpy --with scipy --with soundfile python -B`。只有保留凭据时直接使用 MCP。脚本不播放、不输出音频，无法凭文件验证 Logic 来源。
 - 两个文件采用相同采样率，单或双声道，每段 0.1–20 秒且 4096–1500000 帧。默认不移动信号。相同演奏的时延排查可加 `--max-lag-ms 25`。正的 `lagSamples` 表示 B 较晚，`appliedShiftSamples` 才是实际对齐量。弱相关、周期性歧义或搜索边界会标为 `alignment=uncertain` 并保留原时序。跨音色时优先用起音对齐。DTW 可辅助定位局部偏差，保留未拉伸的试听对照，避免掩盖节奏错误。
 - `a`、`b` 是对齐区间原始电平与声场指标。立体声的 `sideFractionByHz` 按频段给出侧声道能量占比，能量过低时返回空值。多分辨率 STFT 频谱收敛度、对数幅度与 Mel 误差、振幅包络和正向起音误差在整体 RMS 归一化后计算。数值小只说明对应特征更近，不能替代 LUFS 等响试听、真峰值检查或音乐判断。大量候选可在一个本地 Python 进程内复用 `compare(a,b,rate)` 与 `envelope(x,rate)`，传入形如（帧，声道）的浮点数组。按需另查谱余弦、泛音、共振峰和瞬时音高轨迹。
 - 复核正常速度、慢放、循环以及分频段、左右、Mid、Side 听感。按主工程流程保存、同路径重载及回读。正式交付先做[响应测试与全曲回查](production.md)。

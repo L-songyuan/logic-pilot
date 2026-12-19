@@ -57,11 +57,13 @@ enum TemplatePackage {
         } else if a.flag("requireSaved") || action != "inspect" {
             try ensureSaved(source)
         }
-        let before = try Archive.digest(source)
+        let before = try Archive.inventory(source)
         if archive && a.str("diskSnapshot") != before.key { throw Problem("disk_changed", "Disk snapshot changed.") }
         let core = try SurfaceProjectFile.digest(source)
         var report: Obj = [
-            "digest": before.key, "projectDataSHA256": core, "files": before.count, "bytes": before.bytes,
+            "digest": before.key, "payloadDigest": before.durable,
+            "autosaveState": try MasterReload.cacheState(source), "projectDataSHA256": core, "files": before.count,
+            "bytes": before.bytes,
         ]
         if action == "inspect" { return observed(report) }
         guard a.flag("confirm"), a.str("expectedDigest") == before.key,

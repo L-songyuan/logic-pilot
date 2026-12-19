@@ -32,9 +32,39 @@ enum MasterReload {
             .prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
+    // A Logic journal is never treated as an empty document. Only a known,
+    // clean, live owner can checkpoint and settle one on controlled close.
+    static func cacheState(_ url: URL) throws -> String {
+        let base = url.appendingPathComponent("Alternatives/000/Autosave")
+        guard fm.fileExists(atPath: base.path) else { return "none" }
+        let names = try fm.contentsOfDirectory(atPath: base.path).filter { $0 != ".dummy" }
+        if names.isEmpty { return "none" }
+        var song = false
+        for name in names {
+            guard
+                name.range(
+                    of: #"^\d{4}-\d{2}-\d{2} \d\d:\d\d:\d\dZ\.(displayData|songData|pluginData)$"#,
+                    options: .regularExpression) != nil
+            else { return "unknown" }
+            let child = base.appendingPathComponent(name)
+            let info = try child.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey])
+            if info.isSymbolicLink == true { return "unknown" }
+            if child.pathExtension == "pluginData" {
+                guard info.isDirectory == true, try fm.contentsOfDirectory(atPath: child.path).isEmpty else {
+                    return "plugin"
+                }
+            } else {
+                guard info.isRegularFile == true else { return "unknown" }
+                if child.pathExtension == "songData" { song = true }
+            }
+        }
+        return song ? "journal" : "display"
+    }
+
     struct Pair {
         let master, staged: URL
-        let before, next: String
+        var before: String
+        let next: String
         let original, replacement: Node
         let closedOnly: Bool
 
@@ -94,7 +124,8 @@ enum MasterReload {
             else { throw Problem("master_changed", "A project or workspace directory was replaced.") }
         }
 
-        private func verify(_ url: URL, digest: String) throws -> String {
+        var savedJournal = false
+        private func verify(_ url: URL, digest: String, allowJournal: Bool = false) throws -> String {
             guard try Archive.digest(url).key == digest else {
                 throw Problem(
                     "master_changed", "Package contents changed. Reinspect both versions before continuing.")
@@ -102,18 +133,20 @@ enum MasterReload {
             let alternatives = url.appendingPathComponent("Alternatives")
             let choices = try fm.contentsOfDirectory(atPath: alternatives.path)
                 .filter { !$0.isEmpty && $0.allSatisfy(\.isNumber) }
-            let autosave = alternatives.appendingPathComponent("000/Autosave")
-            guard choices == ["000"],
-                try !fm.fileExists(atPath: autosave.path)
-                    || fm.contentsOfDirectory(atPath: autosave.path).allSatisfy({ $0 == ".dummy" })
-            else { throw Problem("master_pending", "Multiple alternatives or a pending autosave require review.") }
+            let state = try MasterReload.cacheState(url)
+            guard choices == ["000"], state == "none" || (allowJournal && ["display", "journal"].contains(state))
+            else {
+                throw Problem(
+                    "master_pending", "Inspect alternative count and pending autosave before exchange.",
+                    ["autosaveState": state, "alternatives": choices.count])
+            }
             return try SurfaceProjectFile.digest(url)
         }
 
         @discardableResult func verify(swapped: Bool = false) throws -> String {
             try checkNodes(swapped: swapped)
-            _ = try verify(staged, digest: swapped ? before : next)
-            let core = try verify(master, digest: swapped ? next : before)
+            _ = try verify(staged, digest: swapped ? before : next, allowJournal: swapped && savedJournal)
+            let core = try verify(master, digest: swapped ? next : before, allowJournal: !swapped && savedJournal)
             try checkNodes(swapped: swapped)
             return core
         }
@@ -148,15 +181,26 @@ enum MasterReload {
     }
 
     static func handle(_ a: Obj, authorize: () throws -> Void) throws -> Obj {
-        let pair = try Pair(a)
+        var pair = try Pair(a)
         let host = try LogicHost(a, pair)
+        if !pair.closedOnly, ["display", "journal"].contains(try cacheState(pair.master)) {
+            try host.ready()
+            guard let s = host.session, let w = s.arrange, try Archive.matches(a.require("autosaveCheckpoint"), w)
+            else {
+                throw Problem("checkpoint_changed", "A saved live journal requires an intact checkpoint.")
+            }
+            pair.savedJournal = true
+        }
         let sample = pair.closedOnly ? nil : VisibilitySample()
         var out = try perform(pair, host: host, authorize: authorize)
+        if pair.savedJournal { out["autosaveCheckpoint"] = a.str("autosaveCheckpoint") }
         sample?.annotate(&out)
         return out
     }
 
-    static func perform(_ pair: Pair, host: Host, authorize: () throws -> Void) throws -> Obj {
+    static func perform(_ original: Pair, host: Host, authorize: () throws -> Void) throws -> Obj {
+        var pair = original
+        let durable = pair.savedJournal ? try Archive.inventory(pair.master).durable : nil
         var closeSent = false
         var closed = false
         var swapped = false
@@ -185,6 +229,19 @@ enum MasterReload {
             if !pair.closedOnly { try host.closeClean { closeSent = true } }
             try host.requireClosed()
             closed = true
+            if let durable = durable {
+                let now = try Archive.inventory(pair.master)
+                guard now.durable == durable else {
+                    throw Problem("master_changed", "Document data changed on close. Both versions retained.")
+                }
+                if now.key != pair.before {
+                    guard try cacheState(pair.master) == "none" else {
+                        throw Problem("master_pending", "Inspect the changed journal after close.")
+                    }
+                    pair.before = now.key
+                    pair.savedJournal = false
+                }
+            }
             try pair.verify()
             try host.requireClosed()
             try pair.exchange()
@@ -393,7 +450,11 @@ extension MasterReload {
             var stable = 0
             repeat {
                 ms(180)
-                try inspect(s)
+                do { try inspect(s) } catch let e as Problem where e.code == "master_windows" {
+                    // No further commands are sent while the host rebuilds AX.
+                    stable = 0
+                    continue
+                }
                 if let w = s.arrange, let url = w.file {
                     guard s.soleSurfaceProject(w), try MasterReload.canonical(url.path).path == pair.master.path
                     else {

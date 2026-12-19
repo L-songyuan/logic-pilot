@@ -55,8 +55,11 @@ enum ControlMode {
         "diagnostics": ["status", "summary", "events"],
         "master": ["status", "preview", "restorePreview", "authorization"],
         "project": ["switchStatus"],
-        "session": ["open", "read", "page", "delta", "preview", "detail", "resume", "close"],
-        "production": ["workflow", "plan", "preview", "resume", "audit", "feedback", "previewDelivery"],
+        "session": ["pulse", "open", "read", "page", "delta", "preview", "detail", "resume", "close"],
+        "production": [
+            "workflow", "storage", "previewArchive", "previewCleanup", "previewRestore", "plan", "preview", "resume",
+            "audit", "feedback", "previewDelivery",
+        ],
         "dictionary": ["logic", "effects", "units", "operations", "presets"],
         "score": [
             "inspect", "events", "parameters", "automation", "compare", "preview", "verify", "verifyVersion",
@@ -85,7 +88,7 @@ enum ControlMode {
         "history": ["list"], "events": ["list", "capture", "previewInsert", "previewDelete", "previewSequence"],
         "live_midi": ["ports"],
         "batch": ["preview"],
-        "bounce": ["inspect"],
+        "bounce": ["inspect", "status"],
     ]
     static let allowed: [String: Set<String>] = [
         "master": ["prepare", "stage", "discard", "apply", "recover", "authorize", "revoke"],
@@ -108,7 +111,7 @@ enum ControlMode {
             "previousMarker", "nextMarker",
         ],
         "midi": ["compose", "transform"], "notes": ["rebuild", "applySync", "applyPatch"],
-        "production": ["build", "deliver", "probe", "certify"],
+        "production": ["archive", "cleanup", "restore", "build", "deliver", "probe", "certify"],
         "dictionary": ["probe", "convert"],
         "score": ["commit", "exportMidi"],
         "project": [

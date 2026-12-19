@@ -9,6 +9,13 @@
 5. 用户更改了草稿的父版本时，优先保存用户编辑并保留双方版本，按最新源重建差异。中断时查 status，recoveryRequired 用 recover 加 source、当前 digest 和 confirm 对账。舍弃草稿用 discard 加 revision 和主工程摘要。恢复最近两次换入前的状态用 restorePreview、stage、apply。草稿、恢复点与实际载入各有回读。
 6. 正式交付按[十二阶段与验收](production.md)使用实际取音和可逆实验。只交接当前进度时用 finish 加 handoff=true。工具的 confirm 表示操作者已经核对意图。优先主动完成当前制作范围里的步骤。
 
+## 连续工作与中断恢复
+
+- 一次任务用一个 MCP 连接。脚本化批处理可运行已安装的 `logic-pilot script`，向同一进程每行发送一条 JSON，如 `{"tool":"production","args":{"action":"workflow"}}`，逐行读回，再用返回的标识处理下一步。将音频送回模型时优先用原 MCP 连接。凭据、预览和任务各自属于发起它的进程。
+- `logic_session pulse` 合并工程、走带、轨道、片段和协作状态。传同一路径 source 时附主工程摘要。重复读取看 changes 内同一 ID 的行，首读或顺序变化时使用返回的完整列表。缺基线用 full=true。新连接先查 progress status 和 master status，沿用主工程及草稿，取得新 project 再绑定。阶段间用 update。
+- 保存前用 prepare。若 saveSent=false，结合已保存状态、焦点窗口、路径、临时标记、控制台和菜单可用性定位原因。先保全内存编辑，处理实际冲突后继续。遇到保存对话框选保留修改的路径。
+- 同路径切换中断看 swapped、recoveryRequired、reattachPending。使用原任务的 recover 对账，await_window 时保留任务等待窗口稳定，再执行 recover。reattached 后更新 project 和轨道引用。preserve_live_edits 时核对人工改动再继续。已保存文档的可识别自动保存记录由服务先做检查点，插件状态或未知记录留在原处供复核。
+
 ## 诊断记录
 
 1. 用 `logic_diagnostics status` 检查版本、是否启用和本连接漏记数。历史审查从 `{"action":"summary","hours":24}` 开始。指定作品时可加已知的 source 绝对工程路径，或用摘要中已有的 projectKey。未指定时先看 problems、frequent、slowest、recent 和 phases，按 run、task、sessionKey、tool 缩小范围。run 是服务连接或 CLI 进程，不能当成聊天编号。

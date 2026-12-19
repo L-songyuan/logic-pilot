@@ -132,7 +132,7 @@ export function compactWrite(out: Outcome, details: Details, plan?: string): Out
   const ref = details.hold(out);
   const evidence = fields(
     out,
-    "source inLogic audioVerified savedByLogic packageWritten diskOnly output outputDigest candidateSHA256 resumeFile project code warnings range sequences pending partial digest projectDataSHA256 readyForReview readyForDelivery productionAccepted blockers packageChecked delivered target evidence",
+    "source inLogic audioVerified savedByLogic packageWritten diskOnly output outputDigest candidateSHA256 sampler resumeFile project code warnings range sequences pending partial digest projectDataSHA256 readyForReview readyForDelivery productionAccepted blockers packageChecked delivered target evidence",
   );
   const result: Outcome = { status: out.status, ...evidence, ref, plan };
   if (!ref) result.detailUnavailable = true;

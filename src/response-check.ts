@@ -2,6 +2,7 @@
 // come from real Logic. The only exposed result is numerical response evidence.
 import type { Args } from "./catalog.ts";
 import { type Outcome } from "./bridge.ts";
+import { alignTakes } from "./response-alignment.ts";
 import { sampleProof, startTick, clockSeconds, type ResponseKind } from "./native-quality.ts";
 import type { Hearing } from "./hearing.ts";
 import { type Score, projectModel, describeTrack } from "./score-format.ts";
@@ -65,6 +66,29 @@ export function response(a: Meter, b: Meter, c: Meter) {
   return { delta, drift, passed: drift <= 0.12 && delta > Math.max(0.012, drift * 3) };
 }
 
+type TrialTake = { bytes: Buffer; meta: Args };
+export function compareTrial(takes: TrialTake[]) {
+  insist(takes.length === 3, "Require baseline, changed and restored captures.");
+  const assess = (x: TrialTake[]) =>
+    response(...(x.map((r) => features(r.bytes, r.meta)) as [Meter, Meter, Meter]));
+  const raw = assess(takes);
+  const alignment = alignTakes(takes);
+  if (!alignment.accepted || alignment.offsets.every((v) => v === 0)) return { ...raw, raw, alignment };
+  const base = Math.min(...alignment.offsets);
+  const cropped = takes.map(({ bytes, meta }, i) => {
+    const start = 44 + 4 * (alignment.offsets[i] - base),
+      size = 4 * alignment.commonFrames;
+    const data = Buffer.concat([bytes.subarray(0, 44), bytes.subarray(start, start + size)]);
+    data.writeUInt32LE(size + 36, 4);
+    data.writeUInt32LE(size, 40);
+    return { bytes: data, meta: { ...meta, frames: alignment.commonFrames, sha256: sha(data) } };
+  });
+  try {
+    return { ...assess(cropped), raw, alignment };
+  } finally {
+    for (const t of cropped) t.bytes.fill(0);
+  }
+}
 export function target(
   m: Score,
   edit: Args,
@@ -157,6 +181,13 @@ export async function runProbe(a: Args, h: Hearing, call: Driver, signal?: Abort
     swapped = false,
     started = false;
   let failure: Outcome | undefined;
+  const takes: TrialTake[] = [];
+  let phase = "preflight";
+  let originalCore: unknown;
+  let originalPayload: unknown;
+  const eligible = (x: Outcome) => ["display", "journal", "none"].includes(String(x.autosaveState));
+  const matches = (x: Outcome, core: unknown, payload: unknown) =>
+    x.projectDataSHA256 === core && !!payload && x.payloadDigest === payload && eligible(x);
   const source = String(a.source),
     edit = (a.edits as Args[])[0];
   const requireResult = (r: Outcome, state = "verified") => {
@@ -182,6 +213,9 @@ export async function runProbe(a: Args, h: Hearing, call: Driver, signal?: Abort
     );
     const file = await packageInfo(source, true, signal);
     insist(file.digest === initial.digest, "Refresh the saved master.");
+    originalCore = file.projectDataSHA256;
+    originalPayload = file.payloadDigest;
+    insist(eligible(initial), "Review pending plug-in data or an unknown journal before the trial.");
     const m = projectModel(file.bytes);
     const at = {
       bar: a.bar,
@@ -190,7 +224,7 @@ export async function runProbe(a: Args, h: Hearing, call: Driver, signal?: Abort
     };
     const begin = startTick(m, at),
       kind = target(m, edit, begin, Number(a.durationMs));
-    const plan = await run("preview", { expectedDigest: file.digest, edits: [edit] });
+    let plan = await run("preview", { expectedDigest: file.digest, edits: [edit] });
     insist(plan.candidateSHA256 !== file.projectDataSHA256, "The proposed test makes no change.");
     let device: unknown, identity: unknown;
     async function take(core: unknown) {
@@ -244,17 +278,30 @@ export async function runProbe(a: Args, h: Hearing, call: Driver, signal?: Abort
             startTick(m, proof.at) === begin,
           "Use matching saved Logic captures.",
         );
-        return features(take.bytes, take.meta);
+        takes.push({ bytes: Buffer.from(take.bytes), meta: take.meta });
       } finally {
         if (out.receipt) await h.call({ action: "forget", project, receipt: out.receipt, confirm: true });
       }
     }
     started = true;
-    const before = await take(file.projectDataSHA256);
+    phase = "baseline";
+    await take(file.projectDataSHA256);
+    const fresh = await run("status");
+    insist(
+      !fresh.pending && !fresh.recoveryRequired && matches(fresh, originalCore, originalPayload),
+      "Check the saved master after baseline playback.",
+    );
+    if (fresh.digest !== file.digest) {
+      const revised = await run("preview", { expectedDigest: fresh.digest, edits: [edit] });
+      insist(revised.candidateSHA256 === plan.candidateSHA256, "The probe target changed.");
+      plan = revised;
+    }
+    phase = "stage";
     async function exchange(p: Outcome, digest: unknown, expected: unknown, cleanup = false) {
       const draft = await run("stage", { plan: p.plan, confirm: true }, cleanup);
       staged = draft.revision;
       insist(draft.candidateSHA256 === expected && draft.digest === digest, "Staged content changed.");
+      phase = cleanup ? "restoring" : "applying";
       const result = await run(
         "apply",
         { project, expectedDigest: digest, revision: staged, confirm: true },
@@ -268,24 +315,36 @@ export async function runProbe(a: Args, h: Hearing, call: Driver, signal?: Abort
       project = result.project;
       return result;
     }
-    const variant = await exchange(plan, file.digest, plan.candidateSHA256);
+    const variant = await exchange(plan, fresh.digest, plan.candidateSHA256);
     swapped = true;
-    recovery = (variant.recoveryPoints as Args[])?.find((r) => r.digest === file.digest)?.id;
+    recovery = (variant.recoveryPoints as Args[])?.[0]?.id;
     insist(recovery, "Locate the original checkpoint.");
-    let changed: Meter;
+    phase = "changed";
     try {
-      changed = await take(variant.projectDataSHA256);
+      await take(variant.projectDataSHA256);
     } finally {
       // A cancellation can still restore our *exact* variant. The normal
       // cooperation, path, dirty and version checks also run on this path.
-      const restore = await run("restorePreview", { restore: recovery, expectedDigest: variant.digest }, true);
-      const original = await exchange(restore, variant.digest, file.projectDataSHA256, true);
-      restored = original.digest === file.digest;
+      phase = "restore_preview";
+      const now = await run("status", {}, true);
+      insist(
+        !now.pending && !now.recoveryRequired && matches(now, variant.projectDataSHA256, variant.payloadDigest),
+        "Review live edits before restoring.",
+      );
+      const restore = await run("restorePreview", { restore: recovery, expectedDigest: now.digest }, true);
+      const original = await exchange(restore, now.digest, file.projectDataSHA256, true);
+      restored = matches(original, originalCore, originalPayload);
       insist(restored, "Verify the restored package.");
     }
     signal?.throwIfAborted();
-    const after = await take(file.projectDataSHA256);
-    const result = response(before, changed, after);
+    phase = "restored";
+    await take(file.projectDataSHA256);
+    const final = await run("status");
+    insist(
+      !final.pending && !final.recoveryRequired && matches(final, originalCore, originalPayload),
+      "Review the restored master and current receipt.",
+    );
+    const result = compareTrial(takes);
     if (result.passed)
       h.evidence.addResponse({
         ...kind,
@@ -311,7 +370,38 @@ export async function runProbe(a: Args, h: Hearing, call: Driver, signal?: Abort
         "A/B/A response in a real Logic excerpt. Delta must exceed repeat drift. Artistic fidelity requires listening.",
     };
   } catch (e) {
+    let draftReleased = false;
+    if (
+      staged &&
+      !swapped &&
+      !failure?.swapped &&
+      !failure?.closeSent &&
+      !failure?.recoveryRequired &&
+      phase === "applying" &&
+      failure?.status === "refused"
+    ) {
+      try {
+        const cur = await call("master", { action: "status", source });
+        if (cur.revision === staged && !cur.recoveryRequired && matches(cur, originalCore, originalPayload)) {
+          const release = await call("master", {
+            action: "discard",
+            source,
+            expectedDigest: cur.digest,
+            revision: staged,
+            confirm: true,
+          });
+          if (release.status === "verified") {
+            draftReleased = true;
+            staged = undefined;
+          }
+        }
+      } catch {
+        /* Expose the exact draft if cleanup is not safe. */
+      }
+    }
     return {
+      phase,
+      draftReleased,
       status: started ? "partial" : "refused",
       code: started ? "probe_interrupted" : "probe_preflight",
       message: String(e).slice(0, 350),
@@ -323,8 +413,18 @@ export async function runProbe(a: Args, h: Hearing, call: Driver, signal?: Abort
       recovery,
       staged,
       issue: failure?.code,
+      cause: failure?.code,
+      next: restored
+        ? "Original restored. Recheck the audition window."
+        : swapped || failure?.swapped || failure?.closeSent
+          ? "Read master status and reconcile the recorded exchange. Preserve live edits."
+          : staged
+            ? "Check the retained trial draft."
+            : "Original unchanged. Refresh the source before a new trial.",
       stopConfirmed: (failure?.details as Args)?.stopConfirmed,
       retryWithoutInspection: false,
     };
+  } finally {
+    for (const t of takes) t.bytes.fill(0);
   }
 }

@@ -36,3 +36,8 @@
 - 当前 MCP 未直接封装的动作，在已有的交互范围内可用菜单、命令搜索、按键绑定、窗口控件、插件自绘界面和手势。menu invoke、commands refresh/invoke、ui 的读写、选取、按下、展开、增减、显示菜单、窗口控制、执行辅助功能动作，options 枚举和选择，key、gesture 的点按、双击、三击、右键、悬停、拖动、滚动与按住。后台制作同时可用受支持的 AX 定向设值、原生工程编辑和控制台。选择当前会话能执行的路径。
 - 文件与音频。files 与 transfer 做文件选择、导入导出、首次保存和独立副本。bounce 支持检查、设置和原生并轨。确认定位区、循环、尾音、离线或实时、采样率、位深、格式、归一化与抖动。audio 检查文件、测量和预听。reference、match、listen、hear、mix 用于分析、候选实验、工程回听和交付检查。独立 MIDI、XML、音频与混音文件可在制作中作为交换材料，最终声音回到 Logic。
 - 旧工程里已有的 Pilot Bridge、Pilot MIDI、Pilot Rack 及 curve 通过对应旧版接口维护。正式制作直接插入选定音源与效果，进度通过独立协作面板显示。
+
+## 长并轨与素材
+
+- 在已获准的交互流程中用 logic_bounce render 或 logic_files save 提交音频。实时并轨传 allowSound=true。已知长度可给 expectedFrames，deadlineSeconds 默认 3600。收到 bounceId 后用 `logic_bounce status` 查同一任务，允许跨连接继续。accepted、rendering、stable、completed 分别表示已受理、渲染中、文件稳定、最终解码核验通过。超时或结果不明先核对原文件和面板，避免重复提交。
+- 用 logic_production storage 传 source，可加 workDir。归档会选取工程所在目录和 workDir 内可验证的外部音频，采样库在工程目录外时把 workDir 指向该库。检查 copies 和 reviewCount。归档用 previewArchive → archive，给目录和最新 expectedDigest，在新目录保存副本并复核 Archive.json。清理插件生成的试听副本用 previewCleanup → cleanup，恢复用 previewRestore → restore。指定 workDir 下的相对 files，恢复时附 quarantine。执行时交回 plan 和 confirm=true。隔离保留数据，占用空间不变。

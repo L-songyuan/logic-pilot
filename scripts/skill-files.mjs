@@ -4,6 +4,7 @@ export const skillFiles = [
   "agents/openai.yaml",
   "references/projects.md",
   "references/production.md",
+  "references/banks.md",
   "references/operations.md",
   "references/instruments.md",
   "references/effects.md",

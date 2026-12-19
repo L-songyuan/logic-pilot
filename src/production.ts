@@ -1,3 +1,5 @@
+import { storage } from "./storage.ts";
+import { samplerDependencies } from "./score-bank.ts";
 import { workflow } from "./workflow.ts";
 import { nativeQuality, sampleProof } from "./native-quality.ts";
 import { loadBook } from "./master-state.ts";
@@ -239,7 +241,19 @@ export async function auditPackage(input: Package, m: Score, signal?: AbortSigna
   const meta = JSON.parse(
     (await exec("/usr/bin/plutil", ["-convert", "json", "-o", "-", "--", file], { maxBuffer: 4194304 })).stdout,
   );
+  const sampler = await samplerDependencies(m, signal);
+  if (sampler.instruments)
+    add(
+      "samplerDependencies",
+      sampler.invalid > sampler.unsupported || sampler.missing
+        ? "missing"
+        : sampler.unsupported || sampler.uncoveredNotes
+          ? "review"
+          : "ok",
+      sampler,
+    );
   const assets = (meta.AudioFiles ?? []) as string[];
+  const placed = new Set(m.clips.filter((c) => c.audio).map((c) => c.audio!.key)).size;
   insist(Array.isArray(assets) && assets.length <= 20000, "Unsupported media inventory.");
   const missingMedia: string[] = [],
     external: string[] = [];
@@ -280,11 +294,13 @@ export async function auditPackage(input: Package, m: Score, signal?: AbortSigna
     "assets",
     missingMedia.length
       ? "missing"
-      : external.length || dependencies.length || assets.length !== m.rs.filter((x) => x.tag === "lFuA").length
+      : external.length || dependencies.length || assets.length !== placed
         ? "review"
         : "ok",
     {
       declared: assets.length,
+      placed,
+      fileRecords: m.rs.filter((x) => x.tag === "lFuA").length,
       missingMedia,
       external,
       otherDependencies: dependencies,
@@ -380,7 +396,19 @@ async function audit(input: Package, m: Score, a: Args, h: Hearing, signal?: Abo
   }
   const health = await hostCheck(m, live?.status === "verified", signal);
   if (health) checks.push(health);
-  const proof = a.receipt ? h.proof(a.receipt, a.project) : undefined;
+  let proof: Args | undefined;
+  if (a.receipt) {
+    try {
+      proof = h.proof(a.receipt, a.project);
+    } catch {
+      checks.push({
+        item: "receiptExpired",
+        state: "unverified",
+        details:
+          "Refresh the final clean full mix take on the same connection. Prior metadata remains separate.",
+      });
+    }
+  }
   const captured = proof ? sampleProof(proof) : undefined;
   const sameHost =
     captured &&
@@ -389,7 +417,11 @@ async function audit(input: Package, m: Score, a: Args, h: Hearing, signal?: Abo
     captured.core === input.projectDataSHA256 &&
     !captured.solo &&
     captured.clientAudio;
-  const evidence = h.evidence.forSource(input.source, input.projectDataSHA256, live?.pid, captured?.device);
+  const evidence = h.evidence.forSource(input.source, input.projectDataSHA256, live?.pid, captured?.device, {
+    project: a.project,
+    clean: live?.status === "verified" && live.edited === false && !!sameHost,
+    m,
+  });
   const nativeReport = nativeQuality(m, a, live, evidence);
 
   const anchored =
@@ -453,6 +485,18 @@ export async function production(a: Args, h: Hearing, signal?: AbortSignal): Pro
   let staged = "";
   try {
     const task = String(a.action);
+    if (
+      [
+        "storage",
+        "previewArchive",
+        "archive",
+        "previewCleanup",
+        "cleanup",
+        "previewRestore",
+        "restore",
+      ].includes(task)
+    )
+      return storage(a, signal);
     if (task === "workflow") return workflow(a);
     if (task === "probe")
       return problem("probe_scope", "Use the attached production service for a response check.");

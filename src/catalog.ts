@@ -628,7 +628,13 @@ add(
 add(
   "files",
   "Navigate the current Logic open or save panel only. select verifies the selected file URL. prepareSave sets a new path without submitting. open/save require confirm and refuse overwrites. Use absolute paths. File panels may trigger macOS privacy prompts.",
-  { ...uiBase, path: file, checkpoint: str(64) },
+  {
+    ...uiBase,
+    path: file,
+    checkpoint: str(64),
+    expectedFrames: int(1, Number.MAX_SAFE_INTEGER),
+    deadlineSeconds: int(10, 86400),
+  },
   ["window"],
   ["select", "open", "prepareSave", "save", "cancel"],
 );
@@ -641,7 +647,7 @@ add(
 );
 add(
   "bounce",
-  "Inspect the current Bounce dialog, prepare an exact start/end bar range, or render one new interleaved PCM file. End is exclusive. Path extension sets format. Additional targets, Music library exports and overwrites are refused. Render uses current settings unless specified. Read actual path (AIFF may become .aif).",
+  "Use status with bounceId to follow an accepted export across connections until verified or expired. Real-time rendering uses allowSound. Inspect the current Bounce dialog, prepare an exact start/end bar range, or render one new interleaved PCM file. End is exclusive. Path extension sets format. Additional targets, Music library exports and overwrites are refused. Render uses current settings unless specified. Read actual path (AIFF may become .aif).",
   {
     ...uiBase,
     path: file,
@@ -653,10 +659,14 @@ add(
     normalize: choice("off", "on", "protection"),
     tail: bool,
     offline: bool,
+    allowSound: bool,
+    bounceId: str(64),
+    expectedFrames: int(1, Number.MAX_SAFE_INTEGER),
+    deadlineSeconds: int(10, 86400),
   },
   [],
-  ["inspect", "prepare", "render"],
-  ["inspect"],
+  ["inspect", "status", "prepare", "render"],
+  ["inspect", "status"],
 );
 add(
   "audio",
@@ -1159,6 +1169,7 @@ add(
     display: choice("auto", "manual"),
     versionLabel: str(48),
     listeningNote: str(120),
+    incremental: bool,
     goal: choice("production", "edit", "transcription", "tone"),
     handoff: bool,
     milestone: obj(
@@ -1766,6 +1777,8 @@ export const editSpec = obj(
     preset: str(64),
     presetName: str(160),
     presetDigest: str(64),
+    bankPath: str(2048, "Absolute preset-bank index.json. Pair with bankDigest, preset and presetDigest."),
+    bankDigest: str(64),
     enabled: bool,
     keepManual: bool,
     destination: str(32),
@@ -1988,7 +2001,7 @@ add(
 );
 add(
   "production",
-  "workflow(scope) selects creative phases. Use audit for native quality and section differences. probe performs a reversible saved A/B/A on the attached named master with three actual process captures. certify verifies the current master without making a copy. previewDelivery and deliver require the same evidence. Plan from a brief, channels and optional authorized reference file. Prefer logic_master for in-project revisions. Use build/deliver only for requested separate copies. source is a saved .logicx, defaults to the local standard template. Render no music implicitly. Supply native edits or midiPath/mixSource mappings and digest for preview/build. With reply=brief on preview, use only plan and confirm for build. Use feedback with a retained targeted receipt for a gain trial. resume checks a recorded candidate. audit checks dependencies, routing, automation, optionally an open project and a retained actual output receipt. previewDelivery/deliver copy to a new folder and report unresolved checks. For listening use logic_hear.",
+  "storage(source,workDir?) inventories dependencies and recovery points. previewArchive/archive add directory, expectedDigest, optional relative files. previewCleanup/cleanup quarantine managed listening copies, previewRestore/restore by quarantine and selected files. Confirm a fresh plan for each write. workflow(scope) selects creative phases. Use audit for native quality and section differences. probe performs a reversible saved A/B/A on the attached named master with three actual process captures. certify verifies the current master without making a copy. previewDelivery and deliver require the same evidence. Plan from a brief, channels and optional authorized reference file. Prefer logic_master for in-project revisions. Use build/deliver only for requested separate copies. source is a saved .logicx, defaults to the local standard template. Render no music implicitly. Supply native edits or midiPath/mixSource mappings and digest for preview/build. With reply=brief on preview, use only plan and confirm for build. Use feedback with a retained targeted receipt for a gain trial. resume checks a recorded candidate. audit checks dependencies, routing, automation, optionally an open project and a retained actual output receipt. previewDelivery/deliver copy to a new folder and report unresolved checks. For listening use logic_hear.",
   {
     separateCopy: {
       type: "boolean",
@@ -2031,6 +2044,17 @@ add(
     receipt: str(64),
     targetLUFS: num(-70, 0),
     ceilingDbTP: num(-20, 0),
+    referenceNotes: array(
+      obj(
+        { track: str(64), tick: scoreTick, pitch: int(0, 127), tolerance: int(0, 240), channel: int(1, 16) },
+        ["track", "tick", "pitch"],
+      ),
+      4096,
+      1,
+    ),
+    workDir: file,
+    files: array(file, 2048),
+    quarantine: str(70),
     scope: choice("production", "transcription", "tone", "mix"),
     audioUses: array(
       obj(
@@ -2074,6 +2098,13 @@ add(
   [],
   [
     "workflow",
+    "storage",
+    "previewArchive",
+    "archive",
+    "previewCleanup",
+    "cleanup",
+    "previewRestore",
+    "restore",
     "probe",
     "certify",
     "plan",
@@ -2085,7 +2116,19 @@ add(
     "previewDelivery",
     "deliver",
   ],
-  ["workflow", "plan", "preview", "resume", "audit", "feedback", "previewDelivery"],
+  [
+    "workflow",
+    "storage",
+    "previewArchive",
+    "previewCleanup",
+    "previewRestore",
+    "plan",
+    "preview",
+    "resume",
+    "audit",
+    "feedback",
+    "previewDelivery",
+  ],
 );
 const productionFields = descriptors.find((t) => t.name === "logic_production")!.inputSchema
   .properties as Input;
@@ -2145,12 +2188,13 @@ add(
 );
 add(
   "session",
-  "Efficient per-connection access. Open exactly one project (live), source (.logicx) or standard=true (template). Read several steps with {tool,args}, tool without logic_ prefix. Use @t1/@r1 style IDs within the session. delta returns changes since revision. page filters cached objects by section, query or within short ID. Preview with session, revision and steps, then commit with only session, plan and confirm. Use one disk score/production step with edits. For live steps use track switches, transport settings, visible mixer controls or batch/plugins/synth/notes/events/edit preview parameters. A single project step supports save or authorized loadVersion by verified ref or path and expectedDigest. Read detail by ref and optional path array. Checkpoint into a new directory for resume. Use the latest revision.",
+  "pulse combines one fresh snapshot, task and optional source master summary, automatically returning changed rows on repeat. full=true refreshes all rows. Efficient per-connection access. Open exactly one project (live), source (.logicx) or standard=true (template). Read several steps with {tool,args}, tool without logic_ prefix. Use @t1/@r1 style IDs within the session. delta returns changes since revision. page filters cached objects by section, query or within short ID. Preview with session, revision and steps, then commit with only session, plan and confirm. Use one disk score/production step with edits. For live steps use track switches, transport settings, visible mixer controls or batch/plugins/synth/notes/events/edit preview parameters. A single project step supports save or authorized loadVersion by verified ref or path and expectedDigest. Read detail by ref and optional path array. Checkpoint into a new directory for resume. Use the latest revision.",
   {
     project,
     source: file,
     standard: bool,
     session: str(48),
+    full: bool,
     revision: str(64),
     plan: str(64),
     confirm,
@@ -2167,13 +2211,15 @@ add(
     steps: array(obj({ tool: str(32), args: { type: "object" } }, ["tool", "args"]), 32, 1),
   },
   [],
-  ["open", "read", "page", "delta", "preview", "commit", "detail", "checkpoint", "resume", "close"],
-  ["open", "read", "page", "delta", "preview", "detail", "resume", "close"],
+  ["pulse", "open", "read", "page", "delta", "preview", "commit", "detail", "checkpoint", "resume", "close"],
+  ["pulse", "open", "read", "page", "delta", "preview", "detail", "resume", "close"],
 );
 for (const tool of descriptors.filter((t) =>
   ["logic_state", "logic_tracks", "logic_regions", "logic_snapshot", "logic_score"].includes(t.name),
 )) {
   const props = tool.inputSchema.properties as Input;
+  props.full = bool;
+  props.incremental = bool;
   props.ifRevision = str(
     64,
     "On reads, return a compact confirmation only when the freshly read data still matches this revision.",
@@ -2198,12 +2244,20 @@ export function validate(name: string, a: Args): string | undefined {
       JSON.stringify(fn.errors?.[0]?.params ?? {})
     );
   if (
-    a.ifRevision !== undefined &&
+    (a.ifRevision !== undefined || a.full !== undefined || a.incremental !== undefined) &&
+    !(name === "logic_session" && a.action === "pulse") &&
     !["logic_state", "logic_snapshot"].includes(name) &&
+    !(name === "logic_progress" && a.action === "begin" && a.incremental !== undefined) &&
     !((name === "logic_tracks" || name === "logic_regions") && a.action === "list") &&
     !(name === "logic_score" && a.action === "inspect")
   )
     return "ifRevision only applies to state, snapshot, lists and score.inspect.";
+  if (
+    name === "logic_session" &&
+    a.action === "pulse" &&
+    Object.keys(a).some((k) => !["action", "source", "project", "full"].includes(k))
+  )
+    return "Pulse accepts project, source and full.";
   if (name === "logic_score" && a.action === "readBatch" && (!a.expectedDigest || !a.checks))
     return "Supply the digest and a checks list.";
   if (
@@ -2214,6 +2268,22 @@ export function validate(name: string, a: Args): string | undefined {
     return "Use readBatch for checks.";
   if (name === "logic_score" && !a.source && !(a.action === "commit" && String(a.plan).startsWith("q_")))
     return "Supply source or a brief preview plan.";
+  if (
+    name === "logic_production" &&
+    ["storage", "previewArchive", "archive", "previewCleanup", "cleanup", "previewRestore", "restore"].includes(
+      String(a.action),
+    )
+  ) {
+    const action = String(a.action);
+    if (!a.source || (action !== "storage" && !a.expectedDigest))
+      return "Supply the named source and its inspected digest for an archive or cleanup.";
+    if (["previewArchive", "archive"].includes(action) && !a.directory) return "Choose a new archive folder.";
+    if (["cleanup", "restore", "archive"].includes(action) && (!a.confirm || !a.plan))
+      return "Preview the selected files and confirm the matching plan.";
+    if (/cleanup|restore/i.test(action) && (!a.workDir || !Array.isArray(a.files) || !a.files.length))
+      return "Choose the work directory and relative listening copies.";
+    if (/restore/i.test(action) && !a.quarantine) return "Choose the quarantine ID.";
+  }
   if (name === "logic_production" && a.action === "probe") {
     if (
       !a.project ||
@@ -2239,6 +2309,14 @@ export function validate(name: string, a: Args): string | undefined {
     (!a.project || !a.source || !a.expectedDigest || !a.confirm)
   )
     return "Certify the current project, named source and expectedDigest with confirm.";
+  if (name === "logic_bounce" && a.action === "status")
+    return a.bounceId && Object.keys(a).length === 2 ? undefined : "Supply only action=status and bounceId.";
+  if (name === "logic_bounce" && a.bounceId !== undefined) return "Use bounceId on status.";
+  if (
+    ((name === "logic_files" && a.action !== "save") || (name === "logic_bounce" && a.action !== "render")) &&
+    (a.expectedFrames !== undefined || a.deadlineSeconds !== undefined)
+  )
+    return "Use export timing only on save or render.";
   if (name === "logic_master") {
     const command = String(a.action);
     const keys: Record<string, string> = {

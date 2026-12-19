@@ -1,4 +1,6 @@
+import AVFoundation
 import AppKit
+import AudioToolbox
 import Foundation
 
 struct BouncePanel {
@@ -119,6 +121,7 @@ extension Session {
                 throw Problem("confirmation_required", "Rendering requires confirm=true and a new file name.")
             }
             destination = try outputURL(args.require("path"))
+            if let destination { try BounceReceipt.preflight(args, destination) }
             guard ["aif", "aiff", "wav", "caf"].contains(destination?.pathExtension.lowercased() ?? "") else {
                 throw Problem("bad_output", "Choose .wav, .aif, .aiff or .caf.")
             }
@@ -225,9 +228,12 @@ extension Session {
         var d: Obj = ["before": prior, "settings": current.data()]
         if action == "prepare" { return verified(d, "Bounce panel read back. Rendering has not started.") }
         guard let to = destination else { throw Problem("destination", "Missing render path.") }
-        guard !matches(current.options["mode"]?.string("AXValue") ?? "", ["实时", "Realtime", "Real-time"]) else {
-            throw Problem(
-                "realtime_mode", "Use offline=true or choose a non-realtime mode to avoid unexpected playback.")
+        let mode = current.options["mode"]?.string("AXValue") ?? ""
+        guard
+            matches(mode, ["离线", "Offline"])
+                || (matches(mode, ["实时", "Realtime", "Real-time"]) && args.flag("allowSound"))
+        else {
+            throw Problem("realtime_mode", "Confirm real-time mode with allowSound=true or choose offline=true.")
         }
         try verify()
         try current.ok.action()
@@ -246,34 +252,362 @@ extension Session {
         guard stable.element.identifier == "save-panel", stable.title == fileWindow.title else {
             throw Problem("save_mismatch", "No matching bounce save panel.")
         }
-        let r = try files([
-            "action": "save", "window": stable.key, "path": to.path, "confirm": true, "project": args.str("project"),
+        var save = args
+        save["action"] = "save"
+        save["window"] = stable.key
+        save["path"] = to.path
+        let receipt = try files(save, bounceSettings: d["settings"] as? Obj)
+        d.merge(receipt) { _, value in value }
+        return d
+    }
+}
+
+/// Per-user, resumable observations of a single save press. No AX objects,
+/// audio, UI snapshots or reusable permission are stored. Polls never dispatch.
+struct BounceReceipt: Codable {
+    let id: UUID
+    let requested: String
+    let started: Double
+    let deadline: Double
+    let expectedFrames: Int?
+    let sampleRate: Double?
+    let bits: Int?
+    var submission = "pending"
+    var last: Stamp?
+    var unchangedSince: Double?
+    var phase = "accepted"
+    var failure: String?
+
+    struct Stamp: Codable, Equatable {
+        let path: String
+        let device: Int32
+        let inode: UInt64
+        let bytes: Int64
+        let modified: Int, nanos: Int
+        let changed: Int, changeNanos: Int
+
+        init?(_ url: URL, since: Double) throws {
+            var s = stat()
+            guard lstat(url.path, &s) == 0 else {
+                if errno == ENOENT { return nil }
+                throw Problem("bounce_stat", "Cannot inspect destination.")
+            }
+            guard (s.st_mode & S_IFMT) == S_IFREG, s.st_nlink == 1, url.resolvingSymlinksInPath().path == url.path,
+                Double(s.st_birthtimespec.tv_sec) + Double(s.st_birthtimespec.tv_nsec) / 1e9 >= since - 0.001
+            else { throw Problem("bounce_entry", "Expected a fresh regular file at the original destination.") }
+            path = url.path
+            device = s.st_dev
+            inode = s.st_ino
+            bytes = s.st_size
+            modified = s.st_mtimespec.tv_sec
+            nanos = s.st_mtimespec.tv_nsec
+            changed = s.st_ctimespec.tv_sec
+            changeNanos = s.st_ctimespec.tv_nsec
+        }
+
+        // Count open descriptors (including readers) conservatively. An unchanged
+        // preallocated file may still be in the middle of a long real-time pass.
+        var closed: Bool {
+            var pid: Int32 = 0
+            return proc_listpidspath(
+                UInt32(PROC_ALL_PIDS), 0, path, UInt32(PROC_LISTPIDSPATH_EXCLUDE_EVTONLY),
+                &pid, Int32(MemoryLayout<Int32>.size)) == 0
+        }
+    }
+
+    static func store(_ override: URL?) throws -> URL {
+        let root =
+            try override
+            ?? fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            .appendingPathComponent("local.logicpilot/bounces", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var st = stat()
+        guard lstat(root.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == getuid(),
+            st.st_mode & 0o077 == 0
+        else { throw Problem("bounce_cache", "A private local bounce cache is required.") }
+        return root
+    }
+
+    private static func index(_ root: URL, _ url: URL) -> URL {
+        let canonical = outputVariants(url)[0].path.precomposedStringWithCanonicalMapping.lowercased()
+        return root.appendingPathComponent(hashKey(canonical) + ".active")
+    }
+
+    private static func load(_ root: URL, _ id: UUID) throws -> BounceReceipt {
+        let file = root.appendingPathComponent(id.uuidString + ".json")
+        guard let bytes = try? Data(contentsOf: file), let job = try? JSONDecoder().decode(Self.self, from: bytes),
+            job.id == id
+        else { throw Problem("bounce_missing", "No matching local receipt. Inspect before any new submission.") }
+        return job
+    }
+
+    private func save(_ root: URL) throws {
+        try JSONEncoder().encode(self).write(
+            to: root.appendingPathComponent(id.uuidString + ".json"), options: .atomic)
+    }
+
+    static func preflight(_ args: Obj, _ url: URL, cache: URL? = nil) throws {
+        guard audioSuffixes.contains(url.pathExtension.lowercased()) else {
+            if args["expectedFrames"] != nil || args["deadlineSeconds"] != nil {
+                throw Problem("bounce_output", "Tracking requires an audio output.")
+            }
+            return
+        }
+        for (field, range) in [("expectedFrames", 1...9_007_199_254_740_991), ("deadlineSeconds", 10...86400)] {
+            if let raw = args[field] {
+                guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                    let value = raw as? Int, range.contains(value)
+                else { throw Problem("bounce_range", "Invalid " + field) }
+            }
+        }
+        let root = try store(cache)
+        let key = index(root, url)
+        if fm.fileExists(atPath: key.path) {
+            guard let id = UUID(uuidString: try String(contentsOf: key, encoding: .utf8)) else {
+                throw Problem("bounce_cache", "Recheck the previous observation before saving.")
+            }
+            let old = try load(root, id)
+            if old.deadline > Date().timeIntervalSince1970 && old.phase != "completed" {
+                throw Problem(
+                    "bounce_pending", "A save was already requested here. Poll it instead of resubmitting.",
+                    ["bounceId": old.id.uuidString, "retryWithoutInspection": false])
+            }
+        }
+    }
+
+    // Called inside the normal native ExclusiveAccess lock. A durable ID must
+    // exist before the parent permits the only potentially blocking press.
+    static func submit(_ args: Obj, _ url: URL, settings: Obj?, cache: URL? = nil, press: () throws -> Void) throws
+        -> Obj
+    {
+        try preflight(args, url, cache: cache)
+        let root = try store(cache)
+        let id = UUID(uuidString: args.str("_bounceId")) ?? UUID()
+        let now = Date().timeIntervalSince1970
+        let rate = decimal(settings?["rate"]).map { ($0 * 1000).rounded() }
+        let depth = decimal(settings?["bits"]).flatMap { Int(exactly: $0) }
+        if settings != nil && (rate == nil || depth == nil) {
+            throw Problem("bounce_format", "Cannot read the actual rate or bit depth.")
+        }
+        var job = BounceReceipt(
+            id: id, requested: url.path, started: now,
+            deadline: now + Double(args.int("deadlineSeconds", 3600)),
+            expectedFrames: args["expectedFrames"] as? Int, sampleRate: rate, bits: depth)
+        try job.save(root)
+        try id.uuidString.write(to: index(root, url), atomically: true, encoding: .utf8)
+        do {
+            if args["_bounceId"] != nil {
+                let pipe = FileHandle(fileDescriptor: 3, closeOnDealloc: false)
+                try pipe.write(contentsOf: Data([66]))
+                guard try pipe.read(upToCount: 1) == Data([89]) else {
+                    throw Problem("cancelled", "Save cancelled before dispatch.")
+                }
+            }
+            try press()
+            job.submission = "sent"
+        } catch let p as Problem where p.code == "ax_action" {
+            job.submission = "uncertain"
+        } catch {
+            job.phase = "failed"
+            job.failure = "bounce_not_sent"
+            try job.save(root)
+            throw error
+        }
+        do { try job.save(root) } catch {
+            return result(
+                "uncertain", job.summary(), "Receipt update failed. Check the destination. Do not resubmit.")
+        }
+        return result(
+            job.submission == "sent" ? "unverified" : "uncertain", job.summary(),
+            "Poll logic_bounce status with bounceId. Save is not proof of completion. Do not resubmit.")
+    }
+
+    private func summary() -> Obj {
+        compact([
+            "bounceId": id.uuidString, "phase": phase, "submission": submission,
+            "path": last?.path ?? requested, "requested": requested, "fileBytes": last?.bytes,
+            "deadline": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: deadline)),
+            "expectedFrames": expectedFrames, "retryWithoutInspection": false, "code": failure,
         ])
-        let path = r.str("path").isEmpty ? to.path : r.str("path")
-        d["path"] = path
-        let audio = waitFor(12, step: 280) { () -> Obj? in
-            guard fm.fileExists(atPath: path) else { return nil }
-            self.refresh()
-            guard self.responsive, self.modalWindow == nil,
-                let x = try? analyzeAudio(["path": path, "action": "info"]), x.int("frames") > 0
-            else { return nil }
-            ms(240)
-            guard let y = try? analyzeAudio(["path": path, "action": "info"]),
-                x.int("fileBytes") == y.int("fileBytes"), x.int("frames") == y.int("frames")
-            else { return nil }
-            return y
+    }
+
+    static func status(_ args: Obj, cache: URL? = nil, now: () -> Double = { Date().timeIntervalSince1970 }) throws
+        -> Obj
+    {
+        guard let id = UUID(uuidString: try args.require("bounceId")) else {
+            throw Problem("bounce_id", "Use the bounceId returned by save or render.")
         }
-        if let audio = audio {
-            d["audio"] = audio
+        let root = try store(cache)
+        let lock = open(
+            root.appendingPathComponent("status.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard lock >= 0 else { throw Problem("bounce_cache", "Cannot access receipt lock.") }
+        defer { close(lock) }
+        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+            throw Problem("busy", "Another receipt check is active. Poll again.")
+        }
+        var job = try load(root, id)
+        if job.submission == "pending" && job.failure == nil && now() < job.deadline {
+            return result("uncertain", job.summary(), "No dispatch acknowledgment. Inspect before any new action.")
+        }
+        let result = job.poll(now)
+        try job.save(root)
+        return result
+    }
+
+    private func output() throws -> Stamp? {
+        var files = [Stamp]()
+        for url in outputVariants(URL(fileURLWithPath: requested)) {
+            if let file = try Stamp(url, since: started),
+                !files.contains(where: { $0.device == file.device && $0.inode == file.inode })
+            {
+                files.append(file)
+            }
+        }
+        guard files.count <= 1 else { throw Problem("bounce_ambiguous", "Multiple matching files.") }
+        return files.first
+    }
+
+    private mutating func reject(_ code: String, _ audio: Obj? = nil) -> Obj {
+        failure = code
+        phase = code == "bounce_expired" ? "expired" : "failed"
+        var d = summary()
+        d["audio"] = audio
+        return result("uncertain", d, "Output could not be verified. Inspect Logic and the file. Do not resubmit.")
+    }
+
+    private mutating func poll(_ now: () -> Double) -> Obj {
+        if let failure { return reject(failure) }
+        let complete = phase == "completed"
+        if !complete && now() >= deadline { return reject("bounce_expired") }
+        do {
+            let current = try output()
+            if complete && current != last { return reject("bounce_changed") }
+            guard let file = current else {
+                if last != nil { return reject("bounce_removed") }
+                return sent(summary(), "Waiting for the new file. Poll again.")
+            }
+            if let prior = last, prior.device != file.device || prior.inode != file.inode {
+                return reject("bounce_replaced")
+            }
+            let unchanged = last == file
+            last = file
+            if !complete {
+                let stable = phase == "stable"
+                phase = "rendering"
+                if !unchanged { unchangedSince = nil }
+                guard file.closed && file.bytes > 0 else {
+                    unchangedSince = nil
+                    return sent(summary(), "File is open or empty. Poll again.")
+                }
+                if unchangedSince == nil { unchangedSince = now() }
+                guard now() - (unchangedSince ?? now()) >= 2 else {
+                    return sent(summary(), "Waiting for at least two seconds of unchanged file observations.")
+                }
+                phase = "stable"
+                if !stable {
+                    return sent(summary(), "File stable and closed. Poll once more for audio verification.")
+                }
+            }
+            let audio = try autoreleasepool { try Self.inspect(file) }
+            guard try output() == file, file.closed else {
+                if complete { return result("uncertain", summary(), "File in use. Check again.") }
+                unchangedSince = nil
+                phase = "rendering"
+                return sent(summary(), "File reopened or changed during verification. Poll again.")
+            }
+            if !complete && now() >= deadline { return reject("bounce_expired") }
+            if let expectedFrames, expectedFrames != audio.int("frames") { return reject("bounce_frames", audio) }
+            if (bits != nil && bits != audio.int("bits"))
+                || (sampleRate != nil && sampleRate != audio.number("sampleRate"))
+                || (bits == 32 && !audio.flag("float"))
+            {
+                return reject("bounce_format", audio)
+            }
+            phase = "completed"
+            var data = summary()
+            data["audio"] = audio
+            data["stable"] = true
+            data["expectedFramesChecked"] = expectedFrames != nil
             return verified(
-                d,
-                "Requested bar range and settings read back. A fresh stable audio file decodes with nonzero frame count. Analyze or preview separately."
+                data,
+                "Stable closed audio file, actual format and final decoded frames verified. This does not certify musical content."
             )
+        } catch let problem as Problem {
+            return reject(problem.code)
+        } catch {
+            return reject("bounce_decode")
         }
-        d["after"] = overview()
-        return sent(
-            d,
-            "Render not yet confirmed. Wait for completion and use logic_audio on the destination, without re-issuing bounce."
-        )
+    }
+
+    private static func inspect(_ file: Stamp) throws -> Obj {
+        let url = URL(fileURLWithPath: file.path)
+        var handle: AudioFileID?
+        guard AudioFileOpenURL(url as CFURL, .readPermission, 0, &handle) == noErr, let handle else {
+            throw Problem("bounce_decode", "Unreadable audio file.")
+        }
+        defer { AudioFileClose(handle) }
+        var container: AudioFileTypeID = 0
+        var size = UInt32(MemoryLayout.size(ofValue: container))
+        guard AudioFileGetProperty(handle, kAudioFilePropertyFileFormat, &size, &container) == noErr else {
+            throw Problem("bounce_format", "Unknown container.")
+        }
+        let reader = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let format = reader.fileFormat.streamDescription.pointee
+        let ext = url.pathExtension.lowercased()
+        let ids: [AudioFileTypeID: [String]] = [
+            kAudioFileWAVEType: ["wav", "wave", "bwf"], kAudioFileAIFFType: ["aif", "aiff"],
+            kAudioFileAIFCType: ["aif", "aiff", "aifc"], kAudioFileCAFType: ["caf"],
+            kAudioFileM4AType: ["m4a", "alac"], kAudioFileMPEG4Type: ["mp4", "m4a", "alac"],
+            kAudioFileMP3Type: ["mp3"], kAudioFileFLACType: ["flac"], kAudioFileAAC_ADTSType: ["aac"],
+        ]
+        let pcm = format.mFormatID == kAudioFormatLinearPCM
+        guard ids[container]?.contains(ext) == true,
+            !["wav", "wave", "bwf", "aiff", "aif", "caf"].contains(ext) || pcm,
+            ext != "alac" || format.mFormatID == kAudioFormatAppleLossless,
+            reader.length > 0, (1...32).contains(format.mChannelsPerFrame),
+            (8000...384000).contains(format.mSampleRate)
+        else { throw Problem("bounce_format", "Container or encoding differs from requested file.") }
+        // Some decoders clamp the reported frame count to EOF even when a
+        // truncated RIFF/FORM still advertises a larger payload.
+        if [kAudioFileWAVEType, kAudioFileAIFFType, kAudioFileAIFCType].contains(container) {
+            let input = try FileHandle(forReadingFrom: url)
+            defer { try? input.close() }
+            guard let head = try input.read(upToCount: 12), head.count == 12 else {
+                throw Problem("bounce_short", "Missing file header.")
+            }
+            let encoded = head.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) }
+            let limit = container == kAudioFileWAVEType ? UInt32(littleEndian: encoded) : UInt32(bigEndian: encoded)
+            guard limit > 4, Int64(limit) + 8 <= file.bytes else {
+                throw Problem("bounce_short", "Container size exceeds the file.")
+            }
+        }
+        if pcm {
+            var offset: Int64 = 0
+            var length: Int64 = 0
+            var size = UInt32(MemoryLayout<Int64>.size)
+            let stride = Int64(format.mBytesPerFrame)
+            guard AudioFileGetProperty(handle, kAudioFilePropertyDataOffset, &size, &offset) == noErr,
+                AudioFileGetProperty(handle, kAudioFilePropertyAudioDataByteCount, &size, &length) == noErr,
+                offset >= 0, length > 0, offset <= file.bytes, length <= file.bytes - offset,
+                stride > 0, length % stride == 0, length / stride == reader.length
+            else { throw Problem("bounce_short", "PCM data bounds or frame count differ.") }
+        }
+        let n = AVAudioFrameCount(min(reader.length, 4096))
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: reader.processingFormat, frameCapacity: n) else {
+            throw Problem("bounce_decode", "Unable to allocate a tail buffer.")
+        }
+        reader.framePosition = reader.length - Int64(n)
+        try reader.read(into: buffer, frameCount: n)
+        guard buffer.frameLength == n else { throw Problem("bounce_short", "Missing audio frames.") }
+        func fourCC(_ code: UInt32) -> String {
+            String(decoding: withUnsafeBytes(of: code.bigEndian, Array.init), as: UTF8.self)
+        }
+        return [
+            "path": file.path, "fileBytes": file.bytes, "frames": reader.length,
+            "sampleRate": format.mSampleRate, "channels": format.mChannelsPerFrame,
+            "duration": Double(reader.length) / format.mSampleRate, "bits": format.mBitsPerChannel,
+            "float": format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+            "container": fourCC(container), "encoding": fourCC(format.mFormatID), "formatID": format.mFormatID,
+        ]
     }
 }

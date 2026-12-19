@@ -1,8 +1,9 @@
+import { fields } from "./compact.ts";
 import { runProbe } from "./response-check.ts";
 import { capabilities } from "./capabilities.ts";
-import { queued } from "./diagnostic-events.ts";
-import type { Diagnostics } from "./diagnostics.ts";
-import { sha, stable } from "./local.ts";
+import { queued, sessionResult } from "./diagnostic-events.ts";
+import { Diagnostics } from "./diagnostics.ts";
+import { IncrementalReads } from "./incremental.ts";
 import { batchRecovery } from "./batch-recovery.ts";
 import { production } from "./production.ts";
 import { Sessions } from "./session.ts";
@@ -11,7 +12,8 @@ import { score } from "./score.ts";
 import { Hearing } from "./hearing.ts";
 import { EarRoom } from "./ear.ts";
 import { Workspace } from "./workspace.ts";
-import { template } from "./template.ts";
+import { template, livePath, projectPath } from "./template.ts";
+import { realpath } from "node:fs/promises";
 import { EditReceipts } from "./edits.ts";
 import { suggestMix } from "./mix-suggestions.ts";
 import { mix } from "./mix.ts";
@@ -47,6 +49,8 @@ export class Engine {
   private readonly ear = new EarRoom();
   private readonly listening = new ListeningRoom();
   private queue = Promise.resolve();
+  private readonly incremental = new IncrementalReads();
+  private incrementalJob = false;
   private waiting = 0;
   private formalJob?: string;
   private certificate?: { job: string; args: Args };
@@ -56,6 +60,9 @@ export class Engine {
   readonly readOnly: boolean;
   private diagnostics?: Diagnostics;
   constructor(readOnly = process.env.LOGIC_PILOT_READ_ONLY === "1", diagnostics?: Diagnostics) {
+    // A programmatic Engine used by a local script participates in the same
+    // bounded diagnostics as stdio/CLI. A read-only or opted-out caller stays private.
+    diagnostics ??= new Diagnostics("3.4.1", undefined, readOnly);
     this.diagnostics = diagnostics;
     this.progress.onPanelRequest = () => {
       const scope = this.progress.diagnosticScope;
@@ -69,6 +76,7 @@ export class Engine {
     };
     this.readOnly = readOnly;
     this.progress.onUserStop = () => {
+      this.hearing.breakSoloChain();
       this.consent.revoke();
     };
   }
@@ -76,8 +84,14 @@ export class Engine {
     name: string,
     a: Args = {},
     signal?: AbortSignal,
-    entry: "mcp" | "resource" | "cli" = "mcp",
+    entry: "mcp" | "resource" | "cli" | "script" = "script",
   ): Promise<Outcome> {
+    if (
+      name === "logic_progress"
+        ? ["begin", "pause", "resume", "finish"].includes(String(a.action))
+        : name !== "logic_hear" && !safe(name, a)
+    )
+      this.hearing.breakSoloChain();
     const run = () => this.request(name, a, signal);
     return this.diagnostics
       ? this.diagnostics.record(name, a, entry, () => this.progress.diagnosticScope, run)
@@ -123,7 +137,16 @@ export class Engine {
           )
             return problem("probe_scope", "Begin or resume production on this exact named project.");
           return this.masters.testing(String(a.source), () =>
-            runProbe(a, this.hearing, (op, args, s) => this.dispatch(op, args, s), signal),
+            runProbe(
+              a,
+              this.hearing,
+              async (op, args, s) => {
+                const result = await this.dispatch(op, args, s);
+                sessionResult(op, String(args.action), result);
+                return result;
+              },
+              signal,
+            ),
           );
         }
         if (name === "logic_progress") {
@@ -149,6 +172,8 @@ export class Engine {
           if (a.action === "finish" && result.status === "verified") {
             this.certificate = undefined;
             this.formalJob = undefined;
+            this.incrementalJob = false;
+            this.incremental.clear();
             return {
               ...result,
               productionAccepted: accepted,
@@ -157,9 +182,47 @@ export class Engine {
           }
           if (a.action === "begin" && result.status === "verified") {
             if (!was) this.masters.beginTask();
+            if (!was || a.incremental !== undefined) {
+              this.incrementalJob = a.incremental === true;
+              this.incremental.clear();
+            }
             if (a.goal === "production") this.formalJob = this.progress.diagnosticScope.job;
           }
           return result;
+        }
+        if (name === "logic_session" && a.action === "pulse") {
+          const project = a.project ?? this.progress.attachedProject;
+          if (project && this.progress.attachedProject && project !== this.progress.attachedProject)
+            return problem("wrong_job", "Use the attached document.");
+          const q = { project, regions: true, mixer: false, limit: 5000 };
+          const state = await native("snapshot", q, signal);
+          if (state.status !== "observed") return state;
+          if (a.source) {
+            try {
+              if ((await realpath(await livePath(state))) !== (await realpath(await projectPath(a.source))))
+                return problem("wrong_job", "Pulse the source of the attached document.");
+            } catch {
+              return problem(
+                "unverified_source",
+                "Check the active document path before requesting a combined pulse.",
+              );
+            }
+          }
+          const job = await this.progress.control({ action: "status" });
+          const reduced = this.incremental.reply("logic_snapshot", { ...q, full: a.full }, state, true);
+          const master = a.source
+            ? await this.masters.call({ action: "status", source: a.source }, signal)
+            : undefined;
+          return {
+            ...reduced,
+            job: fields(job, "attached project id paused done total finished editorRequest"),
+            master: master
+              ? fields(
+                  master,
+                  "status code digest editDigest pending revision conflict recoveryRequired reattachPending autosaveState",
+                )
+              : undefined,
+          };
         }
         if (name === "logic_session") return this.sessions.run(a, signal);
         if (
@@ -171,22 +234,14 @@ export class Engine {
         }
         return this.dispatch(name.slice(6), a, signal);
       })
-      .then((out: Outcome) => {
-        if (
-          out.status !== "observed" ||
-          !(
-            ["logic_state", "logic_snapshot"].includes(name) ||
-            (["logic_tracks", "logic_regions"].includes(name) && a.action === "list") ||
-            (name === "logic_score" && a.action === "inspect")
-          )
-        )
-          return out;
-        const { ifRevision, ...input } = a;
-        const revision = sha(stable([name, input, out]));
-        return revision === ifRevision
-          ? { status: "observed", unchanged: true, revision, project: out.project, digest: out.digest }
-          : { ...out, revision };
-      })
+      .then((out: Outcome) =>
+        this.incremental.reply(
+          name,
+          a,
+          out,
+          a.incremental === true || (this.incrementalJob && a.incremental !== false),
+        ),
+      )
       .catch((e: unknown) => ({
         status: "uncertain",
         code: "engine_exception",
@@ -209,6 +264,7 @@ export class Engine {
     );
   }
   shutdown() {
+    this.incremental.clear();
     this.stopped = true;
     this.masters.shutdown();
     this.hearing.clear();

@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { bankPreset, four, samplerProgram } from "./score-bank.ts";
 import { adjustVital } from "./score-vital.ts";
 import { presetBlock, storedProgram, adjustAlchemy, loadPreset } from "./score-presets.ts";
 import { join } from "node:path";
@@ -40,6 +42,9 @@ export const allowedStock = [
 ];
 export const stockNames: Record<string, string> = {
   "St-Delay": "Stereo Delay",
+  Amp: "Amp Designer",
+  "Bass Amp": "Bass Amp Designer",
+  ClipDist: "Clip Distortion",
   DirMix: "Direction Mixer",
   AdLimit: "Adaptive Limiter",
   Multipr: "Multipressor",
@@ -252,6 +257,23 @@ export async function pluginFields(m: Score, a: Args) {
       "parameter slot",
     );
   const plugin = effectName(r)!;
+  if (plugin === "AUSampler") {
+    const { zones, paths } = await samplerProgram(r);
+    const offset = Number(a.offset ?? 0),
+      end = offset + Number(a.limit ?? 80);
+    return {
+      plugin,
+      slot: a.slot,
+      expectedPluginDigest: sha(r.p),
+      files: paths.size,
+      total: zones.length,
+      offset,
+      parameters: zones.slice(offset, end),
+      more: end < zones.length,
+      nextOffset: end < zones.length ? end : undefined,
+      scope: "Stored Apple sampler zones only. Sample availability requires an asset audit.",
+    };
+  }
   if (["Alchemy", "Pilot Rack", "Vital"].includes(plugin)) {
     const rows = storedProgram(r).filter((x) =>
       x.field.toLowerCase().includes(String(a.query ?? "").toLowerCase()),
@@ -422,21 +444,29 @@ async function factory(name: string, input?: number): Promise<Buffer> {
     "No compatible factory " + name + " for the requested channel layout. Check the installed Logic templates.",
   );
 }
-const four = (s: string) => Buffer.from(s, "ascii").readUInt32BE();
-async function pilot(name: string, op: Args) {
+async function pilot(name: string, op: Args, custom?: Buffer, run = native) {
   const rack = name === "Pilot Rack",
     bridge = name === "Pilot Bridge",
     vital = name === "Vital",
+    sampler = name === "AUSampler",
     midi = name === "Pilot MIDI";
-  insist(rack || bridge || vital || midi, "Unknown registered AU.");
-  const subtype = midi ? "Plm2" : rack ? "PlRk" : bridge ? "Plb2" : "Vita",
-    type = midi ? "aumi" : bridge ? "aufx" : "aumu",
-    maker = vital ? "Tyte" : "LPil";
-  const installed = await native("dictionary", { action: "units", query: name, limit: 160 });
   insist(
-    (installed.units as Args[]).some((u) => u.name === name && stable(u.id) === stable([type, subtype, maker])),
+    rack || bridge || vital || midi || (sampler && custom),
+    "Require an indexed AUSampler preset or a known AU.",
+  );
+  const subtype = sampler ? "samp" : midi ? "Plm2" : rack ? "PlRk" : bridge ? "Plb2" : "Vita",
+    type = midi ? "aumi" : bridge ? "aufx" : "aumu",
+    maker = sampler ? "appl" : vital ? "Tyte" : "LPil";
+  const installed = await run("dictionary", { action: "units", query: name, limit: 160 });
+  insist(
+    installed.status === "observed" &&
+      Array.isArray(installed.units) &&
+      installed.units.some(
+        (u) => (sampler || u.name === name) && stable(u.id) === stable([type, subtype, maker]),
+      ),
     "Required Audio Unit not registered.",
   );
+  if (sampler && custom) return unitPayload(name, maker, type, subtype, custom);
   const params = vital
     ? []
     : midi
@@ -452,22 +482,25 @@ async function pilot(name: string, op: Args) {
   });
   let patch = "";
   if (vital || op.recipe) {
-    insist(
-      !bridge && !!op.recipe && !!op.snapshot,
-      "Render and supply the complete Vital recipe with snapshot.",
-    );
-    const generated = await native("vital", {
-      ...(op.recipe as Args),
-      action: "render",
-      snapshot: op.snapshot,
-      _package: true,
-    });
-    insist(
-      typeof generated._preset === "string",
-      "Preset failed isolated verification. " + String(generated.message ?? ""),
-    );
-    const program = Buffer.from(generated._preset, "base64");
-    insist(sha(program) === generated.presetSHA256, "Preset integrity failure.");
+    let program = custom;
+    if (!program) {
+      insist(
+        !bridge && !!op.recipe && !!op.snapshot,
+        "Render and supply the complete Vital recipe with snapshot.",
+      );
+      const generated = await run("vital", {
+        ...(op.recipe as Args),
+        action: "render",
+        snapshot: op.snapshot,
+        _package: true,
+      });
+      insist(
+        typeof generated._preset === "string",
+        "Preset failed isolated verification. " + String(generated.message ?? ""),
+      );
+      program = Buffer.from(generated._preset, "base64");
+      insist(sha(program) === generated.presetSHA256, "Preset integrity failure.");
+    }
     patch =
       "<key>" +
       (vital ? "jucePluginState" : "PilotPatch1") +
@@ -487,6 +520,11 @@ async function pilot(name: string, op: Args) {
       four(type) +
       "</integer><key>version</key><integer>0</integer></dict></plist>\n",
   );
+  return unitPayload(name, maker, type, subtype, xml);
+}
+function unitPayload(name: string, maker: string, type: string, subtype: string, xml: Buffer) {
+  const bridge = name === "Pilot Bridge",
+    midi = name === "Pilot MIDI";
   const n = Math.ceil((xml.length + 1) / 4) * 4;
   const p = Buffer.alloc(172 + n + 20);
   p.writeUInt32LE(424);
@@ -513,8 +551,59 @@ async function pilot(name: string, op: Args) {
     p[151] = 2;
   }
   xml.copy(p, 172);
+  insist(p.subarray(172, 172 + xml.length).equals(xml), "AU envelope readback failed.");
   return p;
 }
+// Only use the verified installed starter when this project has no usable
+// send record. Transfer no routing identity from the starter to the song.
+async function templateSend(m: Score, t: Track, target: Track, run: typeof native) {
+  insist(
+    t.strip.key === target.strip.key && insertInput(m, target, [], 0) === 2,
+    "Require a verified stereo return for a template send.",
+  );
+  const { readTemplate } = await import("./template.ts");
+  const { stereoFolder, projectCore } = await import("./direct-template.ts");
+  const path = join(homedir(), "Music/Logic Pilot/Templates", stereoFolder);
+  const { manifest, source } = await readTemplate(path, undefined, (name, args, signal) =>
+    run(name, { ...args, requireSaved: true }, signal),
+  );
+  const data = await readLocal(join(source, projectCore), [""], 128 * 1024 * 1024);
+  insist(
+    manifest.kind === "template" && sha(data) === manifest.package.projectDataSHA256,
+    "Check the saved stereo template.",
+  );
+  return selectTemplateSend(projectModel(data), t.strip.key);
+}
+
+function selectTemplateSend(m: Score, key: number) {
+  insist(m.format.version === 2514, "Unsupported stereo template.");
+  const aux = returns(m).filter(
+    (t) =>
+      t.strip.key === key &&
+      t.strip.p.readUInt16LE(94) === 1 &&
+      t.strip.p.readInt16LE(92) === 0 &&
+      insertInput(m, t, [], 0) === 2,
+  );
+  const target = unique(aux, "stereo template return");
+  const donor = m.tracks
+    .flatMap((t) => t.plugins)
+    .find(
+      (x) =>
+        x.key === key &&
+        x.tag === "UCuA" &&
+        x.header.readUInt16LE(4) === 5 &&
+        x.p.length === 76 &&
+        x.p.readUInt16LE(4) === 0 &&
+        insertIndex(x) < 2 &&
+        x.p.readUInt16LE(6) === insertIndex(x) &&
+        x.p[16] === 1 &&
+        x.p.readUInt16LE(20) === 2 &&
+        x.p.subarray(60).equals(target.strip.p.subarray(-16)),
+    );
+  insist(donor, "No verified stereo template send.");
+  return donor;
+}
+
 // Scope the cache to one preview or commit. Never reuse an edited UUID,
 // parameter payload or mono donor for another slot in the same batch.
 export function stockLoader(load = factory) {
@@ -529,7 +618,14 @@ export function stockLoader(load = factory) {
     return Buffer.from(state);
   };
 }
-export async function pluginEdit(m: Score, op: Args, previous?: Buffer, loadStock = factory) {
+export async function pluginEdit(m: Score, op: Args, previous?: Buffer, loadStock = factory, run = native) {
+  const bank = op.bankPath !== undefined || op.bankDigest !== undefined;
+  const loading = op.op === "insert" || op.op === "replacePlugin";
+  insist(!bank || loading, "Use bank programs with insert or replacePlugin.");
+  insist(
+    !loading || bank || (op.preset === undefined && op.presetDigest === undefined),
+    "Provide bankPath and bankDigest for a custom program.",
+  );
   const t = selectTrack(m, op.track);
   if (op.op === "pilotMidi") {
     const instrument = unique(
@@ -552,7 +648,7 @@ export async function pluginEdit(m: Score, op: Args, previous?: Buffer, loadStoc
         !t.strip.p.readUInt32LE(132 + 4 * index),
       "Require a free MIDI FX slot on one instrument.",
     );
-    const payload = await pilot("Pilot MIDI", op);
+    const payload = await pilot("Pilot MIDI", op, undefined, run);
     const header = Buffer.from(instrument.header);
     header.writeUInt16LE(index, 18);
     Buffer.from(sha(t.id + "-midi").slice(0, 32), "hex").copy(payload, payload.length - 20);
@@ -620,7 +716,8 @@ export async function pluginEdit(m: Score, op: Args, previous?: Buffer, loadStoc
       ) ??
       m.rs.find(
         (x) => x.key === t.strip.key && x.tag === "UCuA" && x.p[4] === 0 && x.p.length === 76 && x.p[16] === 1,
-      );
+      ) ??
+      (await templateSend(m, t, target, run));
     insist(
       donor &&
         donor.p.length === 76 &&
@@ -798,12 +895,18 @@ export async function pluginEdit(m: Score, op: Args, previous?: Buffer, loadStoc
       payload = Buffer.from(saved.p);
     } else {
       insist(
-        (slot === 1) === ["Pilot Rack", "Vital", "Retro Synth", "Alchemy"].includes(name),
+        (slot === 1) === ["Pilot Rack", "Vital", "Retro Synth", "Alchemy", "AUSampler"].includes(name),
         "Wrong effect or instrument slot.",
       );
-      payload = ["Pilot Rack", "Pilot Bridge", "Vital"].includes(name)
-        ? await pilot(name, op)
-        : await loadStock(name, insertInput(m, t, chain, at));
+      const input = insertInput(m, t, chain, at);
+      if (bank) {
+        const program = await bankPreset(name, op, input, loadStock);
+        payload = slot === 1 ? await pilot(name, op, program, run) : program;
+      } else {
+        payload = ["Pilot Rack", "Pilot Bridge", "Vital", "AUSampler"].includes(name)
+          ? await pilot(name, op, undefined, run)
+          : await loadStock(name, input);
+      }
     }
     const sample =
       old ?? chain[0] ?? m.rs.find((r) => r.tag === "UCuA" && audioFX(r) && r.header.readUInt16LE(4) === 5);

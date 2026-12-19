@@ -1,6 +1,8 @@
 import { observeNative } from "./diagnostic-events.ts";
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import type { Duplex } from "node:stream";
+import type { Socket } from "node:net";
 import { ReadPipe } from "./read-pipe.ts";
 import { fileURLToPath } from "node:url";
 import type { Args } from "./catalog.ts";
@@ -38,17 +40,31 @@ function invoke(
   if (read) return read;
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve(problem("cancelled", "Cancelled before dispatch."));
+    // The bridge persists an audio receipt before asking for the final Save press.
+    // After acknowledging this one-shot handoff we can stop waiting, but cannot
+    // safely interrupt the child or infer that the operation needs repeating.
+    const bounceId =
+      (op === "bounce" && args.action === "render") || (op === "files" && args.action === "save")
+        ? randomUUID()
+        : undefined;
+    let handedOff = false;
+    let handoffTimeout: NodeJS.Timeout | undefined;
     const child = spawn(bridge, [], {
-      stdio: ["pipe", "pipe", "pipe", authorize ? "pipe" : "ignore"],
+      stdio: ["pipe", "pipe", "pipe", authorize || bounceId ? "pipe" : "ignore"],
       env: { ...process.env, ...(cooperate ? { LOGIC_PILOT_COOPERATE: "1" } : {}) },
     });
-    if (authorize) {
+    if (authorize || bounceId) {
       const pipe = child.stdio[3] as Duplex;
       pipe.on("error", () => {});
       pipe.once("data", (challenge: Buffer) => {
         let ok = false;
         try {
-          ok = challenge.length === 1 && challenge[0] === 63 && !signal?.aborted && authorize();
+          if (challenge.length === 1 && !signal?.aborted && !reason) {
+            if (bounceId && challenge[0] === 66) {
+              ok = handedOff = true;
+              handoffTimeout = setTimeout(() => kill("handoff"), 3500);
+            } else if (challenge[0] === 63 && authorize) ok = authorize();
+          }
         } catch {
           /* Reject unreadable or expired grants. */
         }
@@ -60,9 +76,21 @@ function invoke(
       bytes = 0,
       err = "";
     const chunks: Buffer[] = [];
+    const pending = (): Outcome => ({
+      status: "uncertain",
+      code: "bounce_handoff",
+      bounceId,
+      retryWithoutInspection: false,
+      message: "Save may have been submitted. Poll logic_bounce status with bounceId. Do not resubmit.",
+    });
     const kill = (why: string) => {
       if (!done && !reason) {
         reason = why;
+        if (handedOff) {
+          child.unref();
+          for (const io of child.stdio) (io as Socket | null)?.unref?.();
+          return finish(pending());
+        }
         if (op === "hear" || (op === "events" && args.action === "applySequence")) {
           // Allow the native transport cleanup to finish before the process exits.
           child.kill("SIGUSR1");
@@ -80,19 +108,22 @@ function invoke(
     };
     const timeout = setTimeout(
       () => kill("timeout"),
-      op === "masterReload"
-        ? 180000
-        : op === "hear" || (op === "events" && args.action === "applySequence")
-          ? 90000
-          : op === "mix" || (op === "project" && args.action === "checkpoint")
-            ? 55000
-            : 40000,
+      bounceId
+        ? 90000
+        : op === "masterReload"
+          ? 180000
+          : op === "hear" || (op === "events" && args.action === "applySequence")
+            ? 90000
+            : op === "mix" || (op === "project" && args.action === "checkpoint")
+              ? 55000
+              : 40000,
     );
     signal?.addEventListener("abort", abort, { once: true });
     const finish = (out: Outcome) => {
       if (done) return;
       done = true;
       clearTimeout(timeout);
+      clearTimeout(handoffTimeout);
       signal?.removeEventListener("abort", abort);
       resolve(out);
     };
@@ -107,9 +138,11 @@ function invoke(
     child.stdin!.on("error", () => {});
     child.on("error", (e) =>
       finish(
-        problem("bridge_start", "Unable to start the signed Logic bridge. Run the installer.", {
-          reason: e.message,
-        }),
+        handedOff
+          ? pending()
+          : problem("bridge_start", "Unable to start the signed Logic bridge. Run the installer.", {
+              reason: e.message,
+            }),
       ),
     );
     child.on("close", (code) => {
@@ -136,6 +169,7 @@ function invoke(
           if (out && typeof out.status === "string") return finish(out);
         } catch {}
       }
+      if (handedOff) return finish(pending());
       finish({
         status: "uncertain",
         code: reason || "bridge_exit",
@@ -148,6 +182,12 @@ function invoke(
         retryWithoutInspection: false,
       });
     });
-    child.stdin!.end(JSON.stringify({ op, args, permissionPipe: !!authorize }));
+    child.stdin!.end(
+      JSON.stringify({
+        op,
+        args: bounceId ? { ...args, _bounceId: bounceId } : args,
+        permissionPipe: !!authorize,
+      }),
+    );
   });
 }

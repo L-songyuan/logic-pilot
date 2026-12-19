@@ -1,3 +1,4 @@
+import { samplerDependencies } from "./score-bank.ts";
 import { batchRead } from "./score-batch.ts";
 import { capacity, projectRange } from "./score-safety.ts";
 import { basename, join } from "node:path";
@@ -41,7 +42,14 @@ export async function packageInfo(
   const source = await realpath(path);
   const bytes = await readLocal(join(source, core), [""], 128 * 1024 * 1024, signal);
   insist(sha(bytes) === check.projectDataSHA256, "ProjectData changed. Inspect again.");
-  return { source, bytes, digest: check.digest, projectDataSHA256: check.projectDataSHA256 };
+  return {
+    source,
+    bytes,
+    digest: check.digest,
+    projectDataSHA256: check.projectDataSHA256,
+    payloadDigest: check.payloadDigest as string | undefined,
+    autosaveState: check.autosaveState as string | undefined,
+  };
 }
 async function header(source: string) {
   const path = join(source, "Alternatives/000/MetaData.plist");
@@ -478,6 +486,13 @@ export async function score(a: Args, signal?: AbortSignal): Promise<Outcome> {
     const result = await editScore(bytes, a, restore?.bytes);
     const output = join(dir, name + ".logicx"),
       hash = sha(result.bytes);
+    const usesBank =
+      Array.isArray(a.edits) && a.edits.some((e) => e.bankPath !== undefined || e.bankDigest !== undefined);
+    const sampler = usesBank ? await samplerDependencies(projectModel(result.bytes), signal) : undefined;
+    insist(
+      !sampler || (sampler.invalid === sampler.unsupported && !sampler.missing),
+      "Review the sampler bank and external dependencies before staging.",
+    );
     const media = result.media.map(({ data, ...rest }) => rest);
     const plan =
       "score_" +
@@ -491,6 +506,7 @@ export async function score(a: Args, signal?: AbortSignal): Promise<Outcome> {
           result.changes,
           media,
           result.range,
+          sampler?.digest,
           !!a.diskOnly,
         ]),
       );
@@ -503,6 +519,7 @@ export async function score(a: Args, signal?: AbortSignal): Promise<Outcome> {
       changes: result.changes,
       diff: diff(result.before, result.after),
       candidateSHA256: hash,
+      sampler,
       range: result.range,
       warnings: result.warnings,
       sequences: result.sequences,
@@ -586,7 +603,13 @@ export async function score(a: Args, signal?: AbortSignal): Promise<Outcome> {
     await rmdir(stage);
     const committed = await packageInfo(output, false, signal);
     insist(committed.digest === check.digest, "Final candidate changed. Review the new directory.");
+    if (sampler)
+      insist(
+        (await samplerDependencies(projectModel(committed.bytes), signal)).digest === sampler.digest,
+        "Sampler assets changed while committing.",
+      );
     const receipt = {
+      sampler,
       format: "logic-pilot-score/1",
       source,
       parentDigest: digest,

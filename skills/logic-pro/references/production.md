@@ -37,6 +37,8 @@ edits 只传一次有辨识度的临时改变，可选以下方法。
 
 程序比较原始 A、改变 B 和恢复 A 的声道分频包络，返回 delta、drift 和 restored。听感合意由制作人判断。响应不明确时换更清楚的段落或更有辨识度的改动。中断时优先读取 master status、当前版本、草稿、恢复点与停播状态。每次重载后取最新 project 与引用。
 
+固定起播偏差在 ±40 ms 内且存在唯一可靠的共同声部时，对比共同区间，保留 raw、alignment 和对齐后的结果。节奏性重复、弱相关或时差不稳定时使用原始结果，换更清楚的段落复测。实验中断先看 phase、swapped、draftReleased 和 recoveryRequired。已撤下草稿时刷新基准，已换入则按[主工程恢复](projects.md#连续工作与中断恢复)先对账。
+
 ### 全曲回听与覆盖
 
 1. 每条主要乐器轨用 MIDI 响应测试，或核对该轨唯一独奏的真实非静音取音。至少一项 MIDI 响应必需，有活动效果和动态自动化时分别测试一个关键实例、一个关键节点。响应和试听证据关联路径、ProjectData、Logic 进程与输出设备。
@@ -44,3 +46,9 @@ edits 只传一次有辨识度的临时改变，可选以下方法。
 3. 在 audit、certify 中提交 sections。每段列出 fromTick、toTick、tracks（应发声的音频及乐器轨 UUID）、expectedNotes（该段存储音符起点数）及可选 noteDigest。实际试听后填一张起点在段内的 receipt，result 取 accepted、revise 或 pending。相邻区间连续，尾部按需要留空乐器列表。循环和裁剪的演奏另核对实际回放。顶层 receipt 用本轮仍有效的全混取音。已保留凭据可在需要时分段读回。
 4. 用 audioUses 说明音频轨。每项给 track 和 role。reference 是静音对照，alternate 是静音备用，vocal 和 recording 需确认素材使用范围并给 authorized=true，sample 用于独立素材，resample 给 sourceTrack 链接到可编辑的原乐器。优先把可演奏的单音采样装入 Sampler。明确区分录制的人声、实录演奏与外部合成分轨。
 5. 读 `nativeReport.issues` 逐项修复。用 `logic_production certify` 加 source、最新 expectedDigest、project、receipt、sections、audioUses、实际 division、confirm=true 复核。目标响度明确时给 targetLUFS 与 ceilingDbTP。通过后用 `logic_progress finish` 加 `milestone: {"stage":"delivery","decision":"handoff"}`，服务再核验一次。阶段性交接用 finish 加 handoff=true，保留未完成项。
+
+### 从参考到交付
+
+- 先听原曲，按段列出主奏、内声、鼓件、低音、转折与尾音。独立标记几个关键起音，用 audit 或 certify 的 referenceNotes 传入，如 `[{"track":"轨道 UUID","tick":1920,"pitch":61,"tolerance":12,"channel":1}]`。每个标记匹配一次存储起音。expectedNotes 与 noteDigest 负责核对写入一致性，另听被遮住的音、漏音、多弹、节奏和音色差异。
+- 从无独奏的已保存版本开始。用 planSet 带 retain=true、reviewDirty=true 和唯一 soloTrack、expectedName，按计划 auditionSet 并复原独奏与播放头。连续多批在同一连接完成。controlledSolos 表示复位后待最终核对的数量。保存后从干净工程实听全混，再用 audit 检查 soloPending 与 verify_voice。更换音源、改变路由或无法确认状态时补测相应声部。
+- 先用 storage 核对外部采样、使用中的素材和恢复点。文件输出、主工程保存、技术验收、听感与差异分别报告。需要继续完善时在原任务更新进度，留下具体段落和下一步。

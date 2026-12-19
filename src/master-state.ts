@@ -15,14 +15,25 @@ export type Entry = {
   at: string;
   parent: string;
   reason: string;
+  payload?: string;
+  parentPayload?: string;
+  sampleDigest?: string;
 };
 export type Book = {
   master: string;
   format: "logic-pilot-master/1";
   pending?: Entry;
+  attachment?: { pid: number; project: string; core: string };
   history: Entry[];
   retired: Entry[];
-  applying?: { previous: string; previousCore: string; revision: string };
+  applying?: {
+    previous: string;
+    previousCore: string;
+    revision: string;
+    pid?: number;
+    project?: string;
+    previousPayload?: string;
+  };
 };
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
 export async function statIf(path: string) {
@@ -98,12 +109,23 @@ export async function loadBook(master: string): Promise<Book> {
         hash(e.digest) &&
         hash(e.core) &&
         hash(e.parent) &&
+        (e.sampleDigest === undefined || hash(e.sampleDigest)) &&
+        (e.payload === undefined || hash(e.payload)) &&
+        (e.parentPayload === undefined || hash(e.parentPayload)) &&
         e.side &&
         Object.entries(e.side).every(([f, h]) => ["Production.json", "Version.json"].includes(f) && hash(h)),
       "Invalid or duplicated project record.",
     );
     ids.add(e.id);
   }
+  if (book.attachment)
+    insist(
+      Number.isSafeInteger(book.attachment.pid) &&
+        book.attachment.pid > 0 &&
+        typeof book.attachment.project === "string" &&
+        hash(book.attachment.core),
+      "Invalid reattachment receipt.",
+    );
   if (book.applying)
     insist(
       book.pending &&
@@ -172,7 +194,19 @@ export async function verifyEntry(book: Book, entry: Entry) {
   return path;
 }
 async function verifyPackage(path: string, entry: Entry) {
-  const check = await native("template", { action: "inspect", source: path, diskSnapshot: entry.digest });
+  const check = await native("template", {
+    action: "inspect",
+    source: path,
+    ...(entry.reason === "pre-apply" && entry.payload
+      ? { requireSaved: false }
+      : { diskSnapshot: entry.digest }),
+  });
+  if (entry.payload)
+    insist(
+      check.payloadDigest === entry.payload &&
+        ["none", "display", "journal"].includes(String(check.autosaveState)),
+      "Recovery point contains unrecognized journal data.",
+    );
   insist(
     check.status === "observed" && check.digest === entry.digest && check.projectDataSHA256 === entry.core,
     "The staged package or recovery point changed. Inspect its contents.",

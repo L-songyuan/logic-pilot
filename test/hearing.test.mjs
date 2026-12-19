@@ -399,12 +399,12 @@ test("one retained continuous take is paged losslessly without invoking another 
   assert.equal((await f.room.call(a)).status, "refused");
   assert.equal(f.writes.length, 1);
 });
-function setFixture(numRegions = 0) {
+function setFixture(numRegions = 0, journal = false) {
   const tracks = [
     { track: "t1", solo: false, name: "低音" },
     { track: "t2", solo: false, name: "高音" },
   ];
-  const state = { heard: 0, soloWrites: 0, failAt: 0, conflict: false };
+  const state = { heard: 0, soloWrites: 0, failAt: 0, conflict: false, dirty: false };
   const room = new Hearing(async (op, a) => {
     if (op === "snapshot")
       return {
@@ -412,7 +412,7 @@ function setFixture(numRegions = 0) {
         mode: "background",
         project: req.project,
         pid: req.expectedPID,
-        windows: [{ window: "w", document: "file:///Fixture.logicx", arrange: true, edited: false }],
+        windows: [{ window: "w", document: "file:///Fixture.logicx", arrange: true, edited: state.dirty }],
         transport: { play: false, record: false, position: "1" },
         tracks: structuredClone(tracks),
         regions: Array.from({ length: Math.min(numRegions, a.limit) }, (_, i) => ({
@@ -427,13 +427,17 @@ function setFixture(numRegions = 0) {
       assert.equal(a.plan, "solo");
       for (const row of a.changes) tracks.find((t) => t.track === row.track).solo = row.target;
       state.soloWrites++;
+      if (journal && !state.staysClean) state.dirty = true;
+      if (state.drift && state.soloWrites === 4) tracks[0].pan = 17;
       return { status: "verified" };
     }
     assert.equal(op, "hear");
     const context = {
       soloTrack: a.soloTrack,
       solo: tracks.filter((x) => x.solo).map((t) => t.name),
-      dirty: false,
+      dirty: state.dirty,
+      diskSHA256: "test-core",
+      documentPath: "/Fixture.logicx",
     };
     if (a.action === "status") return { ...meta, status: "observed", source: "logic_process_output", context };
     state.heard++;
@@ -444,13 +448,14 @@ function setFixture(numRegions = 0) {
         code: "interrupted",
         details: { stopConfirmed: false, audioDiscarded: true },
       };
-    return { ...sample(), observedStart: { bar: a.bar, beat: 1 }, context };
+    return { ...sample(), observedStart: { bar: a.bar, beat: 1 }, context, editedAfter: state.dirty };
   });
   const plan = () =>
     room.call({
       action: "planSet",
       project: req.project,
       retain: true,
+      reviewDirty: journal,
       clips: tracks.map((t, i) => ({ bar: i + 1, durationMs: 1000, soloTrack: t.track, expectedName: t.name })),
     });
   const act = (p) => ({
@@ -589,5 +594,52 @@ test("audition preflight handles large arrangements and refuses a truncated scen
     assert.equal(plan.status, n === 5001 ? "refused" : "observed", JSON.stringify(plan).slice(0, 225));
     assert.equal(f.state.heard, 0);
     f.room.clear();
+  }
+});
+
+test("controlled solo journals only count on the same verified clean master", async (t) => {
+  const f = setFixture(0, true);
+  t.after(() => f.room.clear());
+  const get = (clean, core = "test-core") =>
+    f.room.evidence.forSource("/Fixture.logicx", core, meta.pid, meta.outputDevice, {
+      project: req.project,
+      clean,
+      m: {},
+    }).audio;
+  const a = await f.room.call(f.act(await f.plan()));
+  assert.equal(a.controlledSolos, 2, JSON.stringify([a.code, a.message]));
+  assert.equal(a.soloRestored, true);
+  assert.equal(get(false).length, 0);
+  assert.equal(get(true).length, 2);
+  assert.equal(get(true, "different").length, 0);
+  const b = await f.room.call(f.act(await f.plan()));
+  assert.equal(b.controlledSolos, 2);
+  f.room.breakSoloChain();
+  const c = await f.room.call(f.act(await f.plan()));
+  assert.equal(c.controlledSolos, 0);
+  assert.equal(c.soloPending, 2);
+  const other = setFixture(0, true);
+  other.state.dirty = true;
+  t.after(() => other.room.clear());
+  const r = await other.room.call(other.act(await other.plan()));
+  assert.equal(r.controlledSolos, 0);
+});
+test("a clean set cannot vouch for a later manual edit, nor can a failed control restore publish ordinary solos", async (t) => {
+  for (const drift of [true, false]) {
+    const f = setFixture(0, true);
+    t.after(() => f.room.clear());
+    Object.assign(f.state, { staysClean: true, drift });
+    const out = await f.room.call(f.act(await f.plan()));
+    const get = () =>
+      f.room.evidence.forSource("/Fixture.logicx", "test-core", meta.pid, meta.outputDevice, {
+        project: req.project,
+        clean: true,
+        m: {},
+      }).audio;
+    assert.equal(out.controlledSolos, drift ? 0 : 2);
+    assert.equal(get().length, drift ? 0 : 2);
+    f.state.dirty = true;
+    const next = await f.room.call(f.act(await f.plan()));
+    assert.equal(next.controlledSolos, 0);
   }
 });

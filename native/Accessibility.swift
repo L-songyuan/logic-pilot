@@ -131,6 +131,14 @@ extension Session {
         {
             throw ControlMode.blocked("Use a direct numeric/selection control in the main window.")
         }
+        if el.role == "AXButton"
+            && ["不保存", "不储存", "不儲存", "不要儲存", "Don’t Save", "Don't Save", "Discard Changes", "放弃更改"].contains(el.title)
+        {
+            throw Problem(
+                "save_decision",
+                "Preserve current changes. Use master recover for a pending exchange, or let the operator resolve this document prompt."
+            )
+        }
         if w.isTracks && el.subrole == "AXCloseButton" {
             throw Problem("use_project_tool", "Use logic_project close to protect the current project.")
         }

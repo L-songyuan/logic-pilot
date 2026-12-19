@@ -588,3 +588,49 @@ test("offline planning attaches to one live project without restarting the job",
     p.shutdown();
   }
 });
+test("a late document window reattaches the original task without clearing an edit or an explicit pause", async () => {
+  for (const edited of [true, false]) {
+    const { p, world, begin } = host();
+    const start = await begin();
+    const next = "p_123456789abcdef01234";
+    const recover = () =>
+      p.around("master", { action: "recover" }, async () => ({
+        status: "verified",
+        inLogic: true,
+        originalProject: project,
+        project: next,
+        edited,
+      }));
+    await p.around("master", { action: "apply", project }, async () => ({
+      status: "uncertain",
+      swapped: true,
+    }));
+    world.project = next;
+    assert.equal((await recover()).status, "verified");
+    const v = await p.control({ action: "status" });
+    assert.equal(v.id, start.id);
+    assert.equal(v.project, next);
+    assert.equal(v.paused, edited ? "user_edit" : "");
+    await p.control({ action: "pause" });
+    assert.equal((await recover()).code, "job_paused");
+    await p.control({ action: "finish" });
+  }
+});
+test("only a fully verified controlled solo set keeps the job ready for the next capture", async () => {
+  for (const soloPending of [0, 1]) {
+    const { p, begin } = host();
+    await begin();
+    await p.around("hear", { action: "auditionSet", project }, async () => ({
+      status: "verified",
+      sourceVerified: true,
+      reviewRequired: true,
+      soloRestored: true,
+      playheadRestored: true,
+      soloPending,
+      audioCount: 2,
+      controlledSolos: 2 - soloPending,
+    }));
+    assert.equal((await p.control({ action: "status" })).paused, soloPending ? "audition_review" : "");
+    await p.control({ action: "finish" });
+  }
+});

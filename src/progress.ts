@@ -933,6 +933,30 @@ export class Progress {
     return { ...this.status(), status: "verified" };
   }
   async around(op: string, a: Args, execute: (guard: boolean) => Promise<Outcome>): Promise<Outcome> {
+    if (op === "bounce" && a.action === "status") return execute(false);
+    if (op === "master" && a.action === "recover" && this.id && !this.finished) {
+      if (this.request || this.paused === "manual" || this.paused.startsWith("editor_"))
+        return problem("job_paused", "Resume after takeover.");
+      const result = await execute(false);
+      if (
+        result.status === "verified" &&
+        result.inLogic &&
+        result.originalProject === this.project &&
+        result.project &&
+        !this.request &&
+        !this.finished
+      ) {
+        this.project = String(result.project);
+        this.ownedPlayback = undefined;
+        this.reviewEpoch++;
+        this.baseline = await this.probe();
+        this.resetVisibleTracks();
+        if (!this.request && this.paused !== "manual")
+          this.paused = this.baseline.reason ?? (result.edited || this.baseline.edited ? "user_edit" : "");
+        await this.notify();
+      }
+      return result;
+    }
     if ((!this.id || this.finished) && startsProduction(op, a) && process.env.LOGIC_PILOT_AUTO_PANEL !== "0") {
       const started = await this.control({
         action: "begin",
@@ -1104,7 +1128,14 @@ export class Progress {
       }
       if (op === "hear" && outcome.sourceVerified === true) {
         this.evidence = "captured";
-        if (outcome.reviewRequired === true) this.paused = "audition_review";
+        const verifiedRestoration =
+          outcome.status === "verified" &&
+          outcome.soloRestored === true &&
+          outcome.playheadRestored === true &&
+          outcome.soloPending === 0 &&
+          Number(outcome.controlledSolos) > 0 &&
+          outcome.controlledSolos === outcome.audioCount;
+        if (outcome.reviewRequired === true && !verifiedRestoration) this.paused = "audition_review";
       }
       if (op === "workspace" && isLive && outcome.status === "verified" && Number(outcome.steps) > 0)
         this.evidence = "visible";
@@ -1163,7 +1194,8 @@ export class Progress {
           cleanRefusal =
             outcome.status === "refused" &&
             (outcome.code === "user_input" ||
-              (op === "master" && action === "apply") ||
+              (op === "master" &&
+                (action === "apply" || (action === "prepare" && outcome.saveSent === false))) ||
               (op === "project" && action === "loadVersion")) &&
             Array.isArray(outcome.dispatched) &&
             !outcome.dispatched.length &&

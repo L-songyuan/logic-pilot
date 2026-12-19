@@ -16,6 +16,8 @@
 
 后台模式也会记录调用。只读模式不新增记录，仍可查询已有历史。对敏感任务，可在启动服务前设置 `LOGIC_PILOT_DIAGNOSTICS=0`，当前进程不会读写诊断库。升级和卸载保留已有诊断数据。需要删除时在卸载前使用 `./logic-pilot diagnostics clear --confirm`。此操作不影响用于恢复工程的工作目录日志和检查点。
 
+并轨回执位于 `~/Library/Caches/local.logicpilot/bounces/`，包含本机输出路径和核验状态。素材归档与隔离清单也包含路径。它们用于接续任务，独立于诊断开关。分享归档或日志前请检查清单中的个人信息。
+
 ## 使用自己的工程
 
 - 服务通过标准输入输出连接本地客户端。客户端可以将返回的工程信息、文件路径、图像和音频传给模型。分享前请确认自己有权提供这些内容。
@@ -35,6 +37,8 @@ Keep vulnerability details, raw logs, configuration files, projects and audio ou
 If the [Security tab](https://github.com/L-songyuan/logic-pilot/security) offers **Report a vulnerability**, use it for a private report. Otherwise, open an [issue](https://github.com/L-songyuan/logic-pilot/issues) asking only for a private contact channel. Wait for the maintainer to provide one before sharing details.
 
 In private, include affected versions, prerequisites, a minimal reproduction and the impact. Use a disposable project and synthetic signals where possible.
+
+Bounce receipts under `~/Library/Caches/local.logicpilot/bounces/` include local output paths and verification state. Archive and quarantine manifests also contain paths. These records support resumable work independently of diagnostic settings. Review them before sharing.
 
 ## Working with your projects
 

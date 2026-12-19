@@ -19,14 +19,24 @@ enum NamedSave {
             guard !ControlMode.interactive, a.flag("confirm"), a.int("expectedPID") == Int(s.pid),
                 s.windowsAccessible, s.app.isActive,
                 NSWorkspace.shared.frontmostApplication?.processIdentifier == s.pid,
-                s.soleSurfaceProject(w), w.element.bool("AXFocused") == true, w.element.bool("AXMinimized") == false,
+                s.soleSurfaceProject(w), let focused = s.root.ref("AXFocusedWindow"), focused.same(w.element),
+                w.element.bool("AXMinimized") == false,
                 !w.temporaryProject, w.element.ref("AXCloseButton")?.bool("AXEdited") == true,
                 let url = w.file, url.pathExtension.lowercased() == "logicx",
                 try Archive.source(w) == url, FileManager.default.isWritableFile(atPath: url.path),
                 a.str("path").isEmpty, a.str("session").isEmpty
             else {
                 throw Problem(
-                    "save_front_target", "Use the current focused, named Tracks document or a paired surface.")
+                    "save_front_target", "Use the focused named Tracks document or a paired surface.",
+                    compact([
+                        "front": s.app.isActive, "main": w.main,
+                        "focusedWindow": s.root.ref("AXFocusedWindow")?.same(w.element),
+                        "axFocused": w.element.bool("AXFocused"), "minimized": w.element.bool("AXMinimized"),
+                        "edited": w.element.ref("AXCloseButton")?.bool("AXEdited"),
+                        "pidMatched": a.int("expectedPID") == Int(s.pid), "sole": s.soleSurfaceProject(w),
+                        "temporary": w.temporaryProject,
+                        "writable": w.file.map { FileManager.default.isWritableFile(atPath: $0.path) },
+                    ]))
             }
             return w
         }

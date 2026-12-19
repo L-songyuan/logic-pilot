@@ -45,6 +45,7 @@ struct LogicBridge {
             return try SynthCatalog.handle(a)
         }
         if operation == "package" { return try packageInfo(a) }
+        if operation == "bounce", a.str("action") == "status" { return try BounceReceipt.status(a) }
         if operation == "audio" { return try analyzeAudio(a) }
         if operation == "hear" {
             guard #available(macOS 14.2, *) else {

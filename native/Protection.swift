@@ -34,6 +34,10 @@ struct Archive {
         return dir
     }
     static func digest(_ base: URL) throws -> (key: String, count: Int, bytes: Int64) {
+        let v = try inventory(base)
+        return (v.key, v.count, v.bytes)
+    }
+    static func inventory(_ base: URL) throws -> (key: String, count: Int, bytes: Int64, durable: String) {
         let base = base.standardizedFileURL.resolvingSymlinksInPath()
         let props: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey]
         var readError: Error?
@@ -48,6 +52,7 @@ struct Archive {
             throw Problem("unreadable_bundle", "Cannot enumerate this project.")
         }
         var hashes = [String]()
+        var durable = [String]()
         var bytes: Int64 = 0
         for case let url as URL in walker {
             let info = try url.resourceValues(forKeys: Set(props))
@@ -72,12 +77,18 @@ struct Archive {
             // The enumerator gives the path depth relative to the exact root.
             guard walker.level > 0 else { throw Problem("path_mismatch", "Project file lacks a relative path.") }
             let name = "/" + url.pathComponents.suffix(walker.level).joined(separator: "/")
-            hashes.append("\(name.utf8.count):\(name):\(Data(sha.finalize()).base64EncodedString())")
+            let row = "\(name.utf8.count):\(name):\(Data(sha.finalize()).base64EncodedString())"
+            hashes.append(row)
+            if !name.hasPrefix("/Alternatives/000/Autosave/") { durable.append(row) }
         }
         if let e = readError { throw e }
         guard !hashes.isEmpty else { throw Problem("empty_bundle", "No files in the bundle.") }
         let h = SHA256.hash(data: Data(hashes.sorted().joined(separator: "\n").utf8))
-        return (h.map { String(format: "%02x", $0) }.joined(), hashes.count, bytes)
+        let body = SHA256.hash(data: Data(durable.sorted().joined(separator: "\n").utf8))
+        return (
+            h.map { String(format: "%02x", $0) }.joined(), hashes.count, bytes,
+            body.map { String(format: "%02x", $0) }.joined()
+        )
     }
     static func source(_ w: Window) throws -> URL {
         guard let path = w.file, path.pathExtension.lowercased() == "logicx",

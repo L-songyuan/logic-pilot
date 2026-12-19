@@ -20,6 +20,29 @@ const codes = new Set([
   "document_check",
   "set_interrupted",
   "protocol_error",
+  "bounce_handoff",
+  "bounce_expired",
+  "bounce_frames",
+  "bounce_decode",
+  "bounce_format",
+  "bounce_pending",
+  "bounce_changed",
+  "bounce_ambiguous",
+  "bounce_short",
+  "bounce_replaced",
+  "bounce_removed",
+  "bounce_entry",
+  "bounce_missing",
+  "bounce_stat",
+  "bounce_not_sent",
+  "bounce_id",
+  "bounce_cache",
+  "bounce_range",
+  "bounce_output",
+  "probe_interrupted",
+  "probe_preflight",
+  "inconclusive_response",
+  "storage",
 ]);
 const tools = new Map(
   descriptors.map((d) => [
@@ -87,6 +110,55 @@ export function audioOrigin(out: Outcome) {
             : "audio_file";
 }
 const issues = ["track_visibility", "region_visibility", "missing_division", "name_order_or_start_mismatch"];
+// A label must be explicitly reviewed here before it can be persisted.
+// Diagnostic values never come from track names or arbitrary report keys.
+const qualityCodes = new Set([
+  "ambiguous_role",
+  "automation_unreadable",
+  "check_audio_duration",
+  "check_effect_chain",
+  "check_instrument_slot",
+  "check_live_channel",
+  "complete_section_map",
+  "confirm_recording_source",
+  "event_difference",
+  "full_length_print",
+  "identify_audio_origin",
+  "link_editable_source",
+  "listen_in_logic",
+  "listen_remaining_ranges",
+  "missing_part",
+  "mute_reference_or_alternate",
+  "muted_performance",
+  "no_performing_instrument",
+  "output_missing",
+  "parallel_full_length_audio",
+  "placeholder_instrument",
+  "reconcile_notes",
+  "reference_requires_audio",
+  "replace_pilot_processor",
+  "section_review",
+  "shared_instrument_setting",
+  "solo_active",
+  "stale_audio_role",
+  "test_automation_response",
+  "test_effect_response",
+  "test_midi_response",
+  "uncovered_voice",
+  "unplanned_part",
+  "verify_voice",
+  "reference_mismatch",
+]);
+function groupedCodes(value: unknown) {
+  const counts: Record<string, number> = {};
+  for (const item of list(value)) {
+    const id = object(item).code;
+    if (typeof id === "string" && qualityCodes.has(id)) counts[id] = (counts[id] ?? 0) + 1;
+  }
+  return counts;
+}
+const measure = (n: unknown, upper = 1) =>
+  typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= upper ? Math.round(n * 1e6) / 1e6 : undefined;
 const editNames = editSpec.properties.op.enum as string[];
 
 export function route(name: string, a: Args) {
@@ -218,6 +290,8 @@ export function requestFacts(name: string, a: Args) {
     facts.durationMs = count(a.durationMs);
   }
   if (a.ifRevision !== undefined) facts.conditionalRead = true;
+  if (a.full === true) facts.fullRead = true;
+  if (a.incremental === true) facts.incrementalRead = true;
   if (name === "logic_progress") {
     const m = object(a.milestone);
     facts.stage = pick(m.stage, stages);
@@ -258,6 +332,30 @@ export function outcomeFacts(name: string, a: Args, out: Outcome, t: Trace, scop
     for (const key of counts) if (count(item[key]) !== undefined) facts[key] = item[key];
     if (item.blockingWindow) facts.blockingWindow = true;
     if (Array.isArray(item.dispatched)) facts.dispatchCount = item.dispatched.length;
+  }
+  const bounce = name === "logic_bounce" || (name === "logic_files" && a.action === "save");
+  if (bounce) {
+    facts.phase = pick(out.phase, ["accepted", "rendering", "stable", "completed", "expired", "failed"]);
+    facts.submission = pick(out.submission, ["sent", "pending", "uncertain"]);
+    if (typeof out.expectedFramesChecked === "boolean") facts.expectedFramesChecked = out.expectedFramesChecked;
+  }
+  if (name === "logic_master") {
+    facts.recoveryPhase = pick(out.recoveryPhase ?? details.recoveryPhase, [
+      "disk_reconciled",
+      "reattached",
+      "preserve_live_edits",
+      "await_window",
+    ]);
+    facts.cleanupPending = count(out.cleanupPending);
+    if (typeof out.reconciled === "boolean") facts.reconciled = out.reconciled;
+  }
+  if (out.delta === true && typeof out.baseRevision === "string") {
+    facts.deltaRead = true;
+    const changes = object(out.changes);
+    for (const section of ["tracks", "regions", "mixer"]) {
+      const changed = object(changes[section]).changed;
+      if (Array.isArray(changed)) facts[section + "Changed"] = changed.length;
+    }
   }
   if (Array.isArray(out.completed)) facts.completedSteps = out.completed.length;
   if (Array.isArray(out.tracks)) facts.tracks = out.tracks.length;
@@ -329,17 +427,74 @@ export function outcomeFacts(name: string, a: Args, out: Outcome, t: Trace, scop
       "sections",
     ])
       if (count(metrics[key]) !== undefined) q[key] = metrics[key];
-    if (quality.signals) {
+    if (quality.signals || Array.isArray(quality.issues) || Array.isArray(quality.warnings)) {
+      q.issuesByCode = groupedCodes(quality.issues);
+      q.warningsByCode = groupedCodes(quality.warnings);
       q.issues = list(quality.issues).length;
       q.warnings = list(quality.warnings).length;
       q.blockers = list(out.blockers).length;
       q.coverageComplete = object(quality.listening).complete === true;
       facts.quality = q;
     }
+    if (["storage", "previewArchive", "archive"].includes(String(a.action))) {
+      for (const key of ["copies", "references", "placed", "inactive", "mediaCount", "reviewCount"])
+        if (count(out[key]) !== undefined) facts[key] = out[key];
+      if (a.action === "archive" && status === "verified") facts.archivedFiles = count(out.copies);
+    }
+    if (["cleanup", "previewCleanup", "restore", "previewRestore"].includes(String(a.action))) {
+      if (Array.isArray(out.files)) facts.filesPlanned = out.files.length;
+      if (a.action === "cleanup" && Array.isArray(out.completed)) facts.quarantinedFiles = out.completed.length;
+      if (a.action === "restore" && Array.isArray(out.completed)) facts.restoredFiles = out.completed.length;
+    }
     if (a.action === "probe") {
+      facts.probePhase = pick(out.phase, [
+        "preflight",
+        "baseline",
+        "stage",
+        "applying",
+        "changed",
+        "restore_preview",
+        "restoring",
+        "restored",
+      ]);
+      if (typeof out.draftReleased === "boolean") facts.draftReleased = out.draftReleased;
+      facts.responseDelta = measure(out.delta, 1000);
+      facts.responseDrift = measure(out.drift, 1000);
+      const alignment = object(out.alignment);
+      const offsets = list(alignment.offsets);
+      if (typeof alignment.accepted === "boolean")
+        facts.alignment = {
+          accepted: alignment.accepted,
+          reason: pick(alignment.reason, [
+            "take_count",
+            "sample_grid",
+            "no_unique_shared_anchor",
+            "inconsistent_anchors",
+            "lag_limit",
+            "weak_anchor",
+            "shared_anchor",
+          ]),
+          offsets:
+            offsets.length === 3 && offsets.every((v) => Number.isSafeInteger(v) && Math.abs(Number(v)) <= 7680)
+              ? offsets.slice()
+              : undefined,
+          confidence: measure(alignment.confidence),
+          commonFrames: count(alignment.commonFrames),
+        };
+      const raw = object(out.raw);
+      if (typeof raw.passed === "boolean")
+        facts.raw = {
+          passed: raw.passed,
+          delta: measure(raw.delta, 1000),
+          drift: measure(raw.drift, 1000),
+        };
       facts.probeKind = pick(out.probeKind, ["midi", "effect", "automation"]);
       facts.responseVerified = out.status === "verified" && out.restored === true;
     }
+  }
+  if (["logic_hear", "logic_master", "logic_production"].includes(name)) {
+    const metrics = object(object(out.nativeReport).signals);
+    for (const key of ["controlledSolos", "soloPending"]) facts[key] = count(out[key] ?? metrics[key]);
   }
   if (t.nativeCalls)
     facts.native = {
@@ -369,7 +524,16 @@ export function outcomeFacts(name: string, a: Args, out: Outcome, t: Trace, scop
       m.decision === "recheckNeeded" ||
       (m.expectedEvents !== undefined && m.actualEvents !== undefined && m.expectedEvents !== m.actualEvents));
   let issue: string | undefined;
-  if (!ok) issue = error ?? gaps[0] ?? reason ?? status;
+  if (
+    status === "unverified" &&
+    bounce &&
+    facts.submission === "sent" &&
+    ["accepted", "rendering", "stable"].includes(String(facts.phase)) &&
+    !error
+  ) {
+    // A healthy ongoing export is expected to await another observation.
+    facts.renderPending = true;
+  } else if (!ok) issue = error ?? gaps[0] ?? reason ?? status;
   else if (facts.reviewRequired || facts.conflict || facts.recoveryRequired || needsReview) issue = "review";
   else if (gaps.length) issue = gaps[0];
   else if (facts.endOverflow) issue = "project_end";

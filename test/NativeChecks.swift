@@ -409,6 +409,29 @@ struct NativeChecks {
                 && !opened.flag("audioVerified") && !opened.flag("savedByLogic")
                 && success.sends == ["close", "reopen"])
         try offline.verify(swapped: true)
+        let journal = main.appendingPathComponent("Alternatives/000/Autosave")
+        let plugin = journal.appendingPathComponent("2026-01-03 10:32:10Z.pluginData")
+        try fm.createDirectory(at: plugin, withIntermediateDirectories: true)
+        let song = journal.appendingPathComponent("2026-01-03 10:32:10Z.songData")
+        try Data("journal".utf8).write(to: song)
+        let state = try MasterReload.cacheState(main)
+        try check("recognized journal", state == "journal")
+        try fails("master_pending") { try MasterReload.Pair(fixture(true)).verify() }
+        let item = plugin.appendingPathComponent("instrument")
+        try Data("unsaved".utf8).write(to: item)
+        var unsafe = try MasterReload.Pair(fixture(false))
+        unsafe.savedJournal = true
+        try fails("master_pending") { try unsafe.verify() }
+        try fm.removeItem(at: item)
+        var liveJournal = try MasterReload.Pair(fixture(false))
+        liveJournal.savedJournal = true
+        let settling = Host()
+        settling.afterClose = { try fm.removeItem(at: journal) }
+        let settled = try MasterReload.perform(liveJournal, host: settling) {}
+        try check(
+            "clean close can settle only the archived journal",
+            settled.str("status") == "verified" && settled.str("previousDigest") == next && settled.flag("swapped"))
+        try offline.verify()
     }
     static func reloadPermission() throws {
         let source = "/Music/主工程.logicx"
@@ -432,6 +455,7 @@ struct NativeChecks {
             !presence.permits(source: source, documents: [source, other], now: now))
     }
     static func run() throws {
+        try bounce341Checks()
         try archiveReuse()
         try reloadPermission()
         try masterReload()

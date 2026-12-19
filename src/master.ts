@@ -1,12 +1,13 @@
 import { prepareCurrent, automaticReload } from "./prepare.ts";
+import { samplerDependencies } from "./score-bank.ts";
 import { masterLocked } from "./master-lock.ts";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join, sep } from "node:path";
-import { realpath, readdir, lstat } from "node:fs/promises";
+import { realpath, readdir, lstat, rm } from "node:fs/promises";
 import type { Args } from "./catalog.ts";
 import { validate } from "./catalog.ts";
 import { native, problem, type Outcome } from "./bridge.ts";
-import { sha, stable, insist, nameOf, makeDir, saveNew } from "./local.ts";
+import { sha, stable, insist, nameOf, makeDir, saveNew, readLocal } from "./local.ts";
 import { Tickets, fields, compactWrite, type Details } from "./compact.ts";
 import { projectPath, livePath } from "./template.ts";
 import { score, packageInfo } from "./score.ts";
@@ -87,25 +88,106 @@ export async function permissionScope(
   return { kind, project: String(s.project), pid: s.pid, source, target: path, digest };
 }
 function proof(out: Outcome) {
-  return sha(stable([out.digest, out.candidateSHA256, out.media, out.changes, out.diff, out.range]));
+  return sha(
+    stable([out.digest, out.candidateSHA256, out.media, out.changes, out.diff, out.range, out.sampler]),
+  );
+}
+export function samePayload(
+  file: { digest: unknown; payloadDigest?: unknown; autosaveState?: unknown },
+  expected: string,
+  payload?: string,
+) {
+  return (
+    file.digest === expected ||
+    (!!payload &&
+      file.payloadDigest === payload &&
+      ["none", "display", "journal"].includes(String(file.autosaveState)))
+  );
 }
 function summary(book: Book, input: FileInfo) {
   const p = book.pending;
   return {
     master: book.master,
     digest: input.digest,
+    payloadDigest: input.payloadDigest,
+    autosaveState: input.autosaveState,
     projectDataSHA256: input.projectDataSHA256,
     editSource: p ? pathOf(book, p) : book.master,
     editDigest: p?.digest ?? input.digest,
     revision: p?.id,
     pending: !!p,
     pendingPurpose: p?.reason,
-    conflict: !!p && p.parent !== input.digest,
+    conflict: !!p && !samePayload(input, p.parent, p.parentPayload),
+    journalChanged: !!p && p.parent !== input.digest && samePayload(input, p.parent, p.parentPayload),
     recoveryRequired: !!book.applying,
+    reattachPending: !!book.attachment,
     retention: keep,
     cleanupPending: book.retired.length,
     recoveryPoints: book.history.map((e) => ({ id: e.id, digest: e.digest, created: e.at })),
   };
+}
+async function verifySamples(entry: Entry, book: Book, signal?: AbortSignal) {
+  if (!entry.sampleDigest) return;
+  const raw = await readLocal(
+    join(pathOf(book, entry), "Alternatives/000/ProjectData"),
+    [""],
+    128 * 1024 * 1024,
+    signal,
+  );
+  insist(sha(raw) === entry.core, "Refresh changed instrument data.");
+  const current = await samplerDependencies(projectModel(raw), signal);
+  insist(
+    current.digest === entry.sampleDigest,
+    "External sample changed since staging. Restore the sample or rebuild the draft.",
+  );
+}
+export function windowStatus(s: Outcome, pid: unknown) {
+  const wins = Array.isArray(s.windows) ? (s.windows as Args[]).filter((w) => w.arrange) : [];
+  const transport = s.transport as Args | undefined;
+  if (
+    s.pid !== pid ||
+    s.status !== "observed" ||
+    s.blockingWindow ||
+    !s.windowsAccessible ||
+    !s.project ||
+    s.temporaryProject !== false ||
+    s.hidden ||
+    s.inputBusy ||
+    wins.length !== 1 ||
+    wins[0].window !== s.arrangeWindow ||
+    wins[0].sheets ||
+    wins[0].minimized ||
+    transport?.play !== false ||
+    transport.record !== false
+  )
+    return "await_window";
+  return wins[0].edited === false ? "reattached" : "preserve_live_edits";
+}
+async function reclaim(master: string, core: unknown, pid: unknown, signal?: AbortSignal): Promise<Args> {
+  if (!pid) return { recoveryPhase: "disk_reconciled" };
+  let prior: string | undefined;
+  for (let i = 0; i < 5 && !signal?.aborted; i++) {
+    if (i) await new Promise((done) => setTimeout(done, 140 * i));
+    try {
+      const s = await native("state", {}, signal);
+      const phase = windowStatus(s, pid);
+      if (phase === "await_window" || (await realpath(await livePath(s))) !== master) {
+        prior = undefined;
+        continue;
+      }
+      const token = stable([s.project, s.arrangeWindow, phase]);
+      if (prior !== token) {
+        prior = token;
+        continue;
+      }
+      const check = await packageInfo(master, false, signal);
+      if (check.projectDataSHA256 !== core) break;
+      return { project: s.project, edited: phase !== "reattached", inLogic: true, recoveryPhase: phase };
+    } catch {
+      prior = undefined;
+    }
+  }
+  return { recoveryPhase: "await_window" };
 }
 function proposal(master: string, a: Args, base: string, digest: string, dir: string) {
   const args = {
@@ -133,7 +215,16 @@ async function restoreCopy(book: Book, source: Entry, destination: string, signa
     signal,
   );
   insist(copy.status === "verified" && copy.digest === source.digest, "Failed to verify the recovery copy.");
+  if (source.payload) {
+    // Work on the new, private restore copy only. The previous package and
+    // its journal remain pinned, and the durable payload must be identical.
+    const clone = await packageInfo(destination, true, signal);
+    insist(clone.digest === source.digest && clone.payloadDigest === source.payload, "Restore input changed.");
+    if (clone.autosaveState !== "none")
+      await rm(join(destination, "Alternatives/000/Autosave"), { recursive: true });
+  }
   const input = await packageInfo(destination, true, signal);
+  insist(!source.payload || input.payloadDigest === source.payload, "Restored document differs.");
   const receipt = {
     format: "logic-pilot-score/1",
     name: basename(book.master, ".logicx"),
@@ -147,12 +238,21 @@ async function restoreCopy(book: Book, source: Entry, destination: string, signa
 function retire(book: Book, e?: Entry) {
   if (e) book.retired.push(e);
 }
-function finalize(book: Book, temporary = false) {
+function finalize(book: Book, temporary = false, previous?: FileInfo) {
   const swap = book.applying!,
     p = book.pending!;
+  if (previous)
+    insist(
+      previous.projectDataSHA256 === swap.previousCore &&
+        samePayload(previous, swap.previous, swap.previousPayload),
+      "Prior package changed during exchange.",
+    );
   book.history.unshift({
     ...p,
-    digest: swap.previous,
+    digest: previous?.digest ?? swap.previous,
+    payload: swap.previousPayload,
+    parentPayload: p.payload,
+    sampleDigest: undefined,
     core: swap.previousCore,
     parent: p.digest,
     at: new Date().toISOString(),
@@ -183,7 +283,7 @@ export class Masters {
                 !book.pending &&
                 book.history[0]?.id === ids[1] &&
                 book.history[1]?.id === ids[0] &&
-                (await packageInfo(source, false)).digest === book.history[1].digest,
+                samePayload(await packageInfo(source, false), book.history[1].digest, book.history[1].payload),
               "Review the preserved response checkpoints.",
             );
             for (const e of book.history.splice(0, 2)) retire(book, e);
@@ -258,7 +358,10 @@ export class Masters {
     const s = summary(book, input);
     insist(!s.conflict && !s.recoveryRequired, "Check manual edits or recover the unfinished exchange first.");
     insist(a.expectedDigest === s.editDigest, "Use the latest editDigest from master status.");
-    if (book.pending) await verifyEntry(book, book.pending);
+    if (book.pending) {
+      await verifyEntry(book, book.pending);
+      await verifySamples(book.pending, book, signal);
+    }
     const plan: Plan = {
       master,
       base: input.digest,
@@ -320,7 +423,10 @@ export class Masters {
         !s.conflict,
       "Stale preview or modified master. No stage created.",
     );
-    if (book.pending) await verifyEntry(book, book.pending);
+    if (book.pending) {
+      await verifyEntry(book, book.pending);
+      await verifySamples(book.pending, book, signal);
+    }
     const directory = slot(spaceFor(master), plan.id),
       output = join(directory, basename(master));
     let changes: unknown;
@@ -360,10 +466,21 @@ export class Masters {
     );
     const receipt = await score({ action: "verifyVersion", source: output }, signal);
     insist(receipt.status === "observed" && receipt.changed === 0, "Staged version verification failed.");
+    const samples = await samplerDependencies(projectModel(next.bytes), signal);
+    // New programs were validated at import. Pin all readable resources,
+    // including their absence, while preserving older opaque AU states.
+    if (plan.request && Array.isArray(plan.request.edits) && plan.request.edits.some((op) => op.bankPath))
+      insist(
+        !samples.missing && samples.invalid === samples.unsupported,
+        "A sample changed during bank import.",
+      );
     retire(book, book.pending);
     book.pending = {
+      sampleDigest: samples.instruments ? samples.digest : undefined,
       id: plan.id,
       digest: next.digest,
+      payload: next.payloadDigest,
+      parentPayload: input.payloadDigest,
       core: next.projectDataSHA256,
       parent: input.digest,
       at: new Date().toISOString(),
@@ -382,17 +499,31 @@ export class Masters {
       operations: Array.isArray(changes) ? changes.length : 1,
       candidateSHA256: next.projectDataSHA256,
       unsupportedCount: receipt.unsupportedCount,
+      samplerReview: samples.invalid || samples.missing || samples.uncoveredNotes ? samples : undefined,
     };
   }
   async call(a: Args, signal?: AbortSignal, attachedProject = ""): Promise<Outcome> {
     const action = a.action;
-    if (action === "revoke") return this.consent.revoke();
+    if (action === "revoke") {
+      this.requirePanel();
+      return this.consent.revoke();
+    }
     if (action === "authorization") return this.consent.status();
     let changed = false;
     try {
       const ticket = action === "stage" ? this.plans.get(a.plan, true) : undefined;
       const master = await sourcePath(ticket?.master ?? a.source);
-      if (attachedProject && action !== "status") {
+      if (attachedProject && action === "recover") {
+        const journal = await loadBook(master);
+        if (journal.applying?.project !== attachedProject && journal.attachment?.project !== attachedProject) {
+          const state = await native("state", {}, signal);
+          insist(
+            state.project === attachedProject && (await realpath(await livePath(state))) === master,
+            "Recovery requires the original task path.",
+          );
+        }
+      }
+      if (attachedProject && action !== "status" && action !== "recover") {
         const state = await native("state", {}, signal);
         insist(
           !a.closedOnly &&
@@ -487,22 +618,30 @@ export class Masters {
         const p = book.pending;
         if (action === "recover") {
           insist(a.expectedDigest === input.digest, "Refresh the main digest before recovery.");
+          const originalProject = book.applying?.project ?? book.attachment?.project;
+          const originalPID = book.applying?.pid ?? book.attachment?.pid;
+          if (!book.applying && book.attachment)
+            insist(
+              book.attachment.core === input.projectDataSHA256,
+              "Reinspect the current master after a musical edit.",
+            );
           if (book.applying && p) {
             const old = book.applying,
               other = await packageInfo(pathOf(book, p), false, signal);
             if (
-              input.digest === old.previous &&
+              samePayload(input, old.previous, old.previousPayload) &&
               input.projectDataSHA256 === old.previousCore &&
               other.digest === p.digest
             ) {
               await verifyEntry(book, p);
               delete book.applying;
             } else if (
-              input.digest === p.digest &&
+              samePayload(input, p.digest, p.payload) &&
               input.projectDataSHA256 === p.core &&
-              other.digest === old.previous
+              samePayload(other, old.previous, old.previousPayload) &&
+              other.projectDataSHA256 === old.previousCore
             ) {
-              finalize(book);
+              finalize(book, false, other);
               await verifyEntry(book, book.history[0]);
             } else
               return problem(
@@ -510,13 +649,26 @@ export class Masters {
                 "Unexpected package state. Both packages retained. Do not retry automatically.",
               );
             changed = true;
+            if (originalProject && originalPID)
+              book.attachment = {
+                project: originalProject,
+                pid: originalPID,
+                core: String(input.projectDataSHA256),
+              };
             await saveBook(book);
           }
           await cleanup(book);
+          const binding = await reclaim(master, input.projectDataSHA256, originalPID, signal);
+          if (binding.recoveryPhase === "reattached" && book.attachment) {
+            delete book.attachment;
+            await saveBook(book);
+          }
           return {
             status: "verified",
             ...summary(book, input),
             ...disk,
+            ...binding,
+            originalProject,
             reconciled: true,
             masterUpdated: false,
           };
@@ -540,9 +692,10 @@ export class Masters {
           return { status: "verified", ...summary(book, input), ...disk, masterUpdated: false };
         }
         insist(
-          p.parent === input.digest,
+          p.parent === input.digest || (!a.closedOnly && samePayload(input, p.parent, p.parentPayload)),
           "The user or Logic changed the master. Preserve both versions and resolve the conflict.",
         );
+        await verifySamples(p, book, signal);
         const scope = a.closedOnly ? undefined : await permissionScope(a, "reload", master, p.digest, signal);
         if (action === "authorize" && scope) {
           this.requirePanel();
@@ -558,7 +711,43 @@ export class Masters {
         if (scope && !automatic && this.consent.status().consent !== "approved")
           return problem("reload_consent", "Use authorize and wait for the user's decision. Master untouched.");
         signal?.throwIfAborted();
-        book.applying = { previous: p.parent, previousCore: input.projectDataSHA256, revision: p.id };
+        if (
+          input.autosaveState !== "none" &&
+          (!scope || !["display", "journal"].includes(String(input.autosaveState)))
+        )
+          return problem("master_pending", "Inspect the saved document journal before applying.", {
+            autosaveState: input.autosaveState,
+          });
+        let autosaveCheckpoint: unknown;
+        if (scope && input.autosaveState !== "none") {
+          if (this.stopped || this.blocking())
+            return problem("job_paused", "Keep the saved master until the task resumes.");
+          const cp = await native(
+            "project",
+            { action: "checkpoint", project: scope.project, confirm: true },
+            signal,
+            true,
+          );
+          if (cp.status !== "verified" || !cp.checkpoint || cp.sha256 !== input.digest)
+            return problem("checkpoint_changed", "Refresh the live journal and compare the saved version.", {
+              closeSent: false,
+              swapped: false,
+            });
+          autosaveCheckpoint = cp.checkpoint;
+          signal?.throwIfAborted();
+          if (this.blocking() || this.stopped || (scope && automatic && this.panelOnly))
+            return problem("job_paused", "Checkpoint retained. Refresh the master before resuming.");
+        }
+        p.parent = input.digest;
+        delete book.attachment;
+        book.applying = {
+          previous: input.digest,
+          previousCore: input.projectDataSHA256,
+          previousPayload: input.payloadDigest,
+          revision: p.id,
+          project: scope?.project,
+          pid: scope?.pid,
+        };
         changed = true;
         await saveBook(book);
         const result = await native(
@@ -574,6 +763,7 @@ export class Masters {
             project: a.project,
             expectedPID: scope?.pid,
             allowReload: !!scope,
+            autosaveCheckpoint,
           },
           signal,
           true,
@@ -584,8 +774,12 @@ export class Masters {
         );
         if (result.status === "verified" && result.swapped === true && result.projectDataSHA256 === p.core) {
           const now = await packageInfo(master, false);
-          insist(now.projectDataSHA256 === p.core, "Master changed after exchange. Check both packages.");
-          finalize(book, !!this.probeIds);
+          insist(
+            now.projectDataSHA256 === p.core && samePayload(now, p.digest, p.payload),
+            "Master changed after exchange. Check both packages.",
+          );
+          const prior = await packageInfo(candidate, false);
+          finalize(book, !!this.probeIds, prior);
           this.probeIds?.push(p.id);
           await verifyEntry(book, book.history[0]);
           await saveBook(book);
@@ -602,6 +796,51 @@ export class Masters {
             savedByLogic: false,
           };
         }
+        if (
+          result.swapped === true &&
+          scope &&
+          ["master_reopen", "master_windows"].includes(String(result.code)) &&
+          result.projectDataSHA256 === p.core
+        ) {
+          // A slow AX rebuild can outlive a completed disk exchange. Never
+          // dispatch another close or reopen to reconcile an existing window.
+          const now = await packageInfo(master, false);
+          const prior = await packageInfo(candidate, false);
+          if (
+            now.projectDataSHA256 === p.core &&
+            samePayload(now, p.digest, p.payload) &&
+            samePayload(prior, input.digest, input.payloadDigest)
+          ) {
+            const live = await reclaim(master, p.core, scope.pid, signal);
+            if (
+              live.inLogic &&
+              live.recoveryPhase === "reattached" &&
+              !this.blocking() &&
+              !this.stopped &&
+              !signal?.aborted
+            ) {
+              finalize(book, !!this.probeIds, prior);
+              this.probeIds?.push(p.id);
+              await verifyEntry(book, book.history[0]);
+              await saveBook(book);
+              await cleanup(book);
+              return {
+                status: "verified",
+                ...summary(book, now),
+                ...disk,
+                ...live,
+                automaticReload: automatic,
+                masterUpdated: true,
+                packageWritten: true,
+                swapped: true,
+                originalRetained: true,
+                verification: "reclaimed",
+                reconciled: true,
+                previousResult: result.code,
+              };
+            }
+          }
+        }
         if (result.status === "refused" && !result.swapped && !result.closeSent) {
           delete book.applying;
           await saveBook(book);
@@ -611,6 +850,7 @@ export class Masters {
           master,
           revision: p.id,
           recoveryRequired: !!book.applying,
+          reattachPending: !!book.attachment,
           retryWithoutInspection: false,
         };
       });

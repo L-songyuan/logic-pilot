@@ -1,3 +1,4 @@
+import { readVoiceKeys } from "./solo-proof.ts";
 import { native, problem, type Outcome } from "./bridge.ts";
 import { fields, list, Tickets } from "./compact.ts";
 import { type Args } from "./catalog.ts";
@@ -11,6 +12,8 @@ type Scene = {
   solos: string[];
   tracks: Args[];
   dirty: boolean;
+  controls: string;
+  editedKnown: boolean;
 };
 type Plan = {
   base: Scene;
@@ -20,7 +23,7 @@ type Plan = {
   reviewDirty: boolean;
   switching: boolean;
 };
-type Call = (a: Args, signal?: AbortSignal, guard?: boolean) => Promise<Outcome>;
+type Call = (a: Args, signal?: AbortSignal, guard?: boolean, deferSolo?: boolean) => Promise<Outcome>;
 function request(clip: Args, project: string, reviewDirty: boolean, retain: boolean): Args {
   return {
     project,
@@ -54,12 +57,23 @@ export class AuditionSets {
   private driver: typeof native;
   private one: Call;
   private plans = new Tickets<Plan>("set", 90000);
-  constructor(driver: typeof native, one: Call) {
+  private anchor?: { identity: string; keys: Map<string, string>; at: number };
+  private readonly promote?: (reports: Args[], keys: Map<string, string>) => number;
+  invalidate() {
+    this.anchor = undefined;
+  }
+  constructor(
+    driver: typeof native,
+    one: Call,
+    promote?: (reports: Args[], keys: Map<string, string>) => number,
+  ) {
+    this.promote = promote;
     this.driver = driver;
     this.one = one;
   }
   clear() {
     this.plans.reset();
+    this.invalidate();
   }
   private async scene(project: string, signal?: AbortSignal): Promise<Scene> {
     const s = await this.driver(
@@ -126,10 +140,18 @@ export class AuditionSets {
       hash,
       solos,
       dirty: w.edited === true,
+      editedKnown: typeof w.edited === "boolean",
+      controls: sha(
+        stable(
+          tracks.map((t) =>
+            fields(t, "track name index selected mute solo arm monitor power pan volumeDb automation"),
+          ),
+        ),
+      ),
       tracks,
     };
   }
-  private async status(base: Scene, clip: Args, signal?: AbortSignal) {
+  private async status(base: Scene, clip: Args, signal?: AbortSignal): Promise<Args> {
     const r = await this.driver(
       "hear",
       { action: "status", project: base.project, ...fields(clip, "bar beat absoluteTick durationMs") },
@@ -145,7 +167,11 @@ export class AuditionSets {
         r.scene,
       String(r.message ?? "Could not verify the original Logic source."),
     );
-    return signature(r);
+    return {
+      ...signature(r),
+      diskSHA256: (r.context as Args)?.diskSHA256,
+      documentPath: (r.context as Args)?.documentPath,
+    };
   }
   private async switchSolo(now: Scene, wanted: string[], signal?: AbortSignal) {
     const changes = now.tracks
@@ -220,6 +246,22 @@ export class AuditionSets {
         "Set, PID or solo authorization changed.",
       );
       let expectedDirty = base.dirty;
+      const identity = sha(stable([base.hash, base.controls, p.proof]));
+      const controlled =
+        p.retain &&
+        (!base.dirty || p.reviewDirty) &&
+        base.editedKnown &&
+        !base.solos.length &&
+        p.switching &&
+        clips.every((c) => c.soloTrack && c.expectedName) &&
+        !!p.proof.diskSHA256 &&
+        !!p.proof.documentPath;
+      if (controlled && !base.dirty)
+        this.anchor = { identity, keys: await readVoiceKeys(p.proof), at: Date.now() };
+      if (!controlled || this.anchor?.identity !== identity || Date.now() - this.anchor.at > 3600000)
+        this.invalidate();
+      let owned = !!this.anchor;
+
       for (const clip of clips) {
         signal?.throwIfAborted();
         const now = await this.scene(project, signal);
@@ -229,6 +271,7 @@ export class AuditionSets {
             stable(await this.status(base, clip, signal)) === stable(p.proof),
           "Source, layout, dirty flag, route, playhead or solo changed. Start with a fresh preview.",
         );
+        if (now.controls !== base.controls || !now.editedKnown) owned = false;
         const desired = targets(base, clip),
           switching = stable(desired) !== stable(base.solos);
         let audition: Outcome;
@@ -273,6 +316,7 @@ export class AuditionSets {
             },
             signal,
             true,
+            switching,
           );
           if (audition.status !== "verified")
             interruption = fields(
@@ -310,6 +354,19 @@ export class AuditionSets {
             (p.reviewDirty && end.dirty && (switching || reports.length + 1 === clips.length)),
           "Dirty flag changed. Inspect the project before requesting another clip.",
         );
+        const ctx = audition.context as Args;
+        if (
+          !switching ||
+          ctx.soloTrack !== clip.soloTrack ||
+          ctx.diskSHA256 !== p.proof.diskSHA256 ||
+          ctx.documentPath !== p.proof.documentPath ||
+          !end.editedKnown ||
+          end.controls !== base.controls ||
+          audition.reviewRequired === true ||
+          audition.editedAfter !== ctx.dirty ||
+          (!end.dirty && expectedDirty)
+        )
+          owned = false;
         expectedDirty = end.dirty;
         reports.push({
           ...fields(
@@ -327,8 +384,16 @@ export class AuditionSets {
           "Set exceeds client audio budget at this sample rate.",
         );
       }
+      if (!owned) this.invalidate();
+      const controlledSolos = this.anchor && this.promote ? this.promote(reports, this.anchor.keys) : 0;
+      // Only a positively observed dirty transition may carry forward.
+      if (!expectedDirty || controlledSolos !== reports.length) this.invalidate();
+      const soloPending = p.switching && p.retain ? reports.length - controlledSolos : 0;
       return {
         status: "verified",
+        controlledSolos,
+        soloPending,
+        soloEvidence: controlledSolos ? "restored_pending_clean_master" : soloPending ? "review" : "ordinary",
         project,
         source: "logic_process_output",
         sourceVerified: true,
@@ -342,6 +407,7 @@ export class AuditionSets {
         _clips: delivered,
       };
     } catch (e) {
+      this.invalidate();
       for (const receipt of retained) await this.one({ action: "forget", project, receipt, confirm: true });
       if (!touched) return problem("set_preflight", String(e));
       return {

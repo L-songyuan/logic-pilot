@@ -219,19 +219,20 @@ export function cloneChannel(m: Score, t: Track, op: Args): Track {
   insist(m.tracks.filter((x) => x.slot === t.slot).length <= 1, "Cannot clone a shared channel.");
   insist(t.strip.p.readInt16LE(92) === 0, "Choose a donor routed directly to Stereo Out.");
   insist(
-    (count === 13 || (count === 14 && t.strip.header.readUInt16LE(4) === 7)) &&
+    (count === 13 || ([12, 14].includes(count) && t.strip.header.readUInt16LE(4) === 7)) &&
       t.strip.p.length === 201 + 4 * count,
     "Unsupported strip layout: " + t.strip.p.length + " bytes, " + count + " slots.",
   );
-  if (count === 14) {
+  if (count === 12 || count === 14) {
     const used = new Set(t.plugins.map(insertIndex));
     insist(
       used.size === t.plugins.length &&
+        t.plugins.every((x) => insertIndex(x) < count) &&
         Array.from(
           { length: count },
           (_, i) => t.strip.p.readUInt32LE(132 + i * 4) === Number(used.has(i)),
         ).every(Boolean),
-      "Inconsistent 14-slot strip and device registry.",
+      "Inconsistent " + count + "-slot strip and device registry.",
     );
   }
   insist(

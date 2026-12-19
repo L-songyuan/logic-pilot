@@ -107,7 +107,8 @@ function openStore(root: string, readOnly: boolean, query: boolean) {
   }
 }
 type Prefs = { enabled: number; epoch: number; salt: string };
-type Entry = "mcp" | "resource" | "cli" | "panel" | "protocol";
+const entries = ["mcp", "resource", "cli", "panel", "protocol", "script"] as const;
+type Entry = (typeof entries)[number];
 type Pending = {
   id: number;
   epoch: number;
@@ -217,6 +218,8 @@ export class Diagnostics {
     }
     const { tool, operation } = route(name, a);
     const request = requestFacts(name, a);
+    if (tool === "logic_bounce" && typeof a.bounceId === "string")
+      request.bounceKey = this.key("bounce", a.bounceId.toLowerCase());
     const projectKey = this.project(a, before);
     // A killed call remains pending. Never recreate a row cleared or disabled
     // by another process while this operation was running.
@@ -227,7 +230,7 @@ export class Diagnostics {
       .run(
         now,
         this.version,
-        entry,
+        entries.includes(entry) ? entry : "unknown",
         this.run,
         this.key("job", before.job),
         projectKey,
@@ -285,6 +288,10 @@ export class Diagnostics {
       if (this.previous.get(k) === out.revision) facts.sameRead = true;
       if (this.previous.size >= 256) this.previous.clear();
       this.previous.set(k, out.revision);
+    }
+    if (p.tool === "logic_bounce" || (p.tool === "logic_files" && a.action === "save")) {
+      const id = out.bounceId ?? (out.details as Args | undefined)?.bounceId;
+      if (typeof id === "string") facts.bounceKey = this.key("bounce", id.toLowerCase());
     }
     if (p.tool === "logic_listen" && (a.action === "blind" || a.action === "reveal"))
       facts.trial = this.key("trial", out.ticket ?? a.ticket);
@@ -462,6 +469,9 @@ function report(db: DatabaseSync, a: Args, sourceKey: string | null) {
       SELECT count(*) total, count(DISTINCT run) connections, count(DISTINCT task) tasks,
         count(DISTINCT projectKey) projects, count(*) FILTER(WHERE ${attention}) needsReview,
         count(*) FILTER(WHERE status='pending') pending, count(*) FILTER(WHERE elapsedMs>=1000) overOneSecond,
+        ${count("archivedFiles")} archivedFiles, ${count("quarantinedFiles")} quarantinedFiles,
+        ${count("restoredFiles")} restoredFiles, ${count("deltaRead")} deltaReads,
+        count(DISTINCT ${field("bounceKey")}) bounceJobs,
         coalesce(max(waitMs),0) maxQueueMs, ${same} sameReads, ${count("audioBytes")} audioBytes,
         ${count("reviewMoves")} reviewMoves, ${count("remainingMoves")} unsentMoves,
         count(*) FILTER(WHERE ${field("sourceVerified")} AND ${field("origin")}='logic_process_output') verifiedOutputReceipts
@@ -471,6 +481,21 @@ function report(db: DatabaseSync, a: Args, sourceKey: string | null) {
     const statuses = Object.fromEntries(
       all(`SELECT status,count(*) n ${from} GROUP BY status`).map((r) => [r.status, r.n]),
     );
+    const entries = Object.fromEntries(
+      all(`SELECT entry,count(*) n ${from} GROUP BY entry`).map((r) => [r.entry, r.n]),
+    );
+    const steps =
+      all(`SELECT json_extract(s.value,'$.tool') tool, json_extract(s.value,'$.operation') operation,
+        json_extract(s.value,'$.status') status, count(*) calls
+        FROM (SELECT facts ${from}) e,json_each(e.facts,'$.steps') s
+        GROUP BY tool,operation,status ORDER BY calls DESC LIMIT 24`);
+    const qualityCodes = (key: "issuesByCode" | "warningsByCode") =>
+      Object.fromEntries(
+        all(`SELECT c.key AS code, sum(c.value) n FROM (SELECT facts ${from}) e,json_each(e.facts,'$.quality.${key}') c
+           GROUP BY c.key ORDER BY n DESC`).map((r) => [r.code, r.n]),
+      );
+    const issuesByCode = qualityCodes("issuesByCode");
+    const warningsByCode = qualityCodes("warningsByCode");
     const phases =
       all(`SELECT ${field("stage")} stage, ${field("decision")} decision, count(*) reports, max(id) lastId
       ${from} AND ${field("reported")} AND ${field("stage")} IS NOT NULL
@@ -488,11 +513,28 @@ function report(db: DatabaseSync, a: Args, sourceKey: string | null) {
     const quality = all(`SELECT id,status,operation, ${field("productionAccepted")} accepted,
        ${field("quality.issues")} issues,${field("quality.mutedPerformances")} muted,
        ${field("quality.longAudio")} longAudio,${field("quality.responses")} responses,
-       ${field("probeKind")} probe,${field("responseVerified")} responseVerified
+       ${field("controlledSolos")} controlledSolos, ${field("soloPending")} soloPending,
+       ${field("alignment.confidence")} confidence, ${field("probeKind")} probe,${field("responseVerified")} responseVerified
        ${from} AND tool='logic_production' AND operation IN ('audit','certify','probe','deliver') ORDER BY id DESC LIMIT 8`);
     const slowest = all(`SELECT id,tool,operation,elapsedMs,waitMs ${from}
       AND elapsedMs IS NOT NULL ORDER BY elapsedMs DESC LIMIT 5`);
-    return { hours, ...totals, statuses, problems, frequent, slowest, recent, phases, audio, quality, scope };
+    return {
+      hours,
+      ...totals,
+      statuses,
+      entries,
+      steps,
+      issuesByCode,
+      warningsByCode,
+      problems,
+      frequent,
+      slowest,
+      recent,
+      phases,
+      audio,
+      quality,
+      scope,
+    };
   } finally {
     db.exec("COMMIT");
   }

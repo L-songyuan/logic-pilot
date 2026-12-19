@@ -104,7 +104,7 @@ extension Session {
         }
         return paths == [expected]
     }
-    func files(_ args: Obj, fromImportMenu: Bool = false) throws -> Obj {
+    func files(_ args: Obj, fromImportMenu: Bool = false, bounceSettings: Obj? = nil) throws -> Obj {
         let w = try window(args.require("window"))
         try assertWindow(w, allowDialog: true)
         if projectKey != nil { _ = try checkProject(args) }
@@ -164,6 +164,7 @@ extension Session {
             }
         } else if !isOpen && ["prepareSave", "save"].contains(action) {
             url = try outputURL(path)
+            if submit { try BounceReceipt.preflight(args, url) }
             let folder = url.deletingLastPathComponent()
             try panelGoto(w, url: folder)
             let location = try panelPart(w, "where popup").string("AXValue")
@@ -196,6 +197,19 @@ extension Session {
         }
         if isOpen && !selectedFile(url) {
             throw Problem("selection_changed", "The selected file changed before submission.")
+        }
+        if !isOpen && audioSuffixes.contains(url.pathExtension.lowercased()) {
+            // A real-time bounce may block AX for the entire song. Never wait
+            // for panel dismissal or query Logic after this press.
+            return try BounceReceipt.submit(args, url, settings: bounceSettings) {
+                try self.assertWindow(w, allowDialog: true)
+                guard w.sheets.isEmpty,
+                    try self.panelPart(w, "saveAsNameTextField").string("AXValue") == url.lastPathComponent,
+                    try outputURL(path) == url
+                else { throw Problem("save_changed", "Recheck the save panel.") }
+                AXUIElementSetMessagingTimeout(button.ax, 1.5)
+                try button.action()
+            }
         }
         do { try button.action() } catch let p as Problem where p.code == "ax_action" {
             // The panel can exit while accepting AXPress. Never resubmit it.
@@ -261,5 +275,7 @@ func outputURL(_ path: String) throws -> URL {
 func outputVariants(_ url: URL) -> [URL] {
     let group = [["aif", "aiff"], ["mid", "midi"], ["wav", "wave"]]
     guard let variants = group.first(where: { $0.contains(url.pathExtension.lowercased()) }) else { return [url] }
-    return variants.map { url.deletingPathExtension().appendingPathExtension($0) }
+    var paths = variants.map { url.deletingPathExtension().appendingPathExtension($0) }
+    if !paths.contains(url) { paths.append(url) }
+    return paths
 }

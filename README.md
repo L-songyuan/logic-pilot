@@ -52,6 +52,8 @@ $logic-pro 只读检查当前工程。
 
 [操作地图](skills/logic-pro/references/operations.md) · [音源与奏法](skills/logic-pro/references/instruments.md) · [效果器与参数](skills/logic-pro/references/effects.md)
 
+分批回听时，Logic Pilot 会核对独奏复位、主工程版本和受影响的乐器。用[预设库](skills/logic-pro/references/banks.md)载入 AUSampler、Vital 和原厂效果器，用 `logic_production storage` 清点外部采样。长并轨按任务编号查询，文件关闭后再核对实际帧数。详见[持续制作与交付](docs/原生工程制作.md#持续制作与交付)。
+
 ## 从检查到试听
 
 | 想做什么 | 可以这样告诉 Codex | 怎么确认 |

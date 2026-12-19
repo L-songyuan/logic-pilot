@@ -1,3 +1,4 @@
+import { voiceKeys } from "./solo-proof.ts";
 import type { Args } from "./catalog.ts";
 import type { Outcome } from "./bridge.ts";
 import { sha, stable } from "./local.ts";
@@ -8,6 +9,7 @@ import { pilotUnits } from "./direct-template.ts";
 import { readMaps } from "./score-maps.ts";
 import { lanes } from "./score-automation.ts";
 import { returns, bus } from "./score-plugins.ts";
+import { checkAnchors } from "./reference-check.ts";
 import { windows } from "./workflow.ts";
 
 export type ResponseKind = "midi" | "effect" | "automation";
@@ -33,11 +35,16 @@ export type SampleProof = {
   at: Args;
   duration: number;
   solo?: string;
+  controlled?: boolean;
+  voiceKey?: string;
   clientAudio: boolean;
   time: number;
 };
 const rows = (x: unknown): Args[] => (Array.isArray(x) ? x : []);
 export function sampleProof(meta: Args): SampleProof | undefined {
+  return checkedSample(meta, false);
+}
+function checkedSample(meta: Args, restoredSolo: boolean): SampleProof | undefined {
   const c = meta.context as Args | undefined;
   const solo = c?.solo;
   if (
@@ -48,8 +55,9 @@ export function sampleProof(meta: Args): SampleProof | undefined {
     solo.length > 1 ||
     meta.method !== "audition" ||
     meta.source !== "logic_process_output" ||
-    c.dirty !== false ||
-    meta.editedAfter !== false ||
+    typeof c.dirty !== "boolean" ||
+    c.dirty !== meta.editedAfter ||
+    (c.dirty && (!restoredSolo || solo.length !== 1 || !c.soloTrack)) ||
     meta.playheadRestored !== true ||
     meta.reviewRequired ||
     !meta.observedStart ||
@@ -88,6 +96,28 @@ export class ProductionEvidence {
       if (this.audio.length > 1024) this.audio.shift();
     }
   }
+  controlledSolo(meta: Args, keys: Map<string, string>) {
+    const c = meta.context as Args;
+    if (
+      !c ||
+      !c.soloTrack ||
+      !Array.isArray(c.solo) ||
+      c.solo.length !== 1 ||
+      meta.reviewRequired === true ||
+      typeof c.dirty !== "boolean" ||
+      c.dirty !== meta.editedAfter ||
+      meta.localOnly
+    )
+      return false;
+    // Accepted only by the private set-restoration callback. Preserve raw
+    // dirty flags in the audio receipt; never promote a mix by this route.
+    const s = checkedSample(meta, true);
+    if (!s?.solo) return false;
+    this.remove(s.receipt);
+    this.audio.push({ ...s, controlled: true, voiceKey: keys.get(s.solo) });
+    if (this.audio.length > 1024) this.audio.shift();
+    return true;
+  }
   extend(receipt: unknown, first: number, frames: number, rate: number) {
     const p = this.audio.find((t) => t.receipt === receipt);
     if (p && Math.round(p.duration * rate) >= first) p.duration = Math.max(p.duration, (first + frames) / rate);
@@ -100,14 +130,29 @@ export class ProductionEvidence {
     this.probes = [];
     this.audio = [];
   }
-  forSource(source: string, core: string, pid: unknown, device: unknown) {
+  forSource(
+    source: string,
+    core: string,
+    pid: unknown,
+    device: unknown,
+    live?: { project: unknown; clean: boolean; m: Score },
+  ) {
     const valid = (x: SampleProof | ResponseProof) =>
       x.source.normalize("NFC") === source.normalize("NFC") &&
       x.core === core &&
       x.pid === pid &&
       x.device === device &&
       Date.now() - x.time < 12 * 3600000;
-    return { probes: this.probes.filter(valid), audio: this.audio.filter(valid) };
+    let checks: Map<string, string> | undefined;
+    const audio = this.audio.filter((s) => {
+      if (!s.controlled) return valid(s);
+      if (!s.solo || !live?.clean || s.project !== live.project || !valid({ ...s, core })) return false;
+      if (s.core === core) return true;
+      if (!s.voiceKey) return false;
+      checks ??= voiceKeys(live.m);
+      return s.voiceKey === checks.get(s.solo);
+    });
+    return { probes: this.probes.filter(valid), audio };
   }
 }
 
@@ -371,10 +416,15 @@ export function nativeQuality(
     };
   });
   for (const id of voiceIds) if (!covered.has(id)) add("uncovered_voice", id);
+  const anchors = checkAnchors(m, rows(a.referenceNotes));
+  if (anchors.unmatched) add("reference_mismatch");
   return {
     eligible: issues.length === 0,
+    anchors,
     signals: {
       performances: instruments.length,
+      controlledSolos: proofs.audio.filter((t) => t.controlled).length,
+      soloPending: instruments.filter((i) => !i.changed && !i.isolated).length,
       mutedPerformances: disabled,
       audioTracks: audioCount,
       longAudio: rendered,

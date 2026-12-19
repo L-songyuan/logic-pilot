@@ -105,6 +105,13 @@ try {
     assert.ok(names.includes(required), "Missing tool " + required);
   }
   for (const [tool, action] of [
+    ["logic_session", "pulse"],
+    ["logic_bounce", "status"],
+    ["logic_master", "recover"],
+    ["logic_production", "storage"],
+    ["logic_production", "previewArchive"],
+    ["logic_production", "previewCleanup"],
+    ["logic_production", "previewRestore"],
     ["logic_score", "readBatch"],
     ["logic_master", "prepare"],
     ["logic_production", "probe"],
