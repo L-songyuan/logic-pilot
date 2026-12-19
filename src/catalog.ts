@@ -1165,14 +1165,16 @@ add(
 );
 add(
   "progress",
-  "On the named project start begin with goal=production, project, title and total. Use normal progress without a goal for short edits. The collaboration window opens in place. Use update for decisions and actual work, finish after production certify, or finish with handoff=true and no delivery milestone for a work in progress. Viewing Logic and existing edits are supported. Honor operator pause and takeover, then check and resume. display=manual keeps the window closed.",
+  "Use begin with goal=production for original work. For transcription or faithful remakes use goal=transcription or remake, get a fresh logic_transcription offer, ask the user including quota cost, and submit the choiceId and actual iterationMode. Only iterative opts in. Use normal progress without a goal for short edits. The collaboration window opens in place. Use update for decisions and actual work, finish after production certify, or finish with handoff=true and no delivery milestone for a work in progress. Viewing Logic and existing edits are supported. Honor operator pause and takeover, then check and resume. display=manual keeps the window closed.",
   {
     project,
     display: choice("auto", "manual"),
     versionLabel: str(48),
     listeningNote: str(120),
     incremental: bool,
-    goal: choice("production", "edit", "transcription", "tone"),
+    goal: choice("production", "edit", "transcription", "remake", "tone"),
+    choiceId: str(64),
+    iterationMode: choice("standard", "iterative"),
     handoff: bool,
     milestone: obj(
       {
@@ -1764,6 +1766,126 @@ add(
   ["units", "logic", "effects", "presets", "operations"],
 );
 const scoreTick = int(0, 380000000);
+const fidelityKeys = [
+  "pitch",
+  "rhythm",
+  "voices",
+  "timbre",
+  "dynamics",
+  "bass",
+  "space",
+  "master",
+  "listening",
+];
+const verifyLevels = ["tone", "phrase", "section", "mix", "delivery"];
+const anchorSpec = obj(
+  {
+    track: str(300),
+    tick: scoreTick,
+    pitch: int(0, 127),
+    duration: int(1, 380000000),
+    velocity: int(1, 127),
+    channel: int(1, 16),
+    tolerance: int(0, 960),
+  },
+  ["track", "tick", "pitch"],
+);
+const transcriptionFields: Record<string, string> = {
+  offer: "scope",
+  route: "change",
+  status: "",
+  history: "limit offset",
+  detail: "section round",
+  plan: "source referencePath referenceMidi anchorPath anchors completeReference strictNotes trackMap tolerance sections weights target floor maxRounds patience minGain maxMinutes maxChecks requireBounce alignmentMs",
+  spot: "section tier division offset seconds candidatePath candidateStart receipt project allowFile includeAudio listenAt midiPath fromTick toTick",
+  measure: "section round project receipt allowFile includeAudio listenAt midiPath division",
+  review: "ticket rating confidence observations listener heard",
+  decide: "round confirm division",
+  discard: "round confirm",
+  stop: "confirm",
+  export: "directory confirm",
+  delivery: "project bounceId expectedDigest confirm division",
+};
+add(
+  "transcription",
+  "Optional fidelity loop for explicit transcription and remake jobs only. First offer(scope=score or remake), ask the user in chat warning about quota, then progress.begin(goal=transcription or remake,choiceId,iterationMode=standard or iterative). Iterative jobs plan fixed contiguous 960 PPQ sections using independent referenceMidi or anchors, plus source and referencePath for remakes. Use route for validation level, spot for fast diagnostic comparisons. measure round by section with a candidate midiPath or saved source. For full remakes use the current project and a retained Logic audition receipt, allowFile=true and includeAudio=true. Listen to the level-matched pair and submit review with ticket, heard, rating, confidence and timed observations. decide(round,confirm) compares rounds, safeguards the best and gives the next action. Repeat until stop. Check delivery with a completed Logic bounceId only for final output. Technical certification is separate. See references/iteration.md.",
+  {
+    scope: choice("score", "remake"),
+    change: choice("tone", "note", "phrase", "layer", "section", "mix", "master", "delivery"),
+    tier: choice(...verifyLevels),
+    source: file,
+    project,
+    referencePath: file,
+    referenceMidi: file,
+    anchorPath: file,
+    midiPath: file,
+    candidatePath: file,
+    anchors: array(anchorSpec, 20000, 1),
+    completeReference: bool,
+    strictNotes: bool,
+    trackMap: array(obj({ reference: str(300), candidate: str(300) }, ["reference", "candidate"]), 512, 1),
+    tolerance: int(0, 960),
+    alignmentMs: int(0, 100),
+    sections: array(
+      obj(
+        {
+          id: str(64),
+          fromTick: scoreTick,
+          toTick: scoreTick,
+          referenceStart: num(0, 86400),
+          seconds: num(0.4, 600),
+          weight: num(0.01, 1000),
+        },
+        ["id", "fromTick", "toTick"],
+      ),
+      256,
+      1,
+    ),
+    weights: obj(Object.fromEntries(fidelityKeys.map((k) => [k, num(0.01, 1000)]))),
+    target: num(1, 100),
+    floor: num(1, 100),
+    maxRounds: int(1, 100),
+    minGain: num(0, 100),
+    patience: int(1, 100),
+    maxMinutes: int(1, 10080),
+    maxChecks: int(1, 20000),
+    requireBounce: bool,
+    section: str(64),
+    round: int(1, 100),
+    ticket: str(64),
+    confirm,
+    division: int(1, 3840),
+    receipt: str(90),
+    allowFile: bool,
+    includeAudio: bool,
+    seconds: num(0.4, 600),
+    candidateStart: num(0, 86400),
+    listenAt: num(0, 600),
+    fromTick: scoreTick,
+    toTick: scoreTick,
+    listener: choice("model", "human"),
+    heard: bool,
+    rating: num(0, 100),
+    confidence: num(0, 1),
+    observations: array(
+      obj({ at: num(0, 12), comment: str(320), dimension: choice(...fidelityKeys), severity: num(0, 100) }, [
+        "at",
+        "comment",
+      ]),
+      10,
+      1,
+    ),
+    directory: file,
+    bounceId: str(64),
+    expectedDigest: str(64),
+    ...page,
+    offset: num(0, 1_000_000),
+  },
+  [],
+  Object.keys(transcriptionFields),
+  ["offer", "route", "status", "history", "detail"],
+);
+
 const eventProperties = {
   type: choice("note", "cc", "program", "bend", "pressure", "polyPressure"),
   tick: scoreTick,
@@ -2057,7 +2179,7 @@ add(
     workDir: file,
     files: array(file, 2048),
     quarantine: str(70),
-    scope: choice("production", "transcription", "tone", "mix"),
+    scope: choice("production", "transcription", "remake", "tone", "mix"),
     audioUses: array(
       obj(
         {
@@ -2249,6 +2371,36 @@ export function validate(name: string, a: Args): string | undefined {
     Object.keys(a).some((k) => !["action", "source", "project", "full"].includes(k))
   )
     return "Pulse accepts project, source and full.";
+  if (name === "logic_transcription") {
+    const op = String(a.action),
+      keys = transcriptionFields[op].split(" ");
+    if (Object.keys(a).some((k) => k !== "action" && !keys.includes(k)))
+      return "Use only the fields for this transcription action.";
+    if (op === "history" && a.offset !== undefined && !Number.isInteger(a.offset))
+      return "Use a whole history offset.";
+    if (op === "offer" && !a.scope) return "Choose score or remake.";
+    if (op === "route" && !a.change) return "Name the kind of change.";
+    if (op === "plan" && (!a.sections || [a.referenceMidi, a.anchorPath, a.anchors].filter(Boolean).length > 1))
+      return "Choose sections and at most one independent note source.";
+    if (
+      op === "review" &&
+      (!a.ticket ||
+        a.heard !== true ||
+        !a.listener ||
+        a.rating === undefined ||
+        a.confidence === undefined ||
+        !a.observations)
+    )
+      return "After hearing the A/B, return the ticket, listener, heard=true, 0–100 rating, 0–1 confidence and timed observations.";
+    if (["measure", "decide", "discard"].includes(op) && !a.round) return "Use the round returned by status.";
+    if (["decide", "discard", "delivery", "export", "stop"].includes(op) && a.confirm !== true)
+      return "Confirm the named operation.";
+    if (op === "spot" && (!a.tier || !a.section || a.tier === "delivery"))
+      return "Use tone, phrase, section or mix and one planned section.";
+    if (op === "delivery" && (!a.project || !a.bounceId || !a.expectedDigest))
+      return "Identify the saved project and completed bounce.";
+    if (op === "export" && !a.directory) return "Choose a fresh report directory.";
+  }
   if (name === "logic_score" && a.action === "readBatch" && (!a.expectedDigest || !a.checks))
     return "Supply the digest and a checks list.";
   if (
@@ -2588,6 +2740,11 @@ export function validate(name: string, a: Args): string | undefined {
     if (a.tool !== undefined && !safeActions.has(String(a.tool))) return "Specify a known logic_ tool.";
   }
   if (name === "logic_progress") {
+    if (
+      (a.choiceId !== undefined || a.iterationMode !== undefined) &&
+      (a.action !== "begin" || !["transcription", "remake"].includes(String(a.goal)))
+    )
+      return "Iteration choices apply only when beginning a transcription or remake.";
     if ((a.handoff !== undefined && a.action !== "finish") || (a.goal !== undefined && a.action !== "begin"))
       return "Set goal on begin and handoff on finish.";
     if (a.handoff && (a.milestone as Args | undefined)?.stage === "delivery")

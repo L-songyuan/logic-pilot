@@ -101,6 +101,7 @@ try {
     "logic_session",
     "logic_dictionary",
     "logic_production",
+    "logic_transcription",
   ]) {
     assert.ok(names.includes(required), "Missing tool " + required);
   }
@@ -116,6 +117,9 @@ try {
     ["logic_master", "prepare"],
     ["logic_production", "probe"],
     ["logic_production", "certify"],
+    ...["offer", "route", "plan", "spot", "measure", "review", "decide", "delivery", "stop", "export"].map(
+      (action) => ["logic_transcription", action],
+    ),
     ["logic_dictionary", "operations"],
     ["logic_hear", "localFile"],
   ]) {
@@ -123,6 +127,8 @@ try {
     assert(schema.properties.action.enum.includes(action), "Missing " + tool + " " + action);
   }
   assert(server.tools.logic_progress.inputSchema.properties.goal);
+  assert(server.tools.logic_progress.inputSchema.properties.iterationMode);
+  assert(server.tools.logic_progress.inputSchema.properties.choiceId);
   assert(server.tools.logic_master.inputSchema.properties.extendEndTick);
   assert(server.tools.logic_snapshot.inputSchema.properties.ifRevision);
   for (const uri of [

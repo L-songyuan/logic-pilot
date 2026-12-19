@@ -37,7 +37,15 @@ export function workflow(a: Args): Outcome {
     scope,
     stages,
     flexible: true,
-    nativeDelivery: scope === "production" || scope === "mix",
+    nativeDelivery: scope === "production" || scope === "mix" || scope === "remake",
+    ...(["transcription", "remake"].includes(scope)
+      ? {
+          beforeStart: "logic_transcription offer",
+          iterationOptional: true,
+          quotaWarning:
+            "Multiple rounds of listening, comparison and revision may use substantially more quota and time.",
+        }
+      : {}),
     next: "按音乐问题自由合并或回访阶段。全曲任务用相邻的 Tick 区间记录声部与回听覆盖，谱面和单音色任务按要求交付。",
   };
 }

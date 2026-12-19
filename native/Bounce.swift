@@ -425,6 +425,7 @@ struct BounceReceipt: Codable {
     private func summary() -> Obj {
         compact([
             "bounceId": id.uuidString, "phase": phase, "submission": submission,
+            "startedAtMs": Int64(started * 1000),
             "path": last?.path ?? requested, "requested": requested, "fileBytes": last?.bytes,
             "deadline": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: deadline)),
             "expectedFrames": expectedFrames, "retryWithoutInspection": false, "code": failure,

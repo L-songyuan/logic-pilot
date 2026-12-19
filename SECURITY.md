@@ -18,6 +18,8 @@
 
 并轨回执位于 `~/Library/Caches/local.logicpilot/bounces/`，包含本机输出路径和核验状态。素材归档与隔离清单也包含路径。它们用于接续任务，独立于诊断开关。分享归档或日志前请检查清单中的个人信息。
 
+还原度评分读取用户选择的本地参考文件。正式比对经 allowFile 授权临时写入本地 WAV，比较后清理。所选试听片段可经 MCP 发送给模型。主工程最佳恢复点位于同目录的私有工作区。主动导出的报告可含声部名、参考事件位置和听感文字，分享前请自行检查。评分凭据仅在本连接有效。
+
 ## 使用自己的工程
 
 - 服务通过标准输入输出连接本地客户端。客户端可以将返回的工程信息、文件路径、图像和音频传给模型。分享前请确认自己有权提供这些内容。
@@ -39,6 +41,8 @@ If the [Security tab](https://github.com/L-songyuan/logic-pilot/security) offers
 In private, include affected versions, prerequisites, a minimal reproduction and the impact. Use a disposable project and synthetic signals where possible.
 
 Bounce receipts under `~/Library/Caches/local.logicpilot/bounces/` include local output paths and verification state. Archive and quarantine manifests also contain paths. These records support resumable work independently of diagnostic settings. Review them before sharing.
+
+Fidelity checks use local reference files. Authorized comparisons use a temporary WAV and remove it after analysis. Selected A/B excerpts may reach the model. The best master recovery point lives in the private project workspace. Exported reports can contain track names, event positions and listening notes. Review before sharing.
 
 ## Working with your projects
 

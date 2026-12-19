@@ -462,6 +462,7 @@ struct NativeChecks {
     static func run() throws {
         try bounce341Checks()
         try archiveReuse()
+        try TranscriptionAudioChecks.run()
         try masterReload()
         try outputAudio()
         try edits()

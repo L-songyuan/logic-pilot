@@ -43,6 +43,14 @@ changes. Flag anything unreadable.
 
 Check the project name and tracks against Logic. **Read-only checks leave the collaboration window closed.** It opens automatically for production tasks, with controls to pause or take over. No extra track or custom Audio Unit is required.
 
+## Transcription and faithful remakes
+
+Starting in 3.5, the assistant asks before a new transcription or faithful remake whether to work normally or iterate. Repeated comparisons, listening and revisions can use substantially more quota and time. Original composition, style references and routine edits keep their existing workflow.
+
+Score work compares pitch and harmony, performance timing and voice coverage. Full remakes add timbre, dynamics, low end, stereo mix, mastering and listening. Verify local changes with short excerpts. A full evaluation uses saved Logic performances, matched listening pairs and independently supplied reference evidence. The agent chooses edits, checks regressions and preserves the best candidate.
+
+An incomplete comparison is marked as such. The result describes agreement with the available evidence. It does not estimate the probability of a perfect reconstruction. See the [iteration guide](skills/logic-pro/references/iteration.md).
+
 ## Working in one project
 
 In 3.4 an attached production job can save existing manual edits in the named document, stage changes in a private draft and reload the same path with two recovery points. Use the [production workflow](skills/logic-pro/references/production.md) for real Logic A/B/A response checks and evidence-based delivery. You can watch Logic and follow the progress window while work continues. To switch projects, explicitly approve one switch in chat or specify which projects the agent may switch between during this task. See [the master project guide](docs/原生工程制作.md#同一个主工程) in Chinese.

@@ -1,6 +1,6 @@
 # 完整制作、扒带与正式验收
 
-按交付物选择范围。制作一首新歌可以从节奏、音色或动机开始。复刻以参考曲和实际听感为依据。用 `logic_production workflow` 取路线，可选 scope 为 production、transcription、tone、mix。合并、并行、回访都可以，每一次选择应服务最终声音。
+新接扒谱或忠实重制先按[模式选择](iteration.md#先让用户选择)确认普通制作或自主迭代，再开始任务。自主迭代按[逐轮复核](iteration.md#一轮只评同一版本)确定最佳版本。忠实重制完成约定的并轨检查后再做正式技术验收。原创和风格参考可以直接从节奏、音色或动机开始。用 `logic_production workflow` 取路线，可选 scope 为 production、transcription、remake、tone、mix。合并、并行、回访都可以，每一次选择应服务最终声音。
 
 ## 十二阶段
 

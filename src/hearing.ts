@@ -186,6 +186,23 @@ export class Hearing {
       },
     });
   }
+  // Scoped to one comparison. Never promote an offline path to a capture.
+  async withComparisonTake<T>(
+    receipt: unknown,
+    project: unknown,
+    run: (path: string, meta: Args) => Promise<T>,
+  ) {
+    const item = this.take(receipt, project);
+    const file = new AnalysisFile(item.bytes, String(item.meta.sha256));
+    try {
+      const result = await run(file.path, structuredClone(item.meta));
+      file.check();
+      this.take(receipt, project);
+      return result;
+    } finally {
+      file.remove();
+    }
+  }
   signalForProbe(receipt: unknown, project: unknown) {
     const take = this.take(receipt, project);
     insist(take.meta.localOnly === true, "Use the probe’s private capture.");

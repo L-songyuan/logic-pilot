@@ -110,7 +110,7 @@ function invoke(
       () => kill("timeout"),
       bounceId
         ? 90000
-        : op === "masterReload"
+        : op === "masterReload" || op === "transcriptionAudio"
           ? 180000
           : op === "hear" || (op === "events" && args.action === "applySequence")
             ? 90000

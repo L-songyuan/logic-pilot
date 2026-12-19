@@ -21,6 +21,9 @@ struct LogicBridge {
         let a = input["args"] as? Obj ?? [:]
         try ControlMode.policy(operation, a)
         try ControlMode.checkDispatch(operation, a)
+        if operation == "transcriptionAudio" && a.str("action") == "compare" {
+            return try TranscriptionAudio.compare(a)
+        }
         if operation == "dictionary" { return try UnitDictionary.handle(a) }
         if operation == "template" { return try TemplatePackage.handle(a) }
         if operation == "mode" { return ControlMode.status() }

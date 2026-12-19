@@ -509,6 +509,24 @@ export function outcomeFacts(name: string, a: Args, out: Outcome, t: Trace, scop
     };
   if (t.activations) facts.activations = t.activations;
   if (name === "logic_progress" && ok && a.milestone !== undefined) facts.reported = true;
+  if (name === "logic_transcription") {
+    facts.iterationRound = count(out.round ?? a.round);
+    facts.iterationChoice = pick(out.decision, ["keep", "review", "revert"]);
+    facts.iterationStop = pick(out.stopReason, [
+      "target",
+      "stalled",
+      "max_rounds",
+      "check_budget",
+      "time_budget",
+      "user_stop",
+    ]);
+    facts.iterationTier = pick(out.tier, ["tone", "phrase", "section", "mix", "delivery"]);
+    facts.fidelityScope = pick(out.scope, ["score", "remake"]);
+    facts.evidenceGaps = count(object(out.report).gaps);
+    if (typeof out.metTarget === "boolean") facts.fidelityMet = out.metTarget;
+  }
+  if (name === "logic_progress" && a.action === "begin" && ok)
+    facts.iterationMode = pick(a.iterationMode, ["standard", "iterative"]);
   if (name === "logic_master" && a.action === "prepare")
     facts.saveMethod = pick(out.saveMethod, ["foreground_document", "surface"]);
   if (name === "logic_master" && typeof out.pending === "boolean") facts.draftPending = out.pending;

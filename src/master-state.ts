@@ -23,6 +23,7 @@ export type Book = {
   master: string;
   format: "logic-pilot-master/1";
   pending?: Entry;
+  best?: Entry;
   attachment?: { pid: number; project: string; core: string };
   history: Entry[];
   retired: Entry[];
@@ -101,8 +102,18 @@ export async function loadBook(master: string): Promise<Book> {
       Array.isArray(book.retired),
     "Invalid master journal. Preserve the workspace for inspection.",
   );
+  if (book.best !== undefined)
+    insist(
+      book.best?.reason === "best" && hash(book.best.side?.["Version.json"]),
+      "Invalid best recovery point.",
+    );
   const ids = new Set();
-  for (const e of [...book.history, ...book.retired, ...(book.pending ? [book.pending] : [])]) {
+  for (const e of [
+    ...book.history,
+    ...book.retired,
+    ...(book.best ? [book.best] : []),
+    ...(book.pending ? [book.pending] : []),
+  ]) {
     slot(space, e.id);
     insist(
       !ids.has(e.id) &&
@@ -197,7 +208,7 @@ async function verifyPackage(path: string, entry: Entry) {
   const check = await native("template", {
     action: "inspect",
     source: path,
-    ...(entry.reason === "pre-apply" && entry.payload
+    ...((entry.reason === "pre-apply" || entry.reason === "best") && entry.payload
       ? { requireSaved: false }
       : { diskSnapshot: entry.digest }),
   });
@@ -262,6 +273,7 @@ async function retireSlot(book: Book, entry: Entry, folder: string) {
   insist(
     !book.applying &&
       entry.id !== book.pending?.id &&
+      entry.id !== book.best?.id &&
       !book.history.some((e) => e.id === entry.id) &&
       hash(entry.side["Version.json"]),
     "Not an inactive, journaled work slot.",

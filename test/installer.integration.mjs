@@ -80,6 +80,7 @@ try {
     "projects",
     "listening",
     "transcription",
+    "iteration",
     "sound-design",
     "effects",
     "instruments",

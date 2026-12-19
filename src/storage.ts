@@ -86,9 +86,21 @@ async function inventory(a: Args, signal?: AbortSignal) {
   const projectBytes = await scan(source, "project");
   if (workDir) await scan(workDir, "work");
   const recoveryPoints = [];
-  for (const e of [...book.history, ...book.retired, ...(book.pending ? [book.pending] : [])]) {
+  for (const e of [
+    ...book.history,
+    ...book.retired,
+    ...(book.best ? [book.best] : []),
+    ...(book.pending ? [book.pending] : []),
+  ]) {
     const path = pathOf(book, e),
-      kind = e === book.pending ? "draft" : book.history.includes(e) ? "recovery" : "retired";
+      kind =
+        e === book.best
+          ? "best"
+          : e === book.pending
+            ? "draft"
+            : book.history.includes(e)
+              ? "recovery"
+              : "retired";
     let size;
     if (await statIf(path)) {
       await direct(path);

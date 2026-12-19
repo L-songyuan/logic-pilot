@@ -105,6 +105,12 @@ export function samePayload(
       ["none", "display", "journal"].includes(String(file.autosaveState)))
   );
 }
+function bestInfo({ id, digest, core }: Entry) {
+  return { id, digest, core };
+}
+function recovery(book: Book, id: unknown) {
+  return book.best && book.best.id === id ? book.best : book.history.find((e) => e.id === id);
+}
 function summary(book: Book, input: FileInfo) {
   const p = book.pending;
   return {
@@ -124,6 +130,7 @@ function summary(book: Book, input: FileInfo) {
     reattachPending: !!book.attachment,
     retention: keep,
     cleanupPending: book.retired.length,
+    bestRecovery: book.best && bestInfo(book.best),
     recoveryPoints: book.history.map((e) => ({ id: e.id, digest: e.digest, created: e.at })),
   };
 }
@@ -283,6 +290,10 @@ async function restoreCopy(book: Book, source: Entry, destination: string, signa
   }
   const input = await packageInfo(destination, true, signal);
   insist(!source.payload || input.payloadDigest === source.payload, "Restored document differs.");
+  await writeRecoveryReceipt(book, old, destination, input);
+}
+async function writeRecoveryReceipt(book: Book, old: string, destination: string, input: FileInfo) {
+  insist(input.source.normalize("NFC") === destination.normalize("NFC"), "Private recovery path changed.");
   const receipt = {
     format: "logic-pilot-score/1",
     name: basename(book.master, ".logicx"),
@@ -295,6 +306,94 @@ async function restoreCopy(book: Book, source: Entry, destination: string, signa
 }
 function retire(book: Book, e?: Entry) {
   if (e) book.retired.push(e);
+}
+// The best point is independent of rolling history. Publish its journal entry
+// only after both packages and external sampler fingerprints have been read back.
+export async function pinBest(
+  source: string,
+  expectedDigest: string,
+  signal?: AbortSignal,
+): Promise<{ id: string; digest: string; core: string }> {
+  signal?.throwIfAborted();
+  const master = await sourcePath(source);
+  return locked(master, async (book) => {
+    insist(
+      !book.pending && !book.applying && !book.attachment,
+      "Resolve pending edits or recovery before pinning the best version.",
+    );
+    const input = await packageInfo(master, true, signal);
+    insist(input.digest === expectedDigest, "Refresh the saved master digest before pinning.");
+    insist(
+      input.autosaveState === "none" ||
+        (input.payloadDigest && ["display", "journal"].includes(String(input.autosaveState))),
+      "Review unknown autosave content before pinning.",
+    );
+    const samples = await samplerDependencies(projectModel(input.bytes), signal);
+    insist(
+      !samples.missing && samples.invalid === samples.unsupported,
+      "Resolve missing or invalid samples before pinning.",
+    );
+    const sampleDigest = samples.instruments ? samples.digest : undefined;
+    const existing = book.best;
+    const unchanged = async () => {
+      const current = await packageInfo(master, true, signal);
+      insist(
+        current.digest === expectedDigest && current.projectDataSHA256 === input.projectDataSHA256,
+        "Master changed during snapshot.",
+      );
+      signal?.throwIfAborted();
+    };
+    if (existing?.digest === expectedDigest) {
+      insist(
+        existing.core === input.projectDataSHA256 && existing.sampleDigest === sampleDigest,
+        "Best snapshot dependencies changed.",
+      );
+      await verifyEntry(book, existing);
+      await unchanged();
+      return bestInfo(existing);
+    }
+    const id = "work-" + randomUUID(),
+      folder = slot(spaceFor(master), id),
+      destination = join(folder, basename(master));
+    await makeDir(folder);
+    const copy = await native(
+      "template",
+      { action: "instantiate", source: master, destination, expectedDigest, confirm: true },
+      signal,
+    );
+    insist(
+      copy.status === "verified" && copy.digest === expectedDigest,
+      "Best snapshot copy was not verified.",
+    );
+    const snapshot = await packageInfo(destination, true, signal);
+    insist(
+      snapshot.digest === expectedDigest &&
+        snapshot.projectDataSHA256 === input.projectDataSHA256 &&
+        snapshot.payloadDigest === input.payloadDigest,
+      "Best snapshot differs from the master.",
+    );
+    await writeRecoveryReceipt(book, master, destination, snapshot);
+    const entry: Entry = {
+      id,
+      digest: expectedDigest,
+      core: input.projectDataSHA256,
+      parent: expectedDigest,
+      side: await sidecars(master, id),
+      reason: "best",
+      at: new Date().toISOString(),
+      payload: input.payloadDigest,
+      sampleDigest,
+    };
+    await verifyEntry(book, entry);
+    await verifySamples(entry, book, signal);
+    await unchanged();
+    retire(book, existing);
+    book.best = entry;
+    await saveBook(book);
+    insist((await loadBook(master)).best?.id === id, "Review the best snapshot journal.");
+    await cleanup(book);
+    return bestInfo(entry);
+  });
 }
 function finalize(book: Book, temporary = false, previous?: FileInfo) {
   const swap = book.applying!,
@@ -449,9 +548,10 @@ export class Masters {
     };
     if (a.action === "restorePreview") {
       insist(!book.pending, "Apply or discard pending work first.");
-      const row = book.history.find((e) => e.id === a.restore);
+      const row = recovery(book, a.restore);
       insist(row && row.digest !== input.digest, "Choose a different recovery point for this master.");
       await verifyEntry(book, row);
+      await verifySamples(row, book, signal);
       plan.restore = row.id;
       plan.proof = row.digest;
       return {
@@ -507,9 +607,11 @@ export class Masters {
     const directory = slot(spaceFor(master), plan.id),
       output = join(directory, basename(master));
     let changes: unknown;
+    const original = plan.restore ? recovery(book, plan.restore) : undefined;
     if (plan.restore) {
-      const row = book.history.find((e) => e.id === plan.restore && e.digest === plan.proof);
-      insist(row, "Recovery point changed.");
+      const row = original;
+      insist(row && row.digest === plan.proof, "Recovery point changed.");
+      await verifySamples(row, book, signal);
       await restoreCopy(book, row, output, signal);
     } else {
       const request = { ...plan.request!, directory };
@@ -544,6 +646,10 @@ export class Masters {
     const receipt = await score({ action: "verifyVersion", source: output }, signal);
     insist(receipt.status === "observed" && receipt.changed === 0, "Staged version verification failed.");
     const samples = await samplerDependencies(projectModel(next.bytes), signal);
+    if (original)
+      insist(next.projectDataSHA256 === original.core, "Restored ProjectData changed during staging.");
+    if (original?.sampleDigest)
+      insist(samples.digest === original.sampleDigest, "External sample changed during restore.");
     // New programs were validated at import. Pin all readable resources,
     // including their absence, while preserving older opaque AU states.
     if (plan.request && Array.isArray(plan.request.edits) && plan.request.edits.some((op) => op.bankPath))
@@ -665,6 +771,7 @@ export class Masters {
         const dirs = (await statIf(spaceFor(master))) ? await readdir(spaceFor(master)) : [];
         const tracked = new Set([
           book.pending?.id,
+          book.best?.id,
           ...book.history.map((e) => e.id),
           ...book.retired.map((e) => e.id),
         ]);

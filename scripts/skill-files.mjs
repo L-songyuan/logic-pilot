@@ -11,6 +11,7 @@ export const skillFiles = [
   "references/devices.md",
   "references/listening.md",
   "references/transcription.md",
+  "references/iteration.md",
   "references/sound-design.md",
   "scripts/contour.py",
   "scripts/compare.py",

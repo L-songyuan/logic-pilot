@@ -1,4 +1,5 @@
 import { fields } from "./compact.ts";
+import { TranscriptionLoop } from "./transcription.ts";
 import { runProbe } from "./response-check.ts";
 import { capabilities } from "./capabilities.ts";
 import { queued, sessionResult } from "./diagnostic-events.ts";
@@ -39,6 +40,10 @@ export class Engine {
   private readonly edits = new EditReceipts();
   private readonly workspace = new Workspace(native, this.progress);
   private readonly hearing = new Hearing();
+  private readonly transcription = new TranscriptionLoop(this.hearing, () => ({
+    ...this.progress.diagnosticScope,
+    paused: this.progress.blockingWrites || this.stopped,
+  }));
   private readonly consent = new SwitchConsent();
   private readonly masters = new Masters(
     this.hearing,
@@ -63,7 +68,7 @@ export class Engine {
   constructor(readOnly = process.env.LOGIC_PILOT_READ_ONLY === "1", diagnostics?: Diagnostics) {
     // A programmatic Engine used by a local script participates in the same
     // bounded diagnostics as stdio/CLI. A read-only or opted-out caller stays private.
-    diagnostics ??= new Diagnostics("3.4.3", undefined, readOnly);
+    diagnostics ??= new Diagnostics("3.5.0", undefined, readOnly);
     this.diagnostics = diagnostics;
     this.progress.onPanelRequest = () => {
       const scope = this.progress.diagnosticScope;
@@ -107,7 +112,8 @@ export class Engine {
       return (
         this.diagnostics?.query(a) ?? problem("diagnostics_off", "No diagnostics service on this connection.")
       );
-    if (name === "logic_progress" && a.action === "status") return this.progress.control(a);
+    if (name === "logic_progress" && a.action === "status")
+      return { ...(await this.progress.control(a)), fidelity: this.transcription.status() };
     if (name === "logic_project" && a.action === "switchStatus") return this.consent.status();
     if (name === "logic_project" && a.action === "revokeSwitch") return this.consent.revoke();
     if (name === "logic_progress" && ["pause", "finish"].includes(String(a.action))) this.consent.revoke();
@@ -149,15 +155,45 @@ export class Engine {
             ),
           );
         }
+        if (name === "logic_transcription") {
+          const result = await this.transcription.call(a, signal);
+          if (result.status === "verified" && a.action === "decide" && !this.progress.blockingWrites) {
+            const report = result.report as Args;
+            const pct = typeof report.score === "number" ? report.score.toFixed(1) : "—";
+            const choice =
+              result.decision === "keep" ? "保留" : result.decision === "revert" ? "建议回退" : "待复核";
+            const note =
+              "第 " + a.round + " 轮 · " + (report.partial ? "部分估计 " : "还原评分 ") + pct + " · " + choice;
+            const receipt = await this.progress.control({
+              action: "update",
+              note,
+              versionLabel: "第 " + a.round + " 轮",
+              listeningNote: note,
+            });
+            result.progressUpdated = receipt.status === "verified";
+          }
+          return result;
+        }
         if (name === "logic_progress") {
           const was = this.progress.diagnosticScope.job;
+          if (a.action === "begin") {
+            const question = this.transcription.beforeBegin(a, was);
+            if (question) return question;
+          }
+          const fidelity = this.transcription.status();
           const milestone = a.milestone as Args | undefined;
+          const declaringDelivery =
+            ["finish", "update"].includes(String(a.action)) &&
+            milestone?.stage === "delivery" &&
+            !["blocked", "recheckNeeded", "revise"].includes(String(milestone.decision));
+          if (a.action === "finish" || declaringDelivery) {
+            const failure = await this.transcription.finish(a, this.certificate?.args, signal);
+            if (failure) return failure;
+          }
           let accepted = false;
           if (
             (a.action === "finish" && a.handoff !== true && was !== undefined && this.formalJob === was) ||
-            (["finish", "update"].includes(String(a.action)) &&
-              milestone?.stage === "delivery" &&
-              !["blocked", "recheckNeeded", "revise"].includes(String(milestone.decision)))
+            declaringDelivery
           ) {
             if (!was || this.certificate?.job !== was || this.progress.blockingWrites)
               return problem(
@@ -173,12 +209,18 @@ export class Engine {
             this.hearing.evidence.clear();
             this.certificate = undefined;
             this.formalJob = undefined;
+            this.transcription.reset();
             this.incrementalJob = false;
             this.incremental.clear();
             return {
               ...result,
               productionAccepted: accepted,
-              completion: accepted ? "certified_master" : "work_session_ended",
+              fidelity,
+              completion: accepted
+                ? "certified_master"
+                : fidelity?.mode === "iterative" && fidelity.targetMet && a.handoff !== true
+                  ? "verified_transcription"
+                  : "work_session_ended",
             };
           }
           if (a.action === "begin" && result.status === "verified") {
@@ -188,7 +230,10 @@ export class Engine {
               this.incrementalJob = a.incremental === true;
               this.incremental.clear();
             }
-            if (a.goal === "production") this.formalJob = this.progress.diagnosticScope.job;
+            this.transcription.start(a, this.progress.diagnosticScope.job);
+            if (a.goal === "production" || a.goal === "remake")
+              this.formalJob = this.progress.diagnosticScope.job;
+            if (this.transcription.status()) result.fidelity = this.transcription.status();
           }
           return result;
         }
@@ -270,6 +315,7 @@ export class Engine {
     this.stopped = true;
     this.masters.shutdown();
     this.hearing.clear();
+    this.transcription.reset();
     this.progress.shutdown();
     this.short.reset();
     this.sessions.reset();
@@ -330,6 +376,12 @@ export class Engine {
       )
         return problem("production_target", "Attach progress to the intended master before certification.");
       const result = await production(a, this.hearing, signal);
+      const fidelity = this.transcription.status();
+      if (fidelity?.mode === "iterative" && ["audit", "certify"].includes(String(a.action))) {
+        result.fidelity = fidelity;
+        result.technicalOnly = true;
+        result.nextGate = "Use progress finish to recheck the winning version and any requested file delivery.";
+      }
       const job = this.progress.diagnosticScope.job;
       if (job && a.action === "certify" && result.productionAccepted === true)
         this.certificate = { job, args: structuredClone(a) };
